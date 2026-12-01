@@ -1,8 +1,10 @@
+import { normalizeAmountInput } from "./amount-input.ts";
+
 export function parseMinor(input: string, decimals: number): bigint {
   if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > 18) {
     throw new Error("إعداد عدد الخانات العشرية للعملة غير صالح");
   }
-  const raw = input.trim();
+  const raw = normalizeAmountInput(input).trim();
   if (!raw) return 0n;
 
   // تقبل الأرقام غير المجزأة أو فواصل الآلاف الصحيحة فقط؛ لا تعِد تفسير 1,2 على أنها 12.
