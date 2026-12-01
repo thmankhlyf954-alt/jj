@@ -7,13 +7,14 @@ import {
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { browserCanScan, isNativeApp, scanNative } from "@/lib/scanner";
+import { CategoryChips, matchCategory } from "./ShopBits";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
 import {
   arabicDate, clock, debtReminderText, dialCodeFor, lineTotal, normalizePhone, qtyText, receiptText, whatsappLink,
   type Receipt,
 } from "@/lib/share";
 import {
-  addContact, cartTotal, listBalances, listContacts, listProducts, loadRecent, loadToday, recordExpense, recordTrade, settleBalance,
+  addContact, cartTotal, categoriesOf, listBalances, listContacts, listProducts, loadRecent, loadToday, recordExpense, recordTrade, settleBalance,
   type Balance, type CartLine, type RecentItem, type ShopContact, type ShopContext, type ShopProduct, type TodayFigures,
 } from "@/lib/shop";
 
@@ -69,7 +70,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
 }
 
 /* ================= اليوم ================= */
-export function TodayScreen({ ctx, notify, openReceipt, go }: Base & { openReceipt: (id: string) => void; go: (tab: "debts") => void }) {
+export function TodayScreen({ ctx, notify, openReceipt, go, quick }: Base & { openReceipt: (id: string) => void; go: (tab: "debts") => void; quick?: (tab: "expense" | "debts") => void }) {
   const [data, setData] = useState<TodayFigures | null>(null);
   const [recent, setRecent] = useState<RecentItem[]>([]);
   const [busy, setBusy] = useState(false);
@@ -93,7 +94,7 @@ export function TodayScreen({ ctx, notify, openReceipt, go }: Base & { openRecei
 
   return (
     <div>
-      <section className="counter -mx-4 -mt-px rounded-b-[28px] px-4 pb-9 pt-1">
+      <section className="band -mx-4 -mt-px rounded-b-[28px] px-4 pb-9 pt-1">
         <div className="paper px-5 pb-5 pt-4">
           <div className="mb-2 flex items-center justify-between text-sm text-[var(--muted)]">
             <span>حساب اليوم حتى الساعة <span className="num">{clock(now)}</span></span>
@@ -112,7 +113,7 @@ export function TodayScreen({ ctx, notify, openReceipt, go }: Base & { openRecei
                 <Money ctx={ctx} value={data.profit.net} className={`text-[34px] font-bold leading-none ${data.profit.net < 0n ? "text-[var(--pome)]" : "text-[var(--mint)]"}`} />
               </div>
               {data.profit.estimated && (
-                <p className="mt-3 rounded-lg bg-[var(--gold-soft)] px-3 py-2 text-[13px] leading-6 text-[#6b4a00]">
+                <p className="mt-3 rounded-lg bg-[var(--warn-soft)] px-3 py-2 text-[13px] leading-6 text-[#6b4a00]">
                   بعت أصنافاً لم تسجّل سعر شرائها، فالربح تقديري. سجّلها مرة في «شراء» ليصبح دقيقاً.
                 </p>
               )}
@@ -128,6 +129,12 @@ export function TodayScreen({ ctx, notify, openReceipt, go }: Base & { openRecei
 
       {data && (
         <div className="mt-6 space-y-3">
+          {quick && (
+            <div className="grid grid-cols-2 gap-3">
+              <button onClick={() => quick("expense")} className="btn btn-soft !min-h-12">سجّل مصروفاً</button>
+              <button onClick={() => quick("debts")} className="btn btn-soft !min-h-12">قبض دَين</button>
+            </div>
+          )}
           <div className="tile flex items-center gap-3 px-4 py-3">
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-[var(--night)] text-white"><Wallet className="h-5 w-5" /></span>
             <span className="flex-1 text-[15px]">في الصندوق الآن</span>
@@ -214,7 +221,12 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
   useEffect(() => { void load(); }, [load]);
 
   const q = query.trim().toLowerCase();
-  const shown = useMemo(() => (q ? products.filter((p) => p.name.toLowerCase().includes(q) || p.sku === query.trim()) : products).slice(0, 60), [products, q, query]);
+  const [cat, setCat] = useState("");
+  const cats = useMemo(() => categoriesOf(products), [products]);
+  const shown = useMemo(
+    () => products.filter((p) => matchCategory(p.category, cat) && (!q || p.name.toLowerCase().includes(q) || p.sku === query.trim())).slice(0, 90),
+    [products, q, query, cat],
+  );
   const exact = products.some((p) => p.name.trim().toLowerCase() === q);
   const priceOf = (p: ShopProduct) => BigInt(sales ? p.price_minor : p.cost_minor);
   const priceText = (p: ShopProduct) => (priceOf(p) > 0n ? fmt(ctx, priceOf(p)).replace(/,/g, "") : "");
@@ -286,14 +298,15 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
       {manualCode !== null && (
         <div className="mt-2 flex gap-2">
           <input className="field num" inputMode="numeric" autoFocus value={manualCode} onChange={(e) => setManualCode(e.target.value)} placeholder="الكاميرا غير متاحة هنا: اكتب رقم الباركود" />
-          <button onClick={() => { if (manualCode.trim()) onCode(manualCode.trim()); setManualCode(null); }} className="btn btn-gold">إضافة</button>
+          <button onClick={() => { if (manualCode.trim()) onCode(manualCode.trim()); setManualCode(null); }} className="btn btn-primary">إضافة</button>
         </div>
       )}
       {webScan && <WebScanner onCode={(c) => { setWebScan(false); onCode(c); }} onClose={() => setWebScan(false)} onError={(m) => { setWebScan(false); notify("err", m); setManualCode(""); }} />}
 
-      <div className="mt-4 grid grid-cols-3 gap-2.5">
+      <div className="mt-3"><CategoryChips cats={cats} value={cat} onChange={setCat} withNone={products.some((p) => !p.category)} /></div>
+      <div className="mt-3 grid grid-cols-3 gap-2.5">
         {q && !exact && (
-          <button onClick={() => add(null)} className="tile flex min-h-[104px] flex-col items-center justify-center gap-1 border-dashed !border-[var(--gold)] p-2 text-center">
+          <button onClick={() => add(null)} className="tile flex min-h-[104px] flex-col items-center justify-center gap-1 border-dashed !border-[var(--primary)] p-2 text-center">
             <Plus className="h-6 w-6 text-[#8a5a00]" />
             <span className="line-clamp-2 text-[13px] font-semibold">{query.trim()}</span>
             <span className="text-[11px] text-[var(--muted)]">صنف جديد</span>
@@ -303,7 +316,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
           const c = inCart(p.id);
           return (
             <button key={p.id} onClick={() => add(p)} className={`tile relative flex min-h-[104px] flex-col items-center gap-1.5 p-2 pt-3 text-center ${c ? "!border-[var(--night)] ring-1 ring-[var(--night)]" : ""}`}>
-              {c && <span className="num absolute -top-2 -left-2 grid h-6 min-w-6 place-items-center rounded-full bg-[var(--gold)] px-1.5 text-xs font-bold text-[var(--night)]">{c.qty}</span>}
+              {c && <span className="num absolute -top-2 -left-2 grid h-6 min-w-6 place-items-center rounded-full bg-[var(--primary)] px-1.5 text-xs font-bold text-[var(--on-primary)]">{c.qty}</span>}
               <Initial name={p.name} size={36} />
               <span className="line-clamp-2 text-[13px] font-semibold leading-5">{p.name}</span>
               <span className="num mt-auto text-xs text-[var(--muted)]">{priceOf(p) > 0n ? fmt(ctx, priceOf(p)) : "بلا سعر"}</span>
@@ -320,7 +333,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
       {count > 0 && !checkout && (
         <div className="fixed inset-x-0 bottom-[84px] z-30 px-4">
           <button onClick={() => setCheckout(true)} className="mx-auto flex w-full max-w-xl items-center gap-3 rounded-2xl bg-[var(--night)] px-4 py-3 text-white shadow-lg">
-            <span className="num grid h-8 min-w-8 place-items-center rounded-lg bg-[var(--gold)] px-2 font-bold text-[var(--night)]">{count}</span>
+            <span className="num grid h-8 min-w-8 place-items-center rounded-lg bg-[var(--primary)] px-2 font-bold text-[var(--on-primary)]">{count}</span>
             <Money ctx={ctx} value={total} className="text-lg font-bold" />
             <span className="ms-auto font-semibold">{sales ? "متابعة البيع" : "متابعة الشراء"}</span>
           </button>
@@ -334,7 +347,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
               <div key={l.key} className="tile p-3">
                 <div className="flex items-center gap-2">
                   {l.productId ? <span className="flex-1 truncate font-semibold">{l.name}</span>
-                    : <input className={`field flex-1 ${l.name ? "" : "!border-[var(--gold)]"}`} value={l.name} placeholder={l.barcode ? `اسم الصنف (${l.barcode})` : "اسم الصنف"} onChange={(e) => edit(l.key, { name: e.target.value })} />}
+                    : <input className={`field flex-1 ${l.name ? "" : "!border-[var(--primary)]"}`} value={l.name} placeholder={l.barcode ? `اسم الصنف (${l.barcode})` : "اسم الصنف"} onChange={(e) => edit(l.key, { name: e.target.value })} />}
                   <button onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} className="p-2 text-[var(--muted)]" aria-label={`حذف ${l.name || "الصنف"}`}><Trash2 className="h-4 w-4" /></button>
                 </div>
                 <div className="mt-2 flex items-center gap-2">
@@ -344,7 +357,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
                     <button onClick={() => step(l.key, 1000n)} className="grid h-11 w-10 place-items-center" aria-label="زيادة"><Plus className="h-4 w-4" /></button>
                   </div>
                   <span className="text-[var(--muted)]">×</span>
-                  <input className={`field num flex-1 ${l.price ? "" : "!border-[var(--gold)]"}`} inputMode="decimal" value={l.price} placeholder={sales ? "سعر البيع" : "سعر الشراء"} onChange={(e) => edit(l.key, { price: e.target.value })} aria-label="السعر" />
+                  <input className={`field num flex-1 ${l.price ? "" : "!border-[var(--primary)]"}`} inputMode="decimal" value={l.price} placeholder={sales ? "سعر البيع" : "سعر الشراء"} onChange={(e) => edit(l.key, { price: e.target.value })} aria-label="السعر" />
                 </div>
               </div>
             ))}
@@ -374,7 +387,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
               <input className="field num" inputMode="decimal" value={paidNow} onChange={(e) => setPaidNow(e.target.value)} placeholder={sales ? "قبضت منه الآن (اختياري)" : "دفعت له الآن (اختياري)"} />
             </div>
           )}
-          <button onClick={() => void finish()} disabled={busy || total <= 0n} className="btn btn-gold mt-4 w-full !min-h-12 text-base">
+          <button onClick={() => void finish()} disabled={busy || total <= 0n} className="btn btn-primary mt-4 w-full !min-h-12 text-base">
             {busy ? "جارِ الحفظ…" : sales ? "إتمام البيع" : "إتمام الشراء"}
           </button>
         </Sheet>
@@ -419,7 +432,7 @@ export function ExpenseScreen({ ctx, notify, onDone }: Base & { onDone: () => vo
         <label className="mb-1 block text-sm text-[var(--muted)]" htmlFor="exp-amount">المبلغ ({ctx.currency})</label>
         <input id="exp-amount" className="field num !min-h-14 !text-2xl font-bold" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" />
         <input className="field mt-2" value={note} onChange={(e) => setNote(e.target.value)} placeholder="ملاحظة (اختياري)" />
-        <button onClick={() => void finish()} disabled={busy || !amount.trim()} className="btn btn-gold mt-3 w-full !min-h-12 text-base">{busy ? "جارِ الحفظ…" : "تسجيل المصروف"}</button>
+        <button onClick={() => void finish()} disabled={busy || !amount.trim()} className="btn btn-primary mt-3 w-full !min-h-12 text-base">{busy ? "جارِ الحفظ…" : "تسجيل المصروف"}</button>
       </div>
     </div>
   );
@@ -594,7 +607,7 @@ function WebScanner({ onCode, onClose, onError }: { onCode: (code: string) => vo
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black">
       <video ref={video} className="h-full w-full object-cover" playsInline muted />
-      <div className="pointer-events-none absolute inset-x-10 top-1/3 h-40 rounded-3xl border-4 border-[var(--gold)]" />
+      <div className="pointer-events-none absolute inset-x-10 top-1/3 h-40 rounded-3xl border-4 border-[var(--primary)]" />
       <button onClick={onClose} className="absolute top-5 left-5 rounded-full bg-white/90 p-3" aria-label="إغلاق"><X className="h-6 w-6" /></button>
       <p className="absolute inset-x-0 bottom-10 text-center text-lg font-bold text-white">وجّه الكاميرا إلى الباركود</p>
     </div>

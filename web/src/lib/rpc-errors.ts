@@ -4,6 +4,11 @@
  * the UI translates the known ones and shows unknown ones unchanged after an Arabic lead.
  */
 const MESSAGES: Array<[RegExp, string]> = [
+  [/barcode already used by another item/i, "هذا الباركود مسجّل لصنف آخر."],
+  [/stock tracking cannot be toggled/i, "لا يمكن إيقاف تتبع الكمية لصنف له حركات سابقة."],
+  [/opening quantity must be positive/i, "اكتب كمية أكبر من صفر."],
+  [/unit cost must be omitted for stock decreases|unit cost must be a nonnegative|unit cost is required/i, "تحقق من سعر الشراء."],
+  [/active stock-tracked product not found/i, "هذا الصنف لا يُتتبَّع مخزونه. فعّل «تتبع الكمية» أولاً."],
   [/subscription expired/i, "انتهت مدة الاشتراك. اطلب كود التفعيل من الوكيل وأدخله من القائمة، ثم «الاشتراك»."],
   [/no account uses this email yet/i, "لا يوجد حساب بهذا البريد. اطلب من الموظف أن ينزّل التطبيق وينشئ حساباً أولاً."],
   [/already a member of this organization/i, "هذا الشخص موظف في المحل من قبل."],

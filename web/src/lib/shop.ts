@@ -20,7 +20,7 @@ export type ShopContext = {
   isPlatformOwner: boolean;
 };
 
-export type ShopProduct = { id: string; sku: string; name: string; price_minor: string; cost_minor: string; track_stock: boolean; currency: string };
+export type ShopProduct = { id: string; sku: string; name: string; price_minor: string; cost_minor: string; track_stock: boolean; currency: string; category: string | null; unit: string; min_qty_milli: string | null };
 export type ShopContact = { id: string; name: string; kind: "customer" | "supplier" | "both"; phone: string | null; currency: string };
 export type CartLine = { productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; barcode?: string | null };
 export type Balance = { contactId: string; name: string; phone: string | null; side: "receivable" | "payable"; amount: bigint };
@@ -81,7 +81,7 @@ export async function createShop(sb: SupabaseClient, name: string, currency: str
 }
 
 export async function listProducts(sb: SupabaseClient, ctx: ShopContext): Promise<ShopProduct[]> {
-  const { data, error } = await sb.from("v_products_safe").select("id, sku, name, price_minor, cost_minor, track_stock, currency")
+  const { data, error } = await sb.from("v_products_safe").select("id, sku, name, price_minor, cost_minor, track_stock, currency, category, unit, min_qty_milli")
     .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).order("name");
   if (error) fail("تعذر تحميل الأصناف", error.message);
   return (data ?? []) as ShopProduct[];
@@ -397,4 +397,74 @@ export async function recordOpeningCash(sb: SupabaseClient, ctx: ShopContext, am
     ],
   });
   if (error) fail("لم يُسجَّل رصيد الصندوق", error.message);
+}
+
+/* ---------------- المخزون ---------------- */
+export const UNITS: Array<{ id: string; name: string }> = [
+  { id: "unit", name: "قطعة" }, { id: "kg", name: "كغ" }, { id: "l", name: "لتر" },
+  { id: "m", name: "متر" }, { id: "box", name: "علبة" }, { id: "carton", name: "كرتونة" },
+];
+export function unitName(id: string | null | undefined): string {
+  return UNITS.find((u) => u.id === id)?.name ?? (id && id !== "unit" ? id : "قطعة");
+}
+
+export type StockItem = ShopProduct & { qtyMilli: bigint };
+
+/** Products of the shop currency with the quantity on hand in the shop's branch. */
+export async function listInventory(sb: SupabaseClient, ctx: ShopContext): Promise<StockItem[]> {
+  const [products, stock] = await Promise.all([
+    listProducts(sb, ctx),
+    sb.from("v_stock_on_hand").select("product_id, qty_milli, branch_id").eq("org_id", ctx.orgId),
+  ]);
+  if (stock.error) fail("تعذر تحميل الكميات", stock.error.message);
+  const qty = new Map<string, bigint>();
+  for (const r of stock.data ?? []) {
+    if (ctx.branchId && r.branch_id && r.branch_id !== ctx.branchId) continue;
+    qty.set(r.product_id as string, (qty.get(r.product_id as string) ?? 0n) + BigInt(String(r.qty_milli ?? "0")));
+  }
+  return products.map((p) => ({ ...p, qtyMilli: qty.get(p.id) ?? 0n }));
+}
+
+export function categoriesOf(items: Array<{ category: string | null }>): string[] {
+  return [...new Set(items.map((i) => i.category?.trim()).filter((c): c is string => !!c))].sort((a, b) => a.localeCompare(b, "ar"));
+}
+
+export type ProductInput = {
+  id: string | null; name: string; sku: string; category: string; unit: string;
+  priceMinor: bigint; costMinor: bigint; trackStock: boolean; minQtyMilli: bigint | null;
+};
+
+export async function saveProduct(sb: SupabaseClient, ctx: ShopContext, p: ProductInput): Promise<string> {
+  if (!p.name.trim()) fail("اكتب اسم الصنف");
+  const { data, error } = await sb.rpc("save_product", {
+    p_org: ctx.orgId, p_id: p.id, p_name: p.name.trim(), p_sku: p.sku.trim() || null, p_category: p.category.trim() || null,
+    p_unit: p.unit, p_currency: ctx.currency, p_price_minor: p.priceMinor.toString(), p_cost_minor: p.costMinor.toString(),
+    p_track_stock: p.trackStock, p_min_qty_milli: p.minQtyMilli === null ? null : p.minQtyMilli.toString(),
+  });
+  if (error || typeof data !== "string") fail("لم يُحفظ الصنف", error?.message);
+  return data;
+}
+
+/** Stock that was already on the shelf: added at its buying price, without counting as profit. */
+export async function recordOpeningStock(sb: SupabaseClient, ctx: ShopContext, productId: string, qtyMilli: bigint, unitCostMinor: bigint): Promise<void> {
+  if (qtyMilli <= 0n) return;
+  const { error } = await sb.rpc("record_opening_stock", {
+    p_org: ctx.orgId, p_branch: ctx.branchId, p_product: productId, p_qty_milli: qtyMilli.toString(),
+    p_unit_cost_minor: unitCostMinor.toString(), p_date: todayISO(), p_key: newKey("shop-open-stock"),
+  });
+  if (error) fail("لم تُسجَّل الكمية", error.message);
+}
+
+/** A stock count: the difference from what the app expected is recorded (shortage or surplus). */
+export async function recordStockCount(sb: SupabaseClient, ctx: ShopContext, item: StockItem, countedMilli: bigint, unitCostMinor: bigint): Promise<void> {
+  const delta = countedMilli - item.qtyMilli;
+  if (delta === 0n) return;
+  if (countedMilli < 0n) fail("الكمية لا تكون سالبة");
+  if (delta > 0n && unitCostMinor <= 0n) fail("اكتب سعر الشراء أولاً حتى تُحسب قيمة الزيادة");
+  const { error } = await sb.rpc("record_inventory_adjustment", {
+    p_org: ctx.orgId, p_branch: ctx.branchId, p_product: item.id, p_delta_qty_milli: delta.toString(),
+    p_unit_cost_minor: delta > 0n ? unitCostMinor.toString() : null,
+    p_reason: delta > 0n ? "جرد: زيادة" : "جرد: نقص", p_date: todayISO(), p_key: newKey("shop-count"),
+  });
+  if (error) fail("لم يُسجَّل الجرد", error.message);
 }

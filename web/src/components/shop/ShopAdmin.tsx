@@ -51,7 +51,7 @@ export function SubscriptionSheet({ ctx, notify, onClose, onChanged }: { ctx: Sh
         <div className="tile p-4">
           <label htmlFor="act-code" className="mb-1 block text-sm text-[var(--muted)]">كود التفعيل من الوكيل</label>
           <input id="act-code" className="field num tracking-widest" dir="ltr" autoCapitalize="characters" value={code} onChange={(e) => setCode(e.target.value)} placeholder="XXXX-XXXX-XXXX-XXXX" />
-          <button onClick={() => void redeem()} disabled={busy || code.trim().length < 6} className="btn btn-gold mt-3 w-full !min-h-12"><KeyRound className="h-4 w-4" />{busy ? "جارِ التفعيل…" : "تفعيل"}</button>
+          <button onClick={() => void redeem()} disabled={busy || code.trim().length < 6} className="btn btn-primary mt-3 w-full !min-h-12"><KeyRound className="h-4 w-4" />{busy ? "جارِ التفعيل…" : "تفعيل"}</button>
         </div>
       ) : <p className="text-sm text-[var(--muted)]">التفعيل يقوم به صاحب المحل أو المدير.</p>}
     </Sheet>
@@ -112,7 +112,7 @@ export function StaffSheet({ ctx, notify, onClose }: { ctx: ShopContext; notify:
             <button key={r} aria-pressed={role === r} onClick={() => setRole(r)}>{ROLE_NAMES[r]}</button>
           ))}
         </div>
-        <button onClick={() => void add()} disabled={busy || !email.trim()} className="btn btn-gold w-full !min-h-12"><UserPlus className="h-4 w-4" />{busy ? "جارِ الإضافة…" : "إضافة"}</button>
+        <button onClick={() => void add()} disabled={busy || !email.trim()} className="btn btn-primary w-full !min-h-12"><UserPlus className="h-4 w-4" />{busy ? "جارِ الإضافة…" : "إضافة"}</button>
       </div>
     </Sheet>
   );
@@ -159,7 +159,7 @@ export function CodesSheet({ notify, onClose }: { notify: Notify; onClose: () =>
             {[1, 5, 10, 20].map((n) => <button key={n} aria-pressed={count === n} onClick={() => setCount(n)}>{n}</button>)}
           </div>
         </div>
-        <button onClick={() => void issue()} disabled={busy} className="btn btn-gold w-full !min-h-12">{busy ? "جارِ الإصدار…" : "إصدار"}</button>
+        <button onClick={() => void issue()} disabled={busy} className="btn btn-primary w-full !min-h-12">{busy ? "جارِ الإصدار…" : "إصدار"}</button>
       </div>
       {codes.length > 0 && (
         <div className="tile mt-3 p-4">
