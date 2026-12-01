@@ -4,6 +4,14 @@
  * the UI translates the known ones and shows unknown ones unchanged after an Arabic lead.
  */
 const MESSAGES: Array<[RegExp, string]> = [
+  [/subscription expired/i, "انتهت مدة الاشتراك. اطلب كود التفعيل من الوكيل وأدخله من القائمة، ثم «الاشتراك»."],
+  [/no account uses this email yet/i, "لا يوجد حساب بهذا البريد. اطلب من الموظف أن ينزّل التطبيق وينشئ حساباً أولاً."],
+  [/already a member of this organization/i, "هذا الشخص موظف في المحل من قبل."],
+  [/member limit of the plan reached/i, "وصلت إلى حد الموظفين في باقتك. فعّل باقة أكبر بكود."],
+  [/too many failed attempts/i, "محاولات خاطئة كثيرة. حاول بعد ساعة."],
+  [/only an owner can/i, "هذا الإجراء لصاحب المحل فقط."],
+  [/an organization must keep at least one owner/i, "يجب أن يبقى للمحل صاحب واحد على الأقل."],
+  [/invalid barcode, product name, or amount/i, "تحقق من الباركود واسم الصنف وسعره."],
   [/accounts_org_id_code_key/i, "رمز الحساب مستخدم مسبقاً في هذه الشركة؛ اختر رمزاً آخر."],
   [/duplicate key value violates unique constraint/i, "هذه القيمة مسجلة مسبقاً؛ استخدم قيمة مختلفة."],
   [/violates foreign key constraint/i, "لا يمكن تنفيذ العملية لأنها مرتبطة بسجل آخر غير موجود أو مستخدم."],
@@ -24,7 +32,7 @@ const MESSAGES: Array<[RegExp, string]> = [
   [/invoice currency must match every product currency/i, "عملة الفاتورة يجب أن تطابق عملة كل صنف فيها."],
   [/credit limit/i, "تجاوز هذا البيع حد الائتمان المسموح للعميل."],
   [/insufficient stock in source branch|insufficient stock|no stock is available in this branch|inventory cannot become negative/i, "الكمية المتوفرة في المخزون لا تكفي."],
-  [/insufficient source cashbox balance|cashbox balance/i, "رصيد الصندوق لا يكفي لهذه العملية."],
+  [/insufficient source cashbox balance|cashbox balance/i, "رصيد الصندوق المسجّل لا يكفي لهذه العملية. إن كان في الدرج نقود لم تُسجَّل، سجّلها أولاً."],
   [/payment exceeds outstanding balance/i, "المبلغ أكبر من الرصيد المستحق."],
   [/payment must be positive/i, "المبلغ يجب أن يكون أكبر من صفر."],
   [/entry already reversed/i, "هذا القيد معكوس مسبقاً."],

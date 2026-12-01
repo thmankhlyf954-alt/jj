@@ -22,3 +22,18 @@ test("todayISO uses the local calendar date", () => {
 test("newKey is unique per call", () => {
   assert.notEqual(newKey("a"), newKey("a"));
 });
+
+import { subscriptionState, formatCode } from "../src/lib/shop.ts";
+
+test("subscription state: unlimited, trial, active and expired", () => {
+  const now = new Date("2026-12-01T12:00:00Z");
+  assert.equal(subscriptionState("free", null, now).kind, "unlimited");
+  const t = subscriptionState("free", "2026-12-15T12:00:00Z", now);
+  assert.equal(t.kind, "trial"); assert.equal(t.daysLeft, 14);
+  assert.equal(subscriptionState("shop", "2027-01-01T00:00:00Z", now).kind, "active");
+  assert.equal(subscriptionState("shop", "2026-11-30T00:00:00Z", now).kind, "expired");
+});
+
+test("activation codes are grouped by four", () => {
+  assert.equal(formatCode("A1B2C3D4E5F6A7B8"), "A1B2-C3D4-E5F6-A7B8");
+});

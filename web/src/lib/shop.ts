@@ -14,6 +14,10 @@ export type ShopContext = {
   decimals: number;
   branchId: string;
   cashboxId: string | null;
+  planCode: string;
+  /** null = no end date. */
+  periodEnd: string | null;
+  isPlatformOwner: boolean;
 };
 
 export type ShopProduct = { id: string; sku: string; name: string; price_minor: string; cost_minor: string; track_stock: boolean; currency: string };
@@ -51,19 +55,23 @@ export async function loadContext(sb: SupabaseClient): Promise<ShopContext | nul
   const { data: m, error } = await sb.from("memberships").select("org_id, role, organizations(name, base_currency, default_currency)")
     .eq("user_id", user.id).limit(1).maybeSingle();
   if (error) fail("تعذر تحميل بيانات المحل", error.message);
-  if (!m) return { userId: user.id, email: user.email ?? "", orgId: "", orgName: "", role: "", currency: "", decimals: 2, branchId: "", cashboxId: null };
+  if (!m) return { userId: user.id, email: user.email ?? "", orgId: "", orgName: "", role: "", currency: "", decimals: 2, branchId: "", cashboxId: null, planCode: "", periodEnd: null, isPlatformOwner: false };
   const org = (Array.isArray(m.organizations) ? m.organizations[0] : m.organizations) as { name: string; base_currency: string; default_currency: string | null } | null;
   const currency = org?.default_currency || org?.base_currency || "USD";
-  const [{ data: cur }, { data: branches }, { data: boxes }] = await Promise.all([
+  const [{ data: cur }, { data: branches }, { data: boxes }, { data: sub }, { data: owner }] = await Promise.all([
     sb.from("currencies").select("decimals").eq("code", currency).maybeSingle(),
     sb.from("branches").select("id, name").eq("org_id", m.org_id).order("name"),
     sb.from("cashboxes").select("id, branch_id, currency").eq("org_id", m.org_id).eq("currency", currency),
+    sb.from("subscriptions").select("plan_code, period_end").eq("org_id", m.org_id).maybeSingle(),
+    sb.rpc("is_platform_owner"),
   ]);
   const branchId = branches?.[0]?.id ?? "";
   const box = boxes?.find((b) => b.branch_id === branchId) ?? boxes?.find((b) => b.branch_id === null) ?? null;
   return {
     userId: user.id, email: user.email ?? "", orgId: m.org_id, orgName: org?.name ?? "", role: String(m.role),
     currency, decimals: cur?.decimals ?? 2, branchId, cashboxId: box?.id ?? null,
+    planCode: (sub?.plan_code as string | undefined) ?? "free", periodEnd: (sub?.period_end as string | null | undefined) ?? null,
+    isPlatformOwner: owner === true,
   };
 }
 
@@ -122,16 +130,15 @@ export async function recordTrade(
     if (l.productId) { resolved.push({ productId: l.productId, line: l }); continue; }
     if (l.barcode) {
       // A new item scanned by barcode keeps the barcode as its code, so the next scan finds it.
-      const { data: made, error: me } = await sb.from("products").insert({
-        org_id: ctx.orgId, sku: l.barcode, name: l.name.trim(), currency: ctx.currency,
-        price_minor: kind === "sales" ? l.unitMinor.toString() : "0",
-        cost_minor: kind === "purchase" ? l.unitMinor.toString() : "0",
-        track_stock: kind === "purchase",
-      }).select("id").single();
-      if (made) { resolved.push({ productId: made.id as string, line: l }); continue; }
-      const { data: existing } = await sb.from("v_products_safe").select("id").eq("org_id", ctx.orgId).eq("sku", l.barcode).maybeSingle();
-      if (!existing) fail(`تعذر حفظ الصنف «${l.name.trim()}»`, me?.message);
-      resolved.push({ productId: existing.id as string, line: l });
+      const { data, error } = await sb.rpc("upsert_barcode_product", {
+        p_org: ctx.orgId, p_sku: l.barcode, p_name: l.name.trim(), p_currency: ctx.currency,
+        p_price_minor: kind === "sales" ? l.unitMinor.toString() : "0",
+        p_cost_minor: kind === "purchase" ? l.unitMinor.toString() : "0",
+        p_track_stock: kind === "purchase",
+      });
+      const id = (data as { id?: string } | null)?.id;
+      if (error || !id) fail(`تعذر حفظ الصنف «${l.name.trim()}»`, error?.message);
+      resolved.push({ productId: id, line: l });
       continue;
     }
     const { data, error } = await sb.rpc("upsert_quick_product", {
@@ -312,4 +319,82 @@ export async function loadReceipt(sb: SupabaseClient, ctx: ShopContext, invoiceI
     }),
     total: BigInt(String(inv.total_minor ?? "0")), paid: BigInt(String(inv.paid_minor ?? "0")),
   };
+}
+
+/* ---------------- الاشتراك والموظفون وأكواد التفعيل ---------------- */
+export type SubscriptionState = { kind: "unlimited" | "trial" | "active" | "expired"; daysLeft: number | null; until: Date | null };
+
+export function subscriptionState(planCode: string, periodEnd: string | null, now = new Date()): SubscriptionState {
+  if (!periodEnd) return { kind: "unlimited", daysLeft: null, until: null };
+  const until = new Date(periodEnd);
+  const ms = until.getTime() - now.getTime();
+  if (ms <= 0) return { kind: "expired", daysLeft: 0, until };
+  return { kind: planCode === "free" ? "trial" : "active", daysLeft: Math.ceil(ms / 86_400_000), until };
+}
+
+export const PLAN_NAMES: Record<string, string> = { free: "التجربة المجانية", shop: "باقة المحل", mall: "باقة الشركة" };
+export const ROLE_NAMES: Record<string, string> = { owner: "صاحب المحل", admin: "مدير", accountant: "محاسب", cashier: "كاشير", viewer: "مشاهد" };
+
+export async function redeemCode(sb: SupabaseClient, ctx: ShopContext, code: string): Promise<string> {
+  const clean = code.replace(/[\s-]/g, "").toUpperCase();
+  if (clean.length < 6) fail("اكتب كود التفعيل كاملاً");
+  const { data, error } = await sb.rpc("redeem_activation_code", { p_org: ctx.orgId, p_code: clean });
+  if (error) fail("لم يُفعَّل الكود", error.message);
+  if (!data) fail("الكود غير صحيح أو مستخدم من قبل");
+  return data as string;
+}
+
+export type StaffMember = { userId: string; email: string; role: string; isMe: boolean };
+
+export async function listStaff(sb: SupabaseClient, ctx: ShopContext): Promise<StaffMember[]> {
+  const { data, error } = await sb.rpc("list_members", { p_org: ctx.orgId });
+  if (error) fail("تعذر تحميل الموظفين", error.message);
+  return ((data ?? []) as Array<{ user_id: string; email: string; role: string; is_me: boolean }>)
+    .map((r) => ({ userId: r.user_id, email: r.email, role: r.role, isMe: r.is_me }));
+}
+
+export async function addStaff(sb: SupabaseClient, ctx: ShopContext, email: string, role: "cashier" | "accountant" | "admin"): Promise<void> {
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) fail("اكتب بريد الموظف كاملاً");
+  const { error } = await sb.rpc("add_member_by_email", { p_org: ctx.orgId, p_email: email.trim(), p_role: role });
+  if (error) fail("لم يُضَف الموظف", error.message);
+}
+
+export async function removeStaff(sb: SupabaseClient, ctx: ShopContext, userId: string): Promise<void> {
+  const { error } = await sb.rpc("remove_member", { p_org: ctx.orgId, p_user: userId });
+  if (error) fail("لم يُحذف الموظف", error.message);
+}
+
+/** Platform owner only: issues activation codes to hand to agents. */
+export async function issueCodes(sb: SupabaseClient, plan: "shop" | "mall", months: number, count: number): Promise<string[]> {
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const { data, error } = await sb.rpc("owner_issue_code", { p_plan: plan, p_months: months });
+    if (error || typeof data !== "string") fail("تعذر إصدار الكود", error?.message);
+    out.push(data);
+  }
+  return out;
+}
+
+/** «A1B2-C3D4-E5F6-A7B8»: easier to read aloud and type. */
+export function formatCode(code: string): string {
+  return code.replace(/(.{4})(?=.)/g, "$1-");
+}
+
+/** Records the cash already in the till when the shop starts using the app (cash against opening balances). */
+export async function recordOpeningCash(sb: SupabaseClient, ctx: ShopContext, amountMinor: bigint): Promise<void> {
+  if (amountMinor <= 0n) return;
+  if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
+  const [{ data: box }, { data: opening }] = await Promise.all([
+    sb.from("cashboxes").select("account_id").eq("id", ctx.cashboxId).maybeSingle(),
+    sb.from("accounts").select("id").eq("org_id", ctx.orgId).eq("code", "3000").maybeSingle(),
+  ]);
+  if (!box?.account_id || !opening?.id) fail("حسابات المحل غير مكتملة");
+  const { error } = await sb.rpc("post_journal_entry_safe", {
+    p_org: ctx.orgId, p_branch: ctx.branchId, p_date: todayISO(), p_memo: "رصيد الصندوق عند البدء", p_key: newKey("shop-opening"),
+    p_lines: [
+      { account_id: box.account_id, currency: ctx.currency, debit: amountMinor.toString(), credit: "0" },
+      { account_id: opening.id, currency: ctx.currency, debit: "0", credit: amountMinor.toString() },
+    ],
+  });
+  if (error) fail("لم يُسجَّل رصيد الصندوق", error.message);
 }
