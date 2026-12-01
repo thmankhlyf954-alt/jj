@@ -19,3 +19,4 @@ web/out
 node_modules
 web/node_modules
 *.zip
+backup-*/
