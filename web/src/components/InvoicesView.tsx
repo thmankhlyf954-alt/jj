@@ -1,4 +1,5 @@
 "use client";
+import { arabicRpcError } from "@/lib/rpc-errors";
 import { type ChangeEvent, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Camera, Loader2, Plus, Printer, RefreshCw, Save, ScanLine, Send, Settings2, ShoppingCart, Sparkles, Trash2, X, Zap } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -343,6 +344,10 @@ export function InvoicesView({ kind, orgId, userId, role, branches, accounts, cu
       }
 
       const sum = computeInvoice(resolved.map((x) => ({ qtyMilli: x.qty_milli, unitMinor: x.unit_minor, discountBp: x.discount_bp, taxBp: x.tax_bp })));
+      if (sum.total <= ZERO) {
+        setBusy(false);
+        return notifyRef.current("err", kind === "sales" ? "إجمالي الفاتورة صفر: أدخل سعر البيع والكمية لكل صنف." : "إجمالي فاتورة الشراء صفر: أدخل سعر الشراء والكمية لكل صنف.");
+      }
       let paidMinor = sum.total;
       if (payMode === "credit") paidMinor = ZERO;
       if (payMode === "partial") paidMinor = parseMinor(paidInput || "0", d);
@@ -371,14 +376,14 @@ export function InvoicesView({ kind, orgId, userId, role, branches, accounts, cu
             p_cashbox_id: paidMinor > ZERO ? cashboxId : null,
           });
           setBusy(false);
-          if (e3) { void load(); return notifyRef.current("err", `حُفظت مسودة لكن تعذر الترحيل: ${e3.message}`); }
+          if (e3) { void load(); return notifyRef.current("err", `حُفظت مسودة لكن تعذر الترحيل: ${arabicRpcError(e3.message)}`); }
         } else {
           const { error: e3 } = await supabase.rpc("post_purchase_invoice", {
             p_invoice: inv.id, p_key: `purchase-${inv.id}-${Date.now()}`, p_paid_minor: paidMinor.toString(),
             p_contact_id: contactId || null, p_due_date: dueDate || null, p_cashbox_id: paidMinor > ZERO ? cashboxId : null,
           });
           setBusy(false);
-          if (e3) { void load(); return notifyRef.current("err", `حُفظت مسودة لكن تعذر الترحيل: ${e3.message}`); }
+          if (e3) { void load(); return notifyRef.current("err", `حُفظت مسودة لكن تعذر الترحيل: ${arabicRpcError(e3.message)}`); }
         }
         notifyRef.current("ok", "تم ترحيل الفاتورة وتحديث القيود وحركة الطرف والمخزون ✓");
         onPosted();
@@ -407,7 +412,7 @@ export function InvoicesView({ kind, orgId, userId, role, branches, accounts, cu
       ? await supabase.rpc("post_sales_invoice_pro", { p_invoice: inv.id, p_paid_minor: draftPaid.toString(), p_contact_id: inv.contact_id ?? null, p_due_date: inv.due_date ?? null, p_key: `sales-${inv.id}-post`, p_cashbox_id: selectedBox?.id ?? null })
       : await supabase.rpc("post_purchase_invoice", { p_invoice: inv.id, p_key: `purchase-${inv.id}-post`, p_paid_minor: draftPaid.toString(), p_contact_id: inv.contact_id ?? null, p_due_date: inv.due_date ?? null, p_cashbox_id: selectedBox?.id ?? null });
     setBusy(false);
-    if (error) return notifyRef.current("err", `تعذر الترحيل: ${error.message}`);
+    if (error) return notifyRef.current("err", `تعذر الترحيل: ${arabicRpcError(error.message)}`);
     notifyRef.current("ok", `تم ترحيل الفاتورة ${inv.number} ✓`); void load(); onPosted();
   }
 
