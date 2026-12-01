@@ -1,0 +1,82 @@
+name: Apply pending migrations
+
+# يدوي فقط. يطبّق ملفات supabase/migrations غير المسجلة في schema_migrations (بحسب الاسم)، بالترتيب، ويتوقف عند أول خطأ.
+# الأسرار:
+#   VALIDATION_DB_URL  رابط Session pooler لمشروع التحقق (sama-update6-val...)
+#   SUPABASE_DB_URL    رابط Session pooler لمشروع الإنتاج (asamh11's Project)
+# التسلسل الآمن: dry_run على الإنتاج، ثم validation، ثم الإنتاج بعد نسخة احتياطية.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "validation أو production"
+        type: choice
+        options: [validation, production]
+        default: validation
+      dry_run:
+        description: "اعرض الملفات الناقصة فقط دون تطبيق"
+        type: boolean
+        default: true
+      confirm:
+        description: "للإنتاج دون dry_run اكتب APPLY"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apply-migrations-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DB_URL: ${{ inputs.target == 'production' && secrets.SUPABASE_DB_URL || secrets.VALIDATION_DB_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Guard
+        run: |
+          [ -n "$DB_URL" ] || { echo "::error::سر قاعدة البيانات للهدف ${{ inputs.target }} غير مضبوط"; exit 1; }
+          if [ "${{ inputs.target }}" = "production" ] && [ "${{ inputs.dry_run }}" != "true" ] && [ "${{ inputs.confirm }}" != "APPLY" ]; then
+            echo "::error::للتطبيق على الإنتاج اكتب APPLY في حقل confirm"; exit 1
+          fi
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+      - name: Find pending migrations
+        run: |
+          set -euo pipefail
+          psql "$DB_URL" -At -c "select name from supabase_migrations.schema_migrations where name is not null" | sort -u > applied.txt
+          : > pending.txt
+          for f in $(ls supabase/migrations/*.sql | sort); do
+            n=$(basename "$f" .sql)
+            grep -qxF "$n" applied.txt || echo "$f" >> pending.txt
+          done
+          echo "Target: ${{ inputs.target }}"
+          echo "Applied: $(wc -l < applied.txt)  Pending: $(wc -l < pending.txt)"
+          cat pending.txt
+          {
+            echo "### ${{ inputs.target }}: $(wc -l < pending.txt) pending"
+            sed 's#^#- #' pending.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Apply
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          i=0
+          while read -r f; do
+            [ -n "$f" ] || continue
+            n=$(basename "$f" .sql)
+            echo "::group::$n"
+            psql "$DB_URL" -v ON_ERROR_STOP=1 -X -q -f "$f"
+            i=$((i+1))
+            v="$(date -u +%Y%m%d%H%M%S)$(printf '%02d' $i)"
+            psql "$DB_URL" -v ON_ERROR_STOP=1 -X -q -c "insert into supabase_migrations.schema_migrations(version, name) values ('$v', '$n')"
+            echo "applied $n as $v"
+            echo "::endgroup::"
+          done < pending.txt
+          echo "Done: $i applied" | tee -a "$GITHUB_STEP_SUMMARY"
