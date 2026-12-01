@@ -1,0 +1,39 @@
+name: Tenant isolation check (validation copy)
+
+# يدوي فقط. يعمل على مشروع التحقق بعد تمرين الاستعادة (نسخة من بيانات الإنتاج).
+# كل شيء داخل معاملة واحدة تُلغى في النهاية، فلا يبقى أي أثر.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DB_URL: ${{ secrets.VALIDATION_DB_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Guard
+        run: |
+          ref=$(printf '%s' "$DB_URL" | sed -E 's#^[a-z]+://postgres\.([a-z0-9]+):.*#\1#')
+          [ "$ref" = "webcgpwpesoqsngnnwwa" ] || { echo "::error::VALIDATION_DB_URL ليس مشروع التحقق"; exit 1; }
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+      - name: Probe
+        run: |
+          set -o pipefail
+          bash scripts/isolation_probe.sh
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Tenant isolation"
+            echo '```'
+            grep -E 'FAIL|review|blocked|Failures' isolation.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
