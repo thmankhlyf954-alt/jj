@@ -53,3 +53,7 @@ jobs:
       - run: supabase start
       - run: supabase db reset
       - run: supabase test db
+      - name: Tenant isolation probe (smoke)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: bash scripts/isolation_probe.sh
