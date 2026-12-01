@@ -1,0 +1,220 @@
+// Data layer for the simple shop interface. The shop owner never sees accounts or journal entries:
+// every action below calls an existing, tested database function that writes the accounting itself.
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { computeInvoice } from "./invoice.ts";
+
+export type ShopContext = {
+  userId: string;
+  email: string;
+  orgId: string;
+  orgName: string;
+  role: string;
+  currency: string;
+  decimals: number;
+  branchId: string;
+  cashboxId: string | null;
+};
+
+export type ShopProduct = { id: string; name: string; price_minor: string; cost_minor: string; track_stock: boolean; currency: string };
+export type ShopContact = { id: string; name: string; kind: "customer" | "supplier" | "both"; phone: string | null; currency: string };
+export type CartLine = { productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint };
+export type Balance = { contactId: string; name: string; phone: string | null; side: "receivable" | "payable"; amount: bigint };
+
+export function todayISO(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function newKey(prefix: string): string {
+  const rand = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `${prefix}-${rand}`;
+}
+
+export function cartTotal(lines: CartLine[]): bigint {
+  const valid = lines.filter((l) => l.qtyMilli > 0n);
+  if (!valid.length) return 0n;
+  return computeInvoice(valid.map((l) => ({ qtyMilli: l.qtyMilli, unitMinor: l.unitMinor }))).total;
+}
+
+function fail(prefix: string, message?: string): never {
+  throw new Error(message ? `${prefix}: ${message}` : prefix);
+}
+
+/** Loads the signed-in user's first organization with its branch, cashbox and currency. */
+export async function loadContext(sb: SupabaseClient): Promise<ShopContext | null> {
+  const { data: u } = await sb.auth.getUser();
+  const user = u.user;
+  if (!user) return null;
+  const { data: m, error } = await sb.from("memberships").select("org_id, role, organizations(name, base_currency, default_currency)")
+    .eq("user_id", user.id).limit(1).maybeSingle();
+  if (error) fail("تعذر تحميل بيانات المحل", error.message);
+  if (!m) return { userId: user.id, email: user.email ?? "", orgId: "", orgName: "", role: "", currency: "", decimals: 2, branchId: "", cashboxId: null };
+  const org = (Array.isArray(m.organizations) ? m.organizations[0] : m.organizations) as { name: string; base_currency: string; default_currency: string | null } | null;
+  const currency = org?.default_currency || org?.base_currency || "USD";
+  const [{ data: cur }, { data: branches }, { data: boxes }] = await Promise.all([
+    sb.from("currencies").select("decimals").eq("code", currency).maybeSingle(),
+    sb.from("branches").select("id, name").eq("org_id", m.org_id).order("name"),
+    sb.from("cashboxes").select("id, branch_id, currency").eq("org_id", m.org_id).eq("currency", currency),
+  ]);
+  const branchId = branches?.[0]?.id ?? "";
+  const box = boxes?.find((b) => b.branch_id === branchId) ?? boxes?.find((b) => b.branch_id === null) ?? null;
+  return {
+    userId: user.id, email: user.email ?? "", orgId: m.org_id, orgName: org?.name ?? "", role: String(m.role),
+    currency, decimals: cur?.decimals ?? 2, branchId, cashboxId: box?.id ?? null,
+  };
+}
+
+export async function createShop(sb: SupabaseClient, name: string, currency: string): Promise<void> {
+  const { error } = await sb.rpc("create_organization", { p_name: name.trim(), p_base_currency: currency });
+  if (error) fail("تعذر إنشاء المحل", error.message);
+}
+
+export async function listProducts(sb: SupabaseClient, ctx: ShopContext): Promise<ShopProduct[]> {
+  const { data, error } = await sb.from("v_products_safe").select("id, name, price_minor, cost_minor, track_stock, currency")
+    .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).order("name");
+  if (error) fail("تعذر تحميل الأصناف", error.message);
+  return (data ?? []) as ShopProduct[];
+}
+
+export async function listContacts(sb: SupabaseClient, ctx: ShopContext, kind: "customer" | "supplier"): Promise<ShopContact[]> {
+  const { data, error } = await sb.from("v_contacts_safe").select("id, name, kind, phone, currency")
+    .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).in("kind", [kind, "both"]).order("name");
+  if (error) fail("تعذر تحميل الأسماء", error.message);
+  return (data ?? []) as ShopContact[];
+}
+
+export async function addContact(sb: SupabaseClient, ctx: ShopContext, name: string, kind: "customer" | "supplier", phone: string): Promise<string> {
+  const { data, error } = await sb.rpc("create_contact", {
+    p_org: ctx.orgId, p_name: name.trim(), p_kind: kind, p_currency: ctx.currency,
+    p_phone: phone.trim() || null, p_email: null, p_credit_limit_minor: "0", p_notes: null,
+    p_opening_balance_minor: "0", p_opening_side: kind === "customer" ? "receivable" : "payable",
+    p_opening_due_date: null, p_branch: ctx.branchId || null, p_key: newKey("shop-contact"),
+  });
+  if (error || typeof data !== "string") fail("تعذر حفظ الاسم", error?.message);
+  return data;
+}
+
+/**
+ * Records a sale or a purchase: unknown item names become products, then the invoice is
+ * inserted and posted in one go. paidMinor = total means cash; less than total puts the rest
+ * on the customer/supplier.
+ */
+export async function recordTrade(
+  sb: SupabaseClient, ctx: ShopContext, kind: "sales" | "purchase",
+  lines: CartLine[], paidMinor: bigint, contactId: string | null,
+): Promise<void> {
+  const active = lines.filter((l) => l.qtyMilli > 0n && (l.productId || l.name.trim()));
+  if (!active.length) fail("أضف صنفاً واحداً على الأقل");
+  if (active.some((l) => l.unitMinor <= 0n)) fail(kind === "sales" ? "اكتب سعر البيع لكل صنف" : "اكتب سعر الشراء لكل صنف");
+  const total = cartTotal(active);
+  if (total <= 0n) fail("الإجمالي صفر");
+  if (paidMinor < 0n || paidMinor > total) fail("المبلغ المدفوع يجب أن يكون بين صفر والإجمالي");
+  if (paidMinor < total && !contactId) fail(kind === "sales" ? "اختر الزبون الذي عليه الباقي" : "اختر المورد الذي له الباقي");
+  if (paidMinor > 0n && !ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
+  if (!ctx.branchId) fail("لا يوجد فرع للمحل");
+
+  const resolved: Array<{ productId: string; line: CartLine }> = [];
+  for (const l of active) {
+    if (l.productId) { resolved.push({ productId: l.productId, line: l }); continue; }
+    const { data, error } = await sb.rpc("upsert_quick_product", {
+      p_org: ctx.orgId, p_name: l.name.trim(), p_currency: ctx.currency,
+      p_price_minor: kind === "sales" ? l.unitMinor.toString() : "0",
+      p_cost_minor: kind === "purchase" ? l.unitMinor.toString() : "0",
+      p_track_stock: kind === "purchase",
+    });
+    const id = (data as { id?: string } | null)?.id;
+    if (error || !id) fail(`تعذر حفظ الصنف «${l.name.trim()}»`, error?.message);
+    resolved.push({ productId: id, line: l });
+  }
+
+  const number = `${kind === "sales" ? "S" : "P"}-${Date.now().toString().slice(-8)}`;
+  const { data: inv, error: e1 } = await sb.from("invoices").insert({
+    org_id: ctx.orgId, branch_id: ctx.branchId, kind, number, contact_id: contactId, currency: ctx.currency,
+    issue_date: todayISO(), status: "draft", total_minor: total.toString(), paid_minor: paidMinor.toString(), created_by: ctx.userId,
+  }).select("id").single();
+  if (e1 || !inv) fail("تعذر حفظ العملية", e1?.message);
+  const { error: e2 } = await sb.from("invoice_lines").insert(resolved.map(({ productId, line }) => ({
+    invoice_id: inv.id, org_id: ctx.orgId, product_id: productId, qty_milli: line.qtyMilli.toString(),
+    unit_minor: line.unitMinor.toString(), discount_bp: 0, tax_bp: 0,
+  })));
+  if (e2) fail("تعذر حفظ الأصناف", e2.message);
+
+  const cashbox = paidMinor > 0n ? ctx.cashboxId : null;
+  const { error: e3 } = kind === "sales"
+    ? await sb.rpc("post_sales_invoice_pro", {
+        p_invoice: inv.id, p_paid_minor: paidMinor.toString(), p_contact_id: contactId, p_due_date: null,
+        p_key: newKey("shop-sale"), p_cashbox_id: cashbox,
+      })
+    : await sb.rpc("post_purchase_invoice", {
+        p_invoice: inv.id, p_key: newKey("shop-buy"), p_paid_minor: paidMinor.toString(),
+        p_contact_id: contactId, p_due_date: null, p_cashbox_id: cashbox,
+      });
+  // A failed posting leaves only an unposted draft: no money, stock or balance has moved.
+  if (e3) fail("لم تُسجَّل العملية", e3.message);
+}
+
+export async function recordExpense(sb: SupabaseClient, ctx: ShopContext, amountMinor: bigint, what: string, note: string): Promise<void> {
+  if (amountMinor <= 0n) fail("اكتب المبلغ");
+  if (!ctx.branchId) fail("لا يوجد فرع للمحل");
+  const memo = note.trim() ? `${what} — ${note.trim()}` : what;
+  const { error } = await sb.rpc("post_smart_expense", {
+    p_org: ctx.orgId, p_branch: ctx.branchId, p_date: todayISO(), p_currency: ctx.currency,
+    p_amount_minor: amountMinor.toString(), p_memo: memo, p_key: newKey("shop-exp"),
+  });
+  if (error) fail("لم يُسجَّل المصروف", error.message);
+}
+
+export async function listBalances(sb: SupabaseClient, ctx: ShopContext): Promise<Balance[]> {
+  const { data, error } = await sb.from("v_contact_balances").select("contact_id, name, phone, account_side, currency, balance_minor")
+    .eq("org_id", ctx.orgId).eq("currency", ctx.currency).not("account_side", "is", null);
+  if (error) fail("تعذر تحميل الديون", error.message);
+  return (data ?? [])
+    .map((r) => ({ contactId: r.contact_id as string, name: r.name as string, phone: (r.phone as string | null) ?? null,
+      side: r.account_side as "receivable" | "payable", amount: BigInt(String(r.balance_minor ?? "0")) }))
+    .filter((b) => b.amount > 0n)
+    .sort((a, b) => (a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : 0));
+}
+
+export async function settleBalance(sb: SupabaseClient, ctx: ShopContext, b: Balance, amountMinor: bigint): Promise<void> {
+  if (amountMinor <= 0n) fail("اكتب المبلغ");
+  if (amountMinor > b.amount) fail("المبلغ أكبر من الدين");
+  if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
+  const { error } = await sb.rpc("post_contact_payment", {
+    p_contact: b.contactId, p_side: b.side, p_branch: ctx.branchId, p_cashbox: ctx.cashboxId,
+    p_currency: ctx.currency, p_amount_minor: amountMinor.toString(), p_date: todayISO(), p_key: newKey("shop-pay"),
+  });
+  if (error) fail("لم تُسجَّل الدفعة", error.message);
+}
+
+export type TodayFigures = { salesToday: bigint; salesCount: number; cash: bigint; owedToMe: bigint; iOwe: bigint; lowStock: Array<{ name: string; qtyMilli: bigint }> };
+
+export async function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFigures> {
+  const [sales, dash, balances, stock, products] = await Promise.all([
+    sb.from("v_invoices_safe").select("total_minor").eq("org_id", ctx.orgId).eq("kind", "sales").eq("status", "posted")
+      .eq("currency", ctx.currency).eq("issue_date", todayISO()),
+    sb.rpc("get_executive_dashboard", { p_org: ctx.orgId, p_stagnant_days: 30 }),
+    listBalances(sb, ctx),
+    sb.from("v_stock_on_hand").select("product_id, qty_milli").eq("org_id", ctx.orgId),
+    sb.from("v_products_safe").select("id, name, track_stock").eq("org_id", ctx.orgId).eq("track_stock", true).eq("is_active", true),
+  ]);
+  if (sales.error) fail("تعذر تحميل مبيعات اليوم", sales.error.message);
+  if (dash.error) fail("تعذر تحميل الأرقام", dash.error.message);
+  const rows = (dash.data as { store_financials?: Array<{ currency: string; cash: string }> } | null)?.store_financials ?? [];
+  const mine = rows.find((r) => r.currency === ctx.currency);
+  const qty = new Map<string, bigint>();
+  for (const s of stock.data ?? []) qty.set(s.product_id as string, (qty.get(s.product_id as string) ?? 0n) + BigInt(String(s.qty_milli ?? "0")));
+  const lowStock = (products.data ?? [])
+    .map((p) => ({ name: p.name as string, qtyMilli: qty.get(p.id as string) ?? 0n }))
+    .filter((p) => p.qtyMilli <= 2000n)
+    .slice(0, 8);
+  return {
+    salesToday: (sales.data ?? []).reduce((t, r) => t + BigInt(String(r.total_minor ?? "0")), 0n),
+    salesCount: (sales.data ?? []).length,
+    cash: BigInt(mine?.cash ?? "0"),
+    owedToMe: balances.filter((b) => b.side === "receivable").reduce((t, b) => t + b.amount, 0n),
+    iOwe: balances.filter((b) => b.side === "payable").reduce((t, b) => t + b.amount, 0n),
+    lowStock,
+  };
+}
