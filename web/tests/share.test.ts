@@ -24,7 +24,7 @@ test("phone numbers become wa.me digits", () => {
 test("WhatsApp links and reminder text", () => {
   assert.equal(whatsappLink("963999123456", "a b"), "https://wa.me/963999123456?text=a%20b");
   assert.equal(whatsappLink(null, "x"), "https://wa.me/?text=x");
-  assert.match(debtReminderText({ name: "أبو أحمد", shop: "بقالة الأمل", amount: 25000n, currency: "USD", decimals: 2 }), /250\.00 USD/);
+  assert.match(debtReminderText({ name: "أبو أحمد", shop: "بقالة الأمل", amount: 25000n, currency: "USD", decimals: 2 }), /250\.00 \$/);
 });
 
 test("receipt text lists every item with quantity, price, line total, date and day", () => {
@@ -38,7 +38,34 @@ test("receipt text lists every item with quantity, price, line total, date and d
   assert.match(t, /الثلاثاء 1\/12\/2026/);
   assert.match(t, /2 × 1\.50 = 3\.00/);
   assert.match(t, /1\.5 × 3\.33 = 5\.00/);
-  assert.match(t, /المجموع: 8\.00 USD/);
-  assert.match(t, /الباقي دَين: 5\.00 USD/);
+  assert.match(t, /المجموع: 8\.00 \$/);
+  assert.match(t, /الباقي دَين: 5\.00 \$/);
   assert.equal(qtyText(1250n), "1.25");
+});
+
+import { curShort, refTotalOf, showMoney } from "../src/lib/share.ts";
+
+test("Syrian receipt: dollar prices at the invoice rate, the rate and the dollar total are printed", () => {
+  const r: Receipt = {
+    id: "i", number: "S-2", kind: "sales", createdAt: new Date(2026, 11, 1, 9, 30).toISOString(),
+    partyName: null, partyPhone: null, currency: "SYP",
+    // 2 kg ghee at 1.30$ with 1$ = 12,000 SYP: 15,600 SYP per kg, 31,200 SYP in all.
+    lines: [{ name: "سمنة", qtyMilli: 2000n, unitMinor: 1560000n, refUnitMinor: 130n }],
+    total: 3120000n, paid: 3120000n, fx: { base: "USD", rate: "12000.00000000" },
+  };
+  const t = receiptText(r, "بقالة الأمل", 2);
+  assert.match(t, /2 × 15,600 \(1\.30\$\) = 31,200/);
+  assert.match(t, /المجموع: 31,200 ل\.س/);
+  assert.match(t, /سعر الصرف: 1\$ = 12,000 ل\.س/);
+  assert.match(t, /المجموع بالدولار: 2\.60\$/);
+  assert.equal(refTotalOf(r), 260n);
+  assert.equal(refTotalOf({ ...r, lines: [...r.lines, { name: "خبز", qtyMilli: 1000n, unitMinor: 500000n }] }), null);
+});
+
+test("whole-number currencies hide only a zero fraction", () => {
+  assert.equal(showMoney(1560000n, 2, "SYP"), "15,600");
+  assert.equal(showMoney(1560050n, 2, "SYP"), "15,600.50");
+  assert.equal(showMoney(130n, 2, "USD"), "1.30");
+  assert.equal(curShort("SYP"), "ل.س");
+  assert.equal(curShort("XYZ"), "XYZ");
 });
