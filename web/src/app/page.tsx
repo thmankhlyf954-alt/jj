@@ -1,4 +1,5 @@
 "use client";
+import { localizeErrorText } from "@/lib/rpc-errors";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
@@ -186,7 +187,7 @@ export default function HomePage() {
   const authenticatedUserId = user?.id ?? "";
   const decimalsOf = (code: string) => currencies.find((c) => c.code === code)?.decimals ?? 2;
 
-  const notify = (type: "ok" | "err", text: string) => setMsg({ type, text });
+  const notify = (type: "ok" | "err", text: string) => setMsg({ type, text: type === "err" ? localizeErrorText(text) : text });
 
   function switchOrganization(nextOrgId: string) {
     orgLoadRequestRef.current += 1;

@@ -4,6 +4,13 @@
  * the UI translates the known ones and shows unknown ones unchanged after an Arabic lead.
  */
 const MESSAGES: Array<[RegExp, string]> = [
+  [/accounts_org_id_code_key/i, "رمز الحساب مستخدم مسبقاً في هذه الشركة؛ اختر رمزاً آخر."],
+  [/duplicate key value violates unique constraint/i, "هذه القيمة مسجلة مسبقاً؛ استخدم قيمة مختلفة."],
+  [/violates foreign key constraint/i, "لا يمكن تنفيذ العملية لأنها مرتبطة بسجل آخر غير موجود أو مستخدم."],
+  [/violates check constraint/i, "إحدى القيم المدخلة غير مقبولة."],
+  [/violates not-null constraint/i, "حقل مطلوب ترك فارغاً."],
+  [/row-level security/i, "لا تملك صلاحية تنفيذ هذه العملية."],
+  [/failed to fetch|network ?error|load failed/i, "تعذر الاتصال بالخادم؛ تحقق من الإنترنت ثم أعد المحاولة."],
   [/choose an existing customer for a credit invoice/i, "اختر عميلاً مسجلاً، أو اجعل الفاتورة مدفوعة بالكامل."],
   [/choose an existing supplier for a credit purchase/i, "اختر مورداً مسجلاً، أو اجعل فاتورة الشراء مدفوعة بالكامل."],
   [/a customer record is required for an unpaid invoice balance/i, "الرصيد غير المدفوع يحتاج عميلاً مسجلاً."],
@@ -34,4 +41,23 @@ export function arabicRpcError(message: string | null | undefined): string {
   if (!raw) return "حدث خطأ غير معروف.";
   for (const [pattern, text] of MESSAGES) if (pattern.test(raw)) return text;
   return `تعذر إكمال العملية (${raw})`;
+}
+
+const ARABIC = /[\u0600-\u06FF]/;
+const LATIN_WORDS = /[A-Za-z]{3,}(?:\s+[A-Za-z_"]+){1,}/;
+
+/**
+ * For any error text shown to the user: keeps Arabic text as is and replaces an English
+ * server message (whole text, or the part after the last ": ") with its Arabic meaning.
+ */
+export function localizeErrorText(text: string): string {
+  if (!LATIN_WORDS.test(text)) return text;
+  if (!ARABIC.test(text)) return arabicRpcError(text);
+  const cut = text.lastIndexOf(": ");
+  if (cut < 0) return text;
+  const head = text.slice(0, cut);
+  const tail = text.slice(cut + 2);
+  if (ARABIC.test(tail) || !LATIN_WORDS.test(tail)) return text;
+  const translated = arabicRpcError(tail);
+  return translated.startsWith("تعذر إكمال العملية") ? text : `${head}: ${translated}`;
 }
