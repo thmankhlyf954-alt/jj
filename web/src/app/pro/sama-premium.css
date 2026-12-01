@@ -1,0 +1,998 @@
+/* Sama Business — Premium Edition layer for the advanced (/pro) screens.
+ * Loaded LAST by app/pro/page.tsx. Presentation only: no accounting, auth,
+ * permission, data or navigation behaviour lives here.
+ *
+ * Scope: every rule targets the signed-in shell (.sama-app-shell) or the
+ * sign-in screen (the <main> that holds the .max-w-md auth card), except the
+ * page canvas (html/body), which follows the same light/dark values the main
+ * app uses.
+ *
+ * Colours are expressed through --sp-* variables so the dark theme
+ * (html[data-theme="dark"]) and print only need to redefine the variables.
+ * Selectors are prefixed with `html body` on purpose: the earlier layers use
+ * !important and fairly specific selectors, and this layer must win over them.
+ */
+
+/* ------------------------------------------------------------------ */
+/* 1. Brand tokens                                                     */
+/* ------------------------------------------------------------------ */
+.sama-app-shell,
+:is(main.min-h-screen:has(> .max-w-md)) {
+  --sp-royal: #1769E0;
+  --sp-royal-hover: #1259C4;
+  --sp-sky: #38A6FF;
+  --sp-navy: #101D35;
+  --sp-navy-2: #15264A;
+  --sp-white: #FFFFFF;
+  --sp-bg: #F3F6FC;
+  --sp-green: #18B879;
+  --sp-red: #E84B59;
+  --sp-gold: #E8AD36;
+  --sp-purple: #8758DB;
+
+  --sp-text: #0F1B33;
+  --sp-muted: #6B7A90;
+  --sp-line: #E4EAF3;
+  --sp-line-strong: #D6DFEC;
+
+  --sp-card: #FFFFFF;
+  --sp-card-solid: #FFFFFF;
+  --sp-fill: #F6F8FC;          /* inputs, secondary buttons, sub-surfaces */
+  --sp-input: #FFFFFF;
+  --sp-thead: #F3F6FC;
+  --sp-row-alt: #FAFBFE;
+  --sp-row-hover: #EEF5FF;
+
+  --sp-royal-ink: #1769E0;
+  --sp-royal-tint: #EAF2FE;
+  --sp-green-ink: #0E9A62;
+  --sp-green-tint: #E8F8F1;
+  --sp-green-line: #BFEBD8;
+  --sp-red-ink: #D33343;
+  --sp-red-tint: #FDEEF0;
+  --sp-red-line: #F7C9CE;
+  --sp-gold-ink: #A06A08;
+  --sp-gold-tint: #FDF6E6;
+  --sp-gold-line: #F3DDA8;
+  --sp-purple-ink: #7445C9;
+
+  --sp-kpi-sales: #EEF5FF;
+  --sp-kpi-expenses: #FFF6E8;
+  --sp-kpi-profit: #EAF9F2;
+
+  --sp-ring: rgba(23, 105, 224, .18);
+  --sp-radius: 18px;
+  --sp-shadow: 0 10px 30px -12px rgba(16, 29, 53, .18);
+  --sp-shadow-sm: 0 4px 14px -8px rgba(16, 29, 53, .16);
+  --sp-shadow-lg: 0 30px 60px -24px rgba(16, 29, 53, .30), 0 2px 6px rgba(16, 29, 53, .04);
+  --sp-font: "IBM Plex Sans Arabic", "Inter", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+  --sp-font-ltr: "Inter", "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+}
+
+/* Dark appearance (set by the main app / pro page on <html data-theme>). */
+html[data-theme="dark"] .sama-app-shell,
+html[data-theme="dark"] :is(main.min-h-screen:has(> .max-w-md)) {
+  --sp-bg: #0B1426;
+  --sp-text: #E8EEF8;
+  --sp-muted: #9AA8BF;
+  --sp-line: #1F3050;
+  --sp-line-strong: #2A3F63;
+
+  --sp-card: linear-gradient(160deg, #13223D 0%, #111E36 100%);
+  --sp-card-solid: #111E36;
+  --sp-fill: #0E1A30;
+  --sp-input: #0E1A30;
+  --sp-thead: #0F1C33;
+  --sp-row-alt: rgba(255, 255, 255, .022);
+  --sp-row-hover: rgba(56, 166, 255, .09);
+
+  --sp-royal-ink: #6FB2FF;
+  --sp-royal-tint: rgba(23, 105, 224, .20);
+  --sp-green-ink: #3DD69B;
+  --sp-green-tint: rgba(24, 184, 121, .14);
+  --sp-green-line: rgba(24, 184, 121, .34);
+  --sp-red-ink: #FF7C88;
+  --sp-red-tint: rgba(232, 75, 89, .14);
+  --sp-red-line: rgba(232, 75, 89, .36);
+  --sp-gold-ink: #F3C25E;
+  --sp-gold-tint: rgba(232, 173, 54, .13);
+  --sp-gold-line: rgba(232, 173, 54, .34);
+  --sp-purple-ink: #B79BF2;
+
+  --sp-kpi-sales: rgba(23, 105, 224, .14);
+  --sp-kpi-expenses: rgba(232, 173, 54, .12);
+  --sp-kpi-profit: rgba(24, 184, 121, .12);
+
+  --sp-ring: rgba(56, 166, 255, .30);
+  --sp-shadow: 0 10px 30px -12px rgba(0, 0, 0, .55);
+  --sp-shadow-sm: 0 4px 14px -8px rgba(0, 0, 0, .5);
+  --sp-shadow-lg: 0 30px 60px -24px rgba(0, 0, 0, .7), 0 0 0 1px rgba(255, 255, 255, .02);
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. Page canvas & typography                                         */
+/* ------------------------------------------------------------------ */
+html:not([data-theme="dark"]),
+html:not([data-theme="dark"]) body {
+  background-color: #F3F6FC !important;
+  background-image: none !important;
+  color: #0F1B33 !important;
+  color-scheme: light;
+}
+html[data-theme="dark"],
+html[data-theme="dark"] body {
+  background-color: #0B1426 !important;
+  background-image: none !important;
+  color: #E8EEF8 !important;
+  color-scheme: dark;
+}
+html body .sama-app-shell,
+html body :is(main.min-h-screen:has(> .max-w-md)) {
+  font-family: var(--sp-font);
+  color: var(--sp-text) !important;
+  font-feature-settings: "kern" 1;
+}
+html[dir="ltr"] body .sama-app-shell,
+html[dir="ltr"] body :is(main.min-h-screen:has(> .max-w-md)),
+html body .sama-app-shell[dir="ltr"] {
+  font-family: var(--sp-font-ltr);
+}
+html body .sama-app-shell ::selection { background: rgba(23, 105, 224, .18); color: inherit; }
+
+/* Financial figures line up in columns. */
+html body .sama-app-shell :is(td, th, .font-mono, [dir="ltr"], input[inputmode="decimal"], input[type="number"]) {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* Headings follow their surface colour (navy on light, white on dark/hero). */
+html[data-theme="dark"] body .sama-app-shell :is(h1, h2, h3, h4, h5, h6, strong, th),
+html[data-theme="dark"] body :is(main.min-h-screen:has(> .max-w-md)) :is(h1, h2, h3, h4, strong) {
+  color: inherit;
+}
+
+/* Keyboard focus is always visible and on-brand. */
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :is(button, a, summary, [role="button"]):focus-visible {
+  outline: 3px solid rgba(56, 166, 255, .55) !important;
+  outline-offset: 2px !important;
+}
+
+/* ------------------------------------------------------------------ */
+/* 3. Shell width + header (clean white top bar)                       */
+/* ------------------------------------------------------------------ */
+html body .sama-app-shell {
+  color: var(--sp-text) !important;
+}
+
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar {
+  background: var(--sp-card) !important;
+  color: var(--sp-text) !important;
+  border: 1px solid var(--sp-line) !important;
+  border-top: 1px solid var(--sp-line) !important;
+  border-radius: var(--sp-radius) !important;
+  box-shadow: var(--sp-shadow-sm) !important;
+  padding: 12px 16px !important;
+}
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar::after { display: none !important; }
+
+/* Brand: royal 3D-ish logo tile + navy wordmark + "PRO" chip. */
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar > div:first-child > div:first-child {
+  width: 44px !important;
+  height: 44px !important;
+  border-radius: 14px !important;
+  background: linear-gradient(150deg, #38A6FF 0%, #1769E0 55%, #1250B0 100%) !important;
+  border: 1px solid rgba(255, 255, 255, .5) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 8px 18px -8px rgba(23, 105, 224, .7) !important;
+}
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar > div:first-child > div:first-child svg {
+  color: #FFFFFF !important;
+  stroke: #FFFFFF !important;
+}
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar h1 {
+  color: var(--sp-text) !important;
+  font-size: 1.15rem !important;
+  font-weight: 700 !important;
+  letter-spacing: -.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+html:not([data-theme="dark"]) body .sama-app-shell header.sama-royal-header.sama-clean-topbar h1 { color: var(--sp-navy) !important; }
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar h1::after {
+  content: "PRO";
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  line-height: 1.7;
+  color: #6B4500;
+  background: linear-gradient(135deg, #FBE3A6, #E8AD36);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6);
+}
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar p {
+  color: var(--sp-muted) !important;
+  font-size: .82rem !important;
+}
+
+/* Header controls: 40px pills on a subtle fill. */
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar button,
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar > div > select,
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar > div > label {
+  min-height: 40px !important;
+  background: var(--sp-fill) !important;
+  color: var(--sp-text) !important;
+  border: 1px solid var(--sp-line) !important;
+  border-radius: 12px !important;
+  box-shadow: none !important;
+  font-weight: 600 !important;
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease !important;
+}
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar button * {
+  color: var(--sp-text) !important;
+  font-weight: 600 !important;
+}
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar button svg {
+  color: var(--sp-royal-ink) !important;
+  stroke: var(--sp-royal-ink) !important;
+}
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar button:hover,
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar > div > select:hover {
+  border-color: var(--sp-royal) !important;
+  background: var(--sp-royal-tint) !important;
+}
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar button:focus-visible,
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar select:focus {
+  border-color: var(--sp-royal) !important;
+  box-shadow: 0 0 0 4px var(--sp-ring) !important;
+}
+/* Sign-out turns red on hover. */
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar button.hover\:bg-rose-900\/60:hover {
+  background: var(--sp-red-tint) !important;
+  border-color: var(--sp-red-line) !important;
+}
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar button.hover\:bg-rose-900\/60:hover,
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar button.hover\:bg-rose-900\/60:hover * {
+  color: var(--sp-red-ink) !important;
+  stroke: var(--sp-red-ink) !important;
+}
+/* Default-currency pill: the inner select is borderless inside its label. */
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar > div > label {
+  display: inline-flex !important;
+  align-items: center;
+  padding: 0 8px !important;
+}
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar > div > label span {
+  color: var(--sp-muted) !important;
+  font-weight: 600 !important;
+}
+html body .sama-app-shell header.sama-royal-header.sama-clean-topbar > div > label select {
+  min-height: 0 !important;
+  height: auto !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--sp-text) !important;
+  font-weight: 700 !important;
+}
+
+/* Back to the main dashboard. */
+html body .sama-app-shell header.sama-royal-header .sama-pro-home-link {
+  min-height: 40px;
+  color: var(--sp-royal-ink) !important;
+  background: var(--sp-royal-tint) !important;
+  border: 1px solid transparent !important;
+  border-radius: 12px !important;
+  text-decoration: none !important;
+  font-weight: 700 !important;
+  transition: background-color .16s ease, color .16s ease, box-shadow .16s ease;
+}
+html body .sama-app-shell header.sama-royal-header .sama-pro-home-link:hover {
+  color: #FFFFFF !important;
+  background: var(--sp-royal) !important;
+  box-shadow: 0 8px 18px -10px rgba(23, 105, 224, .8);
+}
+
+/* ------------------------------------------------------------------ */
+/* 4. Cards & surfaces                                                 */
+/* ------------------------------------------------------------------ */
+html body .sama-app-shell :is(.bg-slate-900, .bg-white, .sama-classic-home-details):not(header):not(.sama-nav-item):not(.sama-kpi-card) {
+  background: var(--sp-card) !important;
+  color: var(--sp-text) !important;
+  border-color: var(--sp-line) !important;
+}
+html body .sama-app-shell :is(.bg-slate-900, .bg-white, .sama-classic-home-details).rounded-2xl:not(header):not(.sama-nav-item):not(.sama-kpi-card) {
+  border: 1px solid var(--sp-line) !important;
+  border-radius: var(--sp-radius) !important;
+  box-shadow: var(--sp-shadow) !important;
+}
+html body .sama-app-shell .bg-slate-900.rounded-xl:not(.sama-nav-item) {
+  border: 1px solid var(--sp-line) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--sp-shadow-sm) !important;
+}
+/* Sub-surfaces inside cards. */
+html body .sama-app-shell :is(.bg-slate-950:not(input):not(select):not(textarea), .bg-\[\#F7F9FC\], .bg-slate-50, .bg-slate-100, .bg-gray-50, .bg-gray-100) {
+  background: var(--sp-fill) !important;
+  color: var(--sp-text) !important;
+  border-color: var(--sp-line) !important;
+  box-shadow: none !important;
+}
+html body .sama-app-shell .sama-classic-home-details summary,
+html body .sama-app-shell .sama-classic-home-details summary span {
+  color: var(--sp-text) !important;
+}
+
+/* Hairlines. */
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :is(.border-slate-800, .border-slate-700, .border-slate-200, .border-\[\#E4EAF2\], .border-gray-200) {
+  border-color: var(--sp-line) !important;
+}
+html body .sama-app-shell :is(.divide-slate-800, .divide-slate-800\/70, .divide-y) > * {
+  border-color: var(--sp-line) !important;
+}
+
+/* Hero (navy/royal) — brand gradient; content keeps its white text. */
+html body .sama-app-shell .sama-royal-hero {
+  background:
+    radial-gradient(circle at 88% 0%, rgba(56, 166, 255, .32), transparent 42%),
+    linear-gradient(125deg, #101D35 0%, #15305E 55%, #1769E0 120%) !important;
+  border: 1px solid rgba(255, 255, 255, .10) !important;
+  border-radius: 22px !important;
+  box-shadow: 0 22px 44px -24px rgba(16, 29, 53, .7), inset 0 1px 0 rgba(255, 255, 255, .12) !important;
+  color: #FFFFFF !important;
+}
+
+/* KPI cards: white with a soft per-metric tint and accent line. */
+html body .sama-app-shell .sama-kpi-card {
+  background: var(--sp-card) !important;
+  color: var(--sp-text) !important;
+  border: 1px solid var(--sp-line) !important;
+  border-radius: var(--sp-radius) !important;
+  box-shadow: var(--sp-shadow) !important;
+}
+html body .sama-app-shell .sama-kpi-card[data-kpi="sales"] {
+  background: linear-gradient(160deg, var(--sp-card-solid) 45%, var(--sp-kpi-sales) 100%) !important;
+  border-top: 3px solid var(--sp-royal) !important;
+}
+html body .sama-app-shell .sama-kpi-card[data-kpi="expenses"] {
+  background: linear-gradient(160deg, var(--sp-card-solid) 45%, var(--sp-kpi-expenses) 100%) !important;
+  border-top: 3px solid var(--sp-gold) !important;
+}
+html body .sama-app-shell .sama-kpi-card[data-kpi="profit"] {
+  background: linear-gradient(160deg, var(--sp-card-solid) 45%, var(--sp-kpi-profit) 100%) !important;
+  border-top: 3px solid var(--sp-green) !important;
+}
+html body .sama-app-shell .sama-kpi-card:hover {
+  border-color: var(--sp-line-strong) !important;
+  box-shadow: 0 16px 34px -16px rgba(16, 29, 53, .26) !important;
+}
+html[data-theme="dark"] body .sama-app-shell .sama-kpi-card:hover {
+  box-shadow: 0 16px 34px -16px rgba(0, 0, 0, .7) !important;
+}
+html body .sama-app-shell .sama-kpi-card[data-kpi] .text-xs.text-xs {
+  color: var(--sp-muted) !important;
+}
+
+/* Quick actions. */
+html body .sama-app-shell .sama-quick-primary {
+  background: linear-gradient(180deg, #2A7CF0 0%, #1769E0 100%) !important;
+  color: #FFFFFF !important;
+  border: 1px solid #1460CF !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), 0 4px 0 #0F4FAE, 0 12px 20px -12px rgba(23, 105, 224, .8) !important;
+}
+html body .sama-app-shell .sama-quick-soft {
+  background: var(--sp-card) !important;
+  color: var(--sp-text) !important;
+  border: 1px solid var(--sp-line) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 3px 0 rgba(16, 29, 53, .07), 0 10px 18px -14px rgba(16, 29, 53, .4) !important;
+}
+html body .sama-app-shell .sama-quick-soft:hover { border-color: var(--sp-royal) !important; }
+
+/* Confirm dialog backdrop. */
+html body .sama-app-shell [role="dialog"].fixed { backdrop-filter: blur(4px); }
+html body .sama-app-shell [role="dialog"].fixed > .bg-slate-900 {
+  border-radius: 20px !important;
+  box-shadow: var(--sp-shadow-lg) !important;
+}
+
+/* ------------------------------------------------------------------ */
+/* 5. Text colour remaps (light + dark through variables)              */
+/*    Classes are doubled to outrank earlier desktop-only overrides.   */
+/* ------------------------------------------------------------------ */
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :is(.text-slate-100, .text-slate-200, .text-slate-300, .text-\[\#152743\], .text-gray-900, .text-slate-900):is(.text-slate-100, .text-slate-200, .text-slate-300, .text-\[\#152743\], .text-gray-900, .text-slate-900) {
+  color: var(--sp-text) !important;
+}
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :is(.text-slate-400, .text-slate-500, .text-\[\#68778D\], .text-gray-500, .text-slate-600):is(.text-slate-400, .text-slate-500, .text-\[\#68778D\], .text-gray-500, .text-slate-600) {
+  color: var(--sp-muted) !important;
+}
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :is(.text-\[\#2869DB\], .text-blue-400, .text-blue-500, .text-blue-600, .text-blue-700, .text-emerald-300, .text-emerald-400, .text-sky-300):is(.text-\[\#2869DB\], .text-blue-400, .text-blue-500, .text-blue-600, .text-blue-700, .text-emerald-300, .text-emerald-400, .text-sky-300) {
+  color: var(--sp-royal-ink) !important;
+}
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :is(.text-\[\#15803D\], .text-emerald-500, .text-emerald-600, .text-emerald-700, .text-green-600, .text-green-700):is(.text-\[\#15803D\], .text-emerald-500, .text-emerald-600, .text-emerald-700, .text-green-600, .text-green-700) {
+  color: var(--sp-green-ink) !important;
+}
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :is(.text-\[\#B91C1C\], .text-rose-300, .text-rose-400, .text-rose-500, .text-rose-600, .text-rose-700, .text-rose-800, .text-red-600, .text-red-700):is(.text-\[\#B91C1C\], .text-rose-300, .text-rose-400, .text-rose-500, .text-rose-600, .text-rose-700, .text-rose-800, .text-red-600, .text-red-700) {
+  color: var(--sp-red-ink) !important;
+}
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :is(.text-\[\#C2410C\], .text-amber-300, .text-amber-400, .text-amber-700, .text-amber-900, .text-orange-600):is(.text-\[\#C2410C\], .text-amber-300, .text-amber-400, .text-amber-700, .text-amber-900, .text-orange-600) {
+  color: var(--sp-gold-ink) !important;
+}
+html body .sama-app-shell :is(.text-violet-500, .text-purple-600, .text-indigo-600):is(.text-violet-500, .text-purple-600, .text-indigo-600) {
+  color: var(--sp-purple-ink) !important;
+}
+html body .sama-app-shell .text-\[\#C5A46D\].text-\[\#C5A46D\] { color: var(--sp-gold) !important; }
+
+/* ------------------------------------------------------------------ */
+/* 6. Status surfaces: alerts, badges                                  */
+/* ------------------------------------------------------------------ */
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :is(.bg-rose-950\/70, .bg-rose-950\/60, .bg-rose-50, .bg-rose-950\/40):not(.sama-royal-hero *) {
+  background: var(--sp-red-tint) !important;
+  color: var(--sp-red-ink) !important;
+  border-color: var(--sp-red-line) !important;
+}
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :is(.bg-emerald-950\/70, .bg-\[\#ECFDF3\], .bg-green-50, .bg-emerald-50) {
+  background: var(--sp-green-tint) !important;
+  color: var(--sp-green-ink) !important;
+  border-color: var(--sp-green-line) !important;
+}
+html body .sama-app-shell :is(.bg-amber-50, .bg-amber-950\/40) {
+  background: var(--sp-gold-tint) !important;
+  color: var(--sp-gold-ink) !important;
+  border-color: var(--sp-gold-line) !important;
+}
+html body .sama-app-shell :is(.bg-blue-50, .bg-sky-50, .bg-emerald-600\/20, .bg-emerald-500\/20):not(.sama-nav-item) {
+  background: var(--sp-royal-tint) !important;
+  color: var(--sp-royal-ink) !important;
+}
+html body .sama-app-shell :is(.border-rose-300, .border-rose-300\/40, .border-rose-700\/60, .border-rose-500\/30) { border-color: var(--sp-red-line) !important; }
+html body .sama-app-shell :is(.border-amber-200) { border-color: var(--sp-gold-line) !important; }
+html body .sama-app-shell :is(.border-\[\#BBF7D0\], .border-emerald-500\/30) { border-color: var(--sp-green-line) !important; }
+
+/* Badges / chips (balance chips, small rounded labels). */
+html body .sama-app-shell span.bg-slate-800 {
+  background: var(--sp-royal-tint) !important;
+  color: var(--sp-royal-ink) !important;
+  border-radius: 8px !important;
+  font-weight: 600;
+}
+html body .sama-app-shell span:is(.rounded-full, .rounded, .rounded-lg)[class*="bg-"]:not(.sama-nav-icon-tile):not(.sama-kpi-icon) {
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+
+/* ------------------------------------------------------------------ */
+/* 7. Buttons                                                          */
+/* ------------------------------------------------------------------ */
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) button:is(.bg-emerald-600, .bg-blue-600, .bg-indigo-600, .bg-\[\#2869DB\]):not(.sama-nav-item) {
+  background: linear-gradient(180deg, #2A7CF0 0%, #1769E0 100%) !important;
+  color: #FFFFFF !important;
+  border: 1px solid #1460CF !important;
+  border-radius: 12px !important;
+  font-weight: 600 !important;
+  box-shadow: 0 8px 18px -10px rgba(23, 105, 224, .75), inset 0 1px 0 rgba(255, 255, 255, .18) !important;
+  transition: filter .16s ease, box-shadow .16s ease, transform .12s ease !important;
+}
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) button:is(.bg-emerald-600, .bg-blue-600, .bg-indigo-600, .bg-\[\#2869DB\]):not(.sama-nav-item) * {
+  color: inherit !important;
+}
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) button:is(.bg-emerald-600, .bg-blue-600, .bg-indigo-600, .bg-\[\#2869DB\]):not(.sama-nav-item):hover:not(:disabled) {
+  filter: brightness(1.07);
+  box-shadow: 0 12px 22px -10px rgba(23, 105, 224, .85), inset 0 1px 0 rgba(255, 255, 255, .2) !important;
+}
+html body .sama-app-shell :is(div, span).bg-\[\#2869DB\] { background-color: var(--sp-royal) !important; }
+
+/* Success (green). */
+html body .sama-app-shell button:is(.bg-green-600, .bg-green-500, .bg-emerald-700, .bg-teal-600) {
+  background: linear-gradient(180deg, #22C987 0%, #18B879 100%) !important;
+  color: #FFFFFF !important;
+  border: 1px solid #13A56B !important;
+  border-radius: 12px !important;
+  box-shadow: 0 8px 18px -10px rgba(24, 184, 121, .7) !important;
+}
+/* Danger (red). */
+html body .sama-app-shell button:is(.bg-rose-600, .bg-rose-700, .bg-red-600, .bg-red-500) {
+  background: linear-gradient(180deg, #EE5F6C 0%, #E84B59 100%) !important;
+  color: #FFFFFF !important;
+  border: 1px solid #D63C4A !important;
+  border-radius: 12px !important;
+  box-shadow: 0 8px 18px -10px rgba(232, 75, 89, .7) !important;
+}
+/* Warning / special (gold). */
+html body .sama-app-shell button.bg-amber-600 {
+  background: linear-gradient(180deg, #F0BE55 0%, #E8AD36 100%) !important;
+  color: #3A2604 !important;
+  border: 1px solid #D49A26 !important;
+  border-radius: 12px !important;
+  box-shadow: 0 8px 18px -10px rgba(232, 173, 54, .7) !important;
+}
+/* Secondary (neutral). */
+html body .sama-app-shell button:is(.bg-slate-800, .bg-slate-700, .bg-slate-100, .bg-\[\#F7F9FC\]):not(.sama-nav-item) {
+  background: var(--sp-fill) !important;
+  color: var(--sp-text) !important;
+  border: 1px solid var(--sp-line-strong) !important;
+  border-radius: 12px !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+html body .sama-app-shell button:is(.bg-slate-800, .bg-slate-700, .bg-slate-100, .bg-\[\#F7F9FC\]):not(.sama-nav-item):hover:not(:disabled) {
+  border-color: var(--sp-royal) !important;
+  color: var(--sp-royal-ink) !important;
+  background: var(--sp-royal-tint) !important;
+}
+html body .sama-app-shell button:active:not(:disabled):not(.sama-nav-item) { transform: translateY(1px); }
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) button:disabled {
+  cursor: not-allowed;
+  box-shadow: none !important;
+  filter: saturate(.6);
+}
+
+/* ------------------------------------------------------------------ */
+/* 8. Inputs & selects                                                 */
+/* ------------------------------------------------------------------ */
+/* :where() keeps specificity low so header-specific select rules still win. */
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]), select, textarea) {
+  min-height: 44px;
+  background: var(--sp-input) !important;
+  color: var(--sp-text) !important;
+  border: 1px solid var(--sp-line-strong) !important;
+  border-radius: 12px !important;
+  box-shadow: none;
+  transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease !important;
+}
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :where(textarea) { min-height: 88px; }
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :where(input, select, textarea):where(:hover:not(:disabled):not(:focus)) {
+  border-color: #B9C7DB !important;
+}
+html[data-theme="dark"] body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :where(input, select, textarea):where(:hover:not(:disabled):not(:focus)) {
+  border-color: #3A5480 !important;
+}
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :where(input, select, textarea):focus {
+  outline: none !important;
+  border-color: var(--sp-royal) !important;
+  box-shadow: 0 0 0 4px var(--sp-ring) !important;
+}
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :is(input, textarea)::placeholder {
+  color: var(--sp-muted) !important;
+  opacity: .85 !important;
+}
+html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) :where(input, select, textarea):disabled {
+  opacity: .6;
+  cursor: not-allowed;
+}
+html body .sama-app-shell :is(input[type="checkbox"], input[type="radio"]) {
+  min-height: 0 !important;
+  accent-color: var(--sp-royal);
+}
+html body .sama-app-shell select option { background: var(--sp-card-solid); color: var(--sp-text); }
+
+/* ------------------------------------------------------------------ */
+/* 9. Tables                                                          */
+/* ------------------------------------------------------------------ */
+html body .sama-app-shell table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+html body .sama-app-shell table thead th,
+html body .sama-app-shell table thead td {
+  background: var(--sp-thead) !important;
+  color: var(--sp-muted) !important;
+  font-size: .78rem !important;
+  font-weight: 700 !important;
+  letter-spacing: .01em;
+  white-space: nowrap;
+  padding: .7rem .75rem !important;
+  border-bottom: 1px solid var(--sp-line) !important;
+}
+html body .sama-app-shell table thead { border-color: var(--sp-line) !important; }
+html body .sama-app-shell table tbody td {
+  color: var(--sp-text) !important;
+  padding: .7rem .75rem !important;
+  border-color: var(--sp-line) !important;
+  vertical-align: middle;
+}
+html body .sama-app-shell table tbody tr { transition: background-color .12s ease; }
+html body .sama-app-shell table tbody tr:nth-child(even) { background: var(--sp-row-alt) !important; }
+html body .sama-app-shell table tbody tr:hover { background: var(--sp-row-hover) !important; }
+html body .sama-app-shell table tfoot td,
+html body .sama-app-shell table tfoot th {
+  background: var(--sp-thead) !important;
+  color: var(--sp-text) !important;
+  font-weight: 700;
+}
+html body .sama-app-shell .overflow-x-auto:has(> table) {
+  border-radius: 14px;
+}
+
+/* ------------------------------------------------------------------ */
+/* 10. Main navigation — navy band (after the generic remaps on purpose) */
+/* ------------------------------------------------------------------ */
+html body .sama-app-shell nav.sama-main-nav {
+  background: linear-gradient(180deg, #13223F 0%, #101D35 100%) !important;
+  border: 1px solid rgba(255, 255, 255, .06) !important;
+  box-shadow: 0 18px 40px -20px rgba(16, 29, 53, .6) !important;
+  backdrop-filter: none !important;
+  grid-template-columns: none !important;
+}
+html[data-theme="dark"] body .sama-app-shell nav.sama-main-nav {
+  background: linear-gradient(180deg, #0F1B33 0%, #0A1426 100%) !important;
+  border-color: #1F3050 !important;
+  box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .8) !important;
+}
+
+html body .sama-app-shell nav.sama-main-nav .sama-nav-item.sama-nav-item {
+  position: relative;
+  background: transparent !important;
+  color: rgba(255, 255, 255, .72) !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  font-weight: 600 !important;
+  transform: none;
+  transition: background-color .18s ease, color .18s ease, box-shadow .18s ease, border-color .18s ease !important;
+}
+html body .sama-app-shell nav.sama-main-nav .sama-nav-item.sama-nav-item > span:nth-child(2) {
+  color: inherit !important;
+}
+html body .sama-app-shell nav.sama-main-nav .sama-nav-item.sama-nav-item:hover:not(.is-active) {
+  background: rgba(255, 255, 255, .07) !important;
+  color: #FFFFFF !important;
+  border-color: rgba(255, 255, 255, .06) !important;
+  transform: none !important;
+}
+html body .sama-app-shell nav.sama-main-nav .sama-nav-item.is-active {
+  background: linear-gradient(135deg, #2A7CF0 0%, #1769E0 60%, #1259C4 100%) !important;
+  color: #FFFFFF !important;
+  border-color: rgba(255, 255, 255, .14) !important;
+  box-shadow: 0 10px 24px -10px rgba(23, 105, 224, .85), 0 0 0 1px rgba(56, 166, 255, .25), inset 0 1px 0 rgba(255, 255, 255, .2) !important;
+}
+html body .sama-app-shell nav.sama-main-nav .sama-nav-item.is-active .sama-nav-icon-tile {
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, .95),
+    inset 0 -2px 1px rgba(35, 55, 85, .12),
+    0 3px 0 rgba(8, 30, 70, .35),
+    0 0 0 2px rgba(255, 255, 255, .35) !important;
+}
+html body .sama-app-shell nav.sama-main-nav .sama-nav-item.sama-nav-item:focus-visible {
+  outline: 3px solid rgba(56, 166, 255, .7) !important;
+  outline-offset: 2px !important;
+}
+/* "Soon" badge on navy. */
+html body .sama-app-shell nav.sama-main-nav .sama-nav-item.sama-nav-item > span:nth-child(3) {
+  background: rgba(232, 173, 54, .18) !important;
+  color: #F6CD72 !important;
+  border-radius: 999px !important;
+  font-weight: 700 !important;
+}
+
+/* Desktop: fixed navy side rail (the mockup's sidebar). */
+@media (min-width: 1024px) {
+  html body .sama-app-shell {
+    width: min(100% - 2rem, 1720px) !important;
+    max-width: none !important;
+    margin-inline: auto !important;
+    padding-inline-start: 272px !important;
+    padding-inline-end: 0 !important;
+  }
+  html body .sama-app-shell nav.sama-main-nav {
+    position: fixed !important;
+    top: 16px !important;
+    bottom: 16px !important;
+    inset-inline-start: max(16px, calc((100% - 1720px) / 2)) !important;
+    inset-inline-end: auto !important;
+    width: 248px !important;
+    height: auto !important;
+    max-height: none !important;
+    z-index: 40 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    flex-wrap: nowrap !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+    gap: 4px !important;
+    padding: 14px 12px !important;
+    border-radius: 22px !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+  }
+  html body .sama-app-shell nav.sama-main-nav::before {
+    content: "Sama Business";
+    display: block;
+    flex: 0 0 auto;
+    margin: 2px 4px 10px;
+    padding: 6px 8px 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, .08);
+    color: #FFFFFF;
+    font-family: "Inter", system-ui, sans-serif;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -.01em;
+    background: linear-gradient(90deg, #FFFFFF 0%, #9FD2FF 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  html body .sama-app-shell nav.sama-main-nav .sama-nav-item.sama-nav-item {
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 48px !important;
+    max-height: none !important;
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 12px !important;
+    padding: 6px 10px !important;
+    border-radius: 14px !important;
+    font-size: 14px !important;
+    text-align: start;
+  }
+  html body .sama-app-shell nav.sama-main-nav .sama-nav-item.sama-nav-item > span:nth-child(2) {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 14px !important;
+    line-height: 1.35 !important;
+    text-align: start;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html body .sama-app-shell nav.sama-main-nav .sama-nav-item.sama-nav-item > span:nth-child(3) {
+    flex: 0 0 auto;
+    padding: 1px 7px !important;
+    font-size: 10px !important;
+  }
+  html body .sama-app-shell nav.sama-main-nav .sama-nav-icon-tile {
+    width: 34px !important;
+    height: 34px !important;
+    flex: 0 0 34px !important;
+    margin: 0 !important;
+    border-radius: 11px !important;
+  }
+  html body .sama-app-shell nav.sama-main-nav .sama-nav-icon-tile svg { width: 18px; height: 18px; }
+  html body .sama-app-shell nav.sama-main-nav::-webkit-scrollbar { display: none; }
+}
+
+/* Phone & tablet: floating navy dock at the bottom (horizontal scroll). */
+@media (max-width: 1023px) {
+  html body .sama-app-shell nav.sama-main-nav {
+    position: fixed !important;
+    top: auto !important;
+    bottom: calc(8px + env(safe-area-inset-bottom)) !important;
+    left: 10px !important;
+    right: 10px !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    z-index: 45 !important;
+    display: flex !important;
+    flex-flow: row nowrap !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 4px !important;
+    padding: 6px !important;
+    border-radius: 20px !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  html body .sama-app-shell nav.sama-main-nav::before { content: none; }
+  html body .sama-app-shell nav.sama-main-nav::-webkit-scrollbar { display: none; }
+  html body .sama-app-shell nav.sama-main-nav .sama-nav-item.sama-nav-item {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: 70px !important;
+    max-width: 96px !important;
+    height: 60px !important;
+    min-height: 60px !important;
+    max-height: 60px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 3px !important;
+    padding: 5px 8px !important;
+    border-radius: 15px !important;
+    font-size: 10.5px !important;
+    overflow: visible !important;
+  }
+  html body .sama-app-shell nav.sama-main-nav .sama-nav-item.sama-nav-item > span:nth-child(2) {
+    font-size: 10.5px !important;
+    line-height: 1.2 !important;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  html body .sama-app-shell nav.sama-main-nav .sama-nav-item.sama-nav-item > span:nth-child(3) {
+    position: absolute;
+    top: 2px;
+    inset-inline-end: 2px;
+    padding: 0 5px !important;
+    font-size: 8px !important;
+    line-height: 1.5 !important;
+  }
+  html body .sama-app-shell nav.sama-main-nav .sama-nav-icon-tile {
+    width: 28px !important;
+    height: 28px !important;
+    flex: 0 0 28px !important;
+    border-radius: 10px !important;
+  }
+  html body .sama-app-shell nav.sama-main-nav .sama-nav-icon-tile svg { width: 16px; height: 16px; }
+  html body .sama-app-shell { padding-bottom: calc(96px + env(safe-area-inset-bottom)) !important; }
+  html body .sama-app-shell header.sama-royal-header.sama-clean-topbar { padding: 10px 12px !important; }
+}
+
+/* ------------------------------------------------------------------ */
+/* 11. Sign-in screen                                                  */
+/* ------------------------------------------------------------------ */
+html body :is(main.min-h-screen:has(> .max-w-md)) {
+  background:
+    radial-gradient(900px 520px at 50% -12%, rgba(56, 166, 255, .20), transparent 62%),
+    radial-gradient(700px 420px at 100% 110%, rgba(23, 105, 224, .10), transparent 60%),
+    var(--sp-bg);
+}
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md {
+  background: var(--sp-card) !important;
+  color: var(--sp-text) !important;
+  border: 1px solid var(--sp-line) !important;
+  border-radius: 24px !important;
+  padding: 32px 28px !important;
+  box-shadow: var(--sp-shadow-lg) !important;
+}
+/* Logo tile. */
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md > .flex:first-child > div:first-child {
+  width: 48px !important;
+  height: 48px !important;
+  border-radius: 15px !important;
+  background: linear-gradient(150deg, #38A6FF 0%, #1769E0 55%, #1250B0 100%) !important;
+  border: 1px solid rgba(255, 255, 255, .5) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 10px 20px -8px rgba(23, 105, 224, .7) !important;
+}
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md > .flex:first-child > div:first-child svg {
+  color: #FFFFFF !important;
+  stroke: #FFFFFF !important;
+}
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md h1 {
+  font-size: 1.35rem !important;
+  letter-spacing: -.01em;
+}
+html:not([data-theme="dark"]) body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md :is(h1, h2) { color: var(--sp-navy) !important; }
+/* Login / sign-up segmented control. */
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md > .grid.bg-slate-950 {
+  background: var(--sp-fill) !important;
+  border: 1px solid var(--sp-line) !important;
+  border-radius: 14px !important;
+  box-shadow: none !important;
+  padding: 4px !important;
+}
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md > .grid.bg-slate-950 > button {
+  min-height: 40px;
+  border-radius: 11px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: var(--sp-muted) !important;
+  box-shadow: none !important;
+  font-weight: 600 !important;
+  transition: background-color .16s ease, color .16s ease, box-shadow .16s ease !important;
+}
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md > .grid.bg-slate-950 > button:hover { color: var(--sp-text) !important; }
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md > .grid.bg-slate-950 > button.bg-emerald-600 {
+  background: var(--sp-card-solid) !important;
+  color: var(--sp-royal-ink) !important;
+  border-color: var(--sp-line) !important;
+  box-shadow: 0 4px 12px -6px rgba(16, 29, 53, .25) !important;
+  filter: none !important;
+}
+/* Fields and primary action. */
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md label {
+  color: var(--sp-muted) !important;
+  font-weight: 600;
+  margin-bottom: 6px !important;
+}
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md :is(input, select) { min-height: 48px; }
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md form > button.w-full {
+  min-height: 48px;
+  border-radius: 14px !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+}
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md > .mt-3 button { font-weight: 600; }
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md > .mt-3 button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+
+/* ------------------------------------------------------------------ */
+/* 12. Motion (light, and off for reduced-motion users)                */
+/* ------------------------------------------------------------------ */
+@keyframes sama-premium-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+html body .sama-app-shell > :is(section, div, details):not(.fixed) {
+  animation: sama-premium-rise .24s ease-out backwards;
+}
+html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md {
+  animation: sama-premium-rise .3s ease-out backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  html body .sama-app-shell > *,
+  html body :is(main.min-h-screen:has(> .max-w-md)) > .max-w-md { animation: none !important; }
+  html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) *,
+  html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) *::before,
+  html body :is(.sama-app-shell, main.min-h-screen:has(> .max-w-md)) *::after {
+    transition: none !important;
+  }
+  html body .sama-app-shell :is(.sama-kpi-card, .sama-nav-item, button):hover,
+  html body .sama-app-shell button:active { transform: none !important; }
+}
+
+/* ------------------------------------------------------------------ */
+/* 13. Print: plain black on white. Visibility rules of earlier layers */
+/*     (thermal receipt, hidden header/nav/buttons) are left untouched.*/
+/* ------------------------------------------------------------------ */
+@media print {
+  html, html body,
+  html[data-theme="dark"], html[data-theme="dark"] body {
+    background: #FFFFFF !important;
+    background-image: none !important;
+    color: #000000 !important;
+    color-scheme: light;
+  }
+  html .sama-app-shell,
+  html[data-theme="dark"] .sama-app-shell,
+  html :is(main.min-h-screen:has(> .max-w-md)),
+  html[data-theme="dark"] :is(main.min-h-screen:has(> .max-w-md)) {
+    --sp-bg: #FFFFFF;
+    --sp-text: #000000;
+    --sp-muted: #333333;
+    --sp-line: #BBBBBB;
+    --sp-line-strong: #999999;
+    --sp-card: #FFFFFF;
+    --sp-card-solid: #FFFFFF;
+    --sp-fill: #FFFFFF;
+    --sp-input: #FFFFFF;
+    --sp-thead: #FFFFFF;
+    --sp-row-alt: transparent;
+    --sp-row-hover: transparent;
+    --sp-royal-ink: #000000;
+    --sp-royal-tint: #FFFFFF;
+    --sp-green-ink: #000000;
+    --sp-green-tint: #FFFFFF;
+    --sp-red-ink: #000000;
+    --sp-red-tint: #FFFFFF;
+    --sp-gold-ink: #000000;
+    --sp-gold-tint: #FFFFFF;
+    --sp-purple-ink: #000000;
+    --sp-kpi-sales: #FFFFFF;
+    --sp-kpi-expenses: #FFFFFF;
+    --sp-kpi-profit: #FFFFFF;
+    --sp-shadow: none;
+    --sp-shadow-sm: none;
+    --sp-shadow-lg: none;
+  }
+  html body .sama-app-shell {
+    width: auto !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  html body .sama-app-shell .sama-main-nav,
+  html body .sama-app-shell .sama-pro-home-link { display: none !important; }
+  html body .sama-app-shell *,
+  html body .sama-app-shell *::before,
+  html body .sama-app-shell *::after {
+    box-shadow: none !important;
+    text-shadow: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+  html body .sama-app-shell .sama-royal-hero {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    border: 1px solid #BBBBBB !important;
+  }
+  html body .sama-app-shell table tbody tr { break-inside: avoid; }
+}

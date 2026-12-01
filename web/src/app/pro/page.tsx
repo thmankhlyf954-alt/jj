@@ -4,6 +4,7 @@ import "./sama-visual-refresh.css";
 import "./sama-visual-refresh-v2.css";
 import "./sama-3d-icons.css";
 import "./sama-simple-experience.css";
+import "./sama-premium.css";
 import { localizeErrorText } from "@/lib/rpc-errors";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -51,6 +52,7 @@ import { InvoicesView } from "@/components/InvoicesView";
 import { resolveBranchSelection } from "@/lib/branch-selection";
 import { createAuthSessionGate } from "@/lib/auth-session-gate";
 import { buildCashboxTransfer } from "@/lib/cashbox-transfer";
+import { withBasePath } from "@/lib/base-path";
 
 type Currency = { code: string; decimals: number; display_name?: string; symbol?: string; is_active?: boolean };
 type Org = { id: string; name: string; base_currency: string; default_currency?: string; created_at: string };
@@ -333,6 +335,41 @@ export default function HomePage() {
     document.documentElement.dir = dir;
     try { localStorage.setItem("sama.lang", lang); localStorage.setItem("sama.mode", mode); } catch { /* تجاهل */ }
   }, [lang, mode, dir]);
+
+  // المظهر (فاتح/داكن/حسب النظام) كما اختاره المستخدم في التطبيق الرئيسي — عرض فقط.
+  useEffect(() => {
+    let appearance: string | null = null;
+    try { appearance = localStorage.getItem("sama-appearance"); } catch { /* التخزين غير متاح */ }
+    const media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    const apply = () => {
+      const dark = appearance === "dark" || (appearance === "system" && Boolean(media?.matches));
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    };
+    apply();
+    if (appearance !== "system" || !media) return;
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, []);
+
+  // رابط مباشر: ‎/pro?section=<NavId>‎ يفتح القسم مرة واحدة إذا كان متاحاً في القائمة الحالية.
+  const deepLinkSectionRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!user) return;
+    if (deepLinkSectionRef.current === undefined) {
+      try { deepLinkSectionRef.current = new URLSearchParams(window.location.search).get("section"); } catch { deepLinkSectionRef.current = null; }
+    }
+    const wanted = deepLinkSectionRef.current;
+    if (!wanted) return;
+    if (wanted === "owner") {
+      // ننتظر نتيجة فحص مالك المنصة؛ لغير المالك لا يحدث شيء.
+      if (!isOwner) return;
+      deepLinkSectionRef.current = null;
+      setSection("owner" as NavId);
+      return;
+    }
+    deepLinkSectionRef.current = null;
+    if (navFor(mode).some((item) => item.id === wanted)) setSection(wanted as NavId);
+  }, [user, mode, isOwner]);
 
   // مالك المنصة: الجواب true لك فقط، وأي خطأ أو false يبقي الواجهة كما هي دون أي أثر.
   useEffect(() => {
@@ -1030,6 +1067,12 @@ export default function HomePage() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <a
+            href={withBasePath("/", process.env.NEXT_PUBLIC_BASE_PATH ?? "")}
+            className="sama-pro-home-link inline-flex items-center px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap"
+          >
+            {lang === "en" ? "← Main dashboard" : "← اللوحة الرئيسية"}
+          </a>
           {orgs.length > 0 && (
             <select
               value={activeOrgId}
