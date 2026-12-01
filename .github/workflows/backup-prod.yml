@@ -1,11 +1,14 @@
 name: Backup production (encrypted)
 
-# يدوي فقط. السرّان المطلوبان في Settings > Secrets and variables > Actions:
+# يدوي، ويعمل تلقائياً كل يوم. السرّان المطلوبان في Settings > Secrets and variables > Actions:
 #   SUPABASE_DB_URL     رابط Session pooler (المنفذ 5432) من Supabase > Connect
 #   BACKUP_PASSPHRASE   كلمة تشفير طويلة تحتفظ بها أنت
 # المستودع عام، لذلك لا يُرفع إلا ملف مشفّر.
 on:
   workflow_dispatch:
+  schedule:
+    # نسخة يومية تلقائية في 04:17 بتوقيت بغداد/دمشق
+    - cron: "17 1 * * *"
 
 permissions:
   contents: read
@@ -53,5 +56,5 @@ jobs:
         with:
           name: sama-prod-backup-${{ github.run_id }}
           path: backup.tar.gz.gpg
-          retention-days: 3
+          retention-days: 7
           if-no-files-found: error
