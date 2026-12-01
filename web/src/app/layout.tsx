@@ -1,20 +1,21 @@
-import type { Metadata } from "next";
-import { Readex_Pro } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import "@fontsource/ibm-plex-sans-arabic/arabic-400.css";
+import "@fontsource/ibm-plex-sans-arabic/arabic-500.css";
+import "@fontsource/ibm-plex-sans-arabic/arabic-600.css";
+import "@fontsource/ibm-plex-sans-arabic/arabic-700.css";
+import "@fontsource/inter/latin-400.css";
+import "@fontsource/inter/latin-500.css";
+import "@fontsource/inter/latin-600.css";
+import "@fontsource/inter/latin-700.css";
 import { withBasePath } from "@/lib/base-path";
 import "./globals.css";
 import { PwaRegister } from "@/components/PwaRegister";
-
-const readex = Readex_Pro({
-  subsets: ["arabic", "latin"],
-  weight: ["300", "400", "500", "600", "700"],
-  display: "swap",
-});
 
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 export const metadata: Metadata = {
   title: "Sama Business | سما للأعمال",
-  description: "نظام محاسبي سحابي متعدد الشركات والعملات",
+  description: "نظام محاسبي وتجاري سحابي متعدد الشركات والعملات",
   manifest: withBasePath("/manifest.webmanifest", basePath),
   icons: {
     icon: withBasePath("/icons/sama-icon.svg", basePath),
@@ -25,10 +26,26 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, title: "Sama Business", statusBarStyle: "default" },
 };
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#F3F6FC" },
+    { media: "(prefers-color-scheme: dark)", color: "#0B1426" },
+  ],
+};
+
+// Applies the saved appearance before first paint so dark mode does not flash.
+const appearanceScript = `try{var a=localStorage.getItem("sama-appearance")||"light";var d=a==="dark"||(a==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";var l=localStorage.getItem("sama-lang");if(l==="en"){document.documentElement.lang="en";document.documentElement.dir="ltr";}}catch(e){}`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ar" dir="rtl" className={readex.className}>
-      <head><link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" /><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" /></head><body className="antialiased min-h-screen">{children}<PwaRegister /></body>
+    <html lang="ar" dir="rtl" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: appearanceScript }} />
+      </head>
+      <body className="sama-font antialiased min-h-screen">{children}<PwaRegister /></body>
     </html>
   );
 }

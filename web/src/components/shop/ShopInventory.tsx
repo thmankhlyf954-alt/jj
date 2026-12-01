@@ -6,14 +6,17 @@ import { formatMinor, parseMinor } from "@/lib/money";
 import { qtyText } from "@/lib/share";
 import { isNativeApp, scanNative } from "@/lib/scanner";
 import {
-  categoriesOf, listInventory, recordOpeningStock, recordStockCount, saveProduct, unitName, UNITS,
+  categoriesOf, listInventory, recordOpeningStock, recordStockCount, saveProduct, UNITS,
   type ShopContext, type StockItem,
 } from "@/lib/shop";
 import { Sheet, type Notify } from "./ShopScreens";
-import { CategoryChips, matchCategory } from "./ShopBits";
+import { CategoryChips, matchCategory, unitText } from "./ShopBits";
+import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : "حدث خطأ");
+const errText = (e: unknown, tr?: Tr) => (e instanceof Error ? e.message : tr ? tr("حدث خطأ", "Something went wrong") : "حدث خطأ");
 export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; notify: Notify; onDone: () => void }) {
+  const tr = useTr();
+  const lang = useLang();
   const [items, setItems] = useState<StockItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [cat, setCat] = useState("");
@@ -22,9 +25,9 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
   const [newBarcode, setNewBarcode] = useState("");
 
   const load = useCallback(async () => {
-    try { setItems(await listInventory(supabase, ctx)); } catch (e) { notify("err", errText(e)); }
+    try { setItems(await listInventory(supabase, ctx)); } catch (e) { notify("err", errText(e, tr)); }
     setLoaded(true);
-  }, [ctx, notify]);
+  }, [ctx, notify, tr]);
   useEffect(() => { void load(); }, [load]);
 
   const cats = useMemo(() => categoriesOf(items), [items]);
@@ -35,27 +38,27 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
   const lowCount = items.filter(low).length;
 
   async function scan() {
-    if (!isNativeApp()) return notify("err", "مسح الباركود من هنا متاح في تطبيق أندرويد. اكتب الرقم في البحث.");
+    if (!isNativeApp()) return notify("err", tr("مسح الباركود من هنا متاح في تطبيق أندرويد. اكتب الرقم في البحث.", "Barcode scanning is available in the Android app. Type the number in search instead."));
     try {
       const code = await scanNative();
       if (!code) return;
       const found = items.find((i) => i.sku === code);
       if (found) setEditing(found); else { setNewBarcode(code); setEditing("new"); }
-    } catch (e) { notify("err", errText(e)); }
+    } catch (e) { notify("err", errText(e, tr)); }
   }
 
   return (
     <div className="space-y-3 pt-4">
       <div className="grid grid-cols-3 gap-2">
-        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">الأصناف</div><div className="num text-lg font-bold">{items.length}</div></div>
-        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">قيمة البضاعة</div><div className="num text-lg font-bold">{formatMinor(value, ctx.decimals)}</div></div>
-        <button onClick={() => setCat("")} className="tile px-3 py-2.5 text-start"><div className="text-xs text-[var(--muted)]">تنقص</div><div className={`num text-lg font-bold ${lowCount ? "text-[var(--pome)]" : ""}`}>{lowCount}</div></button>
+        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("الأصناف", "Items")}</div><div className="num text-lg font-bold">{items.length}</div></div>
+        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("قيمة البضاعة", "Stock value")}</div><div className="num text-lg font-bold">{formatMinor(value, ctx.decimals)}</div></div>
+        <button onClick={() => setCat("")} className="tile px-3 py-2.5 text-start"><div className="text-xs text-[var(--muted)]">{tr("تنقص", "Low stock")}</div><div className={`num text-lg font-bold ${lowCount ? "text-[var(--pome)]" : ""}`}>{lowCount}</div></button>
       </div>
 
       <div className="flex gap-2">
-        <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="ابحث عن صنف أو باركود" />
-        <button onClick={() => void scan()} className="btn btn-soft !px-3" aria-label="البحث بالباركود"><Camera className="h-5 w-5" /></button>
-        <button onClick={() => { setNewBarcode(""); setEditing("new"); }} className="btn btn-primary !px-3" aria-label="صنف جديد"><PackagePlus className="h-5 w-5" /></button>
+        <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("ابحث عن صنف أو باركود", "Search items or barcode")} />
+        <button onClick={() => void scan()} className="btn btn-soft !px-3" aria-label={tr("البحث بالباركود", "Find by barcode")}><Camera className="h-5 w-5" /></button>
+        <button onClick={() => { setNewBarcode(""); setEditing("new"); }} className="btn btn-primary !px-3" aria-label={tr("صنف جديد", "New item")}><PackagePlus className="h-5 w-5" /></button>
       </div>
 
       <CategoryChips cats={cats} value={cat} onChange={setCat} withNone={items.some((i) => !i.category)} />
@@ -68,26 +71,28 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">{i.name}</span>
                   <span className="flex gap-3 text-xs text-[var(--muted)]">
-                    <span>{i.category ?? "بلا قسم"}</span>
+                    <span>{i.category ?? tr("بلا قسم", "Uncategorised")}</span>
                     <span className="num">{formatMinor(BigInt(i.price_minor), ctx.decimals)}</span>
                   </span>
                 </span>
                 {i.track_stock ? (
                   <span className={`text-end ${low(i) ? "text-[var(--pome)]" : ""}`}>
                     <span className="num block text-lg font-bold leading-6">{qtyText(i.qtyMilli)}</span>
-                    <span className="text-xs">{unitName(i.unit)}</span>
+                    <span className="text-xs">{unitText(i.unit, lang)}</span>
                   </span>
-                ) : <span className="text-xs text-[var(--muted)]">بلا عدّ</span>}
+                ) : <span className="text-xs text-[var(--muted)]">{tr("بلا عدّ", "Not counted")}</span>}
               </button>
             </li>
           ))}
         </ul>
       ) : loaded ? (
         <div className="tile p-6 text-center">
-          <p className="text-[15px] leading-7 text-[var(--muted)]">{items.length ? "لا أصناف بهذا البحث." : "المخزون فارغ. أضف أصنافك مع أقسامها وكمياتها، أو امسح الباركود."}</p>
-          {!items.length && <button onClick={() => setEditing("new")} className="btn btn-primary mt-3">إضافة أول صنف</button>}
+          <p className="text-[15px] leading-7 text-[var(--muted)]">{items.length
+            ? tr("لا أصناف بهذا البحث.", "No items match this search.")
+            : tr("المخزون فارغ. أضف أصنافك مع أقسامها وكمياتها، أو امسح الباركود.", "Your stock is empty. Add your items with their categories and quantities, or scan a barcode.")}</p>
+          {!items.length && <button onClick={() => setEditing("new")} className="btn btn-primary mt-3">{tr("إضافة أول صنف", "Add your first item")}</button>}
         </div>
-      ) : <p className="py-6 text-center text-[var(--muted)]">جارِ التحميل…</p>}
+      ) : <p className="py-6 text-center text-[var(--muted)]">{tr("جارِ التحميل…", "Loading…")}</p>}
 
       {editing && (
         <ProductSheet ctx={ctx} notify={notify} item={editing === "new" ? null : editing} barcode={newBarcode} cats={cats}
@@ -100,6 +105,8 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
 function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
   ctx: ShopContext; notify: Notify; item: StockItem | null; barcode: string; cats: string[]; onClose: () => void; onSaved: () => void;
 }) {
+  const tr = useTr();
+  const lang = useLang();
   const m = (v: string | null | undefined) => (v && BigInt(v) > 0n ? formatMinor(BigInt(v), ctx.decimals).replace(/,/g, "") : "");
   const [name, setName] = useState(item?.name ?? "");
   const [sku, setSku] = useState(item ? (item.sku.startsWith("QK-") ? "" : item.sku) : barcode);
@@ -113,8 +120,8 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
   const [busy, setBusy] = useState(false);
 
   async function scanSku() {
-    if (!isNativeApp()) return notify("err", "مسح الباركود متاح في تطبيق أندرويد. اكتب الرقم بيدك.");
-    try { const c = await scanNative(); if (c) setSku(c); } catch (e) { notify("err", errText(e)); }
+    if (!isNativeApp()) return notify("err", tr("مسح الباركود متاح في تطبيق أندرويد. اكتب الرقم بيدك.", "Barcode scanning is available in the Android app. Type the number instead."));
+    try { const c = await scanNative(); if (c) setSku(c); } catch (e) { notify("err", errText(e, tr)); }
   }
 
   async function save() {
@@ -124,7 +131,7 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
       const costMinor = parseMinor(cost || "0", ctx.decimals);
       const qtyMilli = track && qty.trim() ? parseMinor(qty, 3) : null;
       if (qtyMilli !== null && qtyMilli > 0n && costMinor <= 0n && (!item || qtyMilli > item.qtyMilli)) {
-        throw new Error("اكتب سعر الشراء حتى تُحسب قيمة البضاعة وربحك بدقة.");
+        throw new Error(tr("اكتب سعر الشراء حتى تُحسب قيمة البضاعة وربحك بدقة.", "Enter the cost price so your stock value and profit are calculated accurately."));
       }
       const id = await saveProduct(supabase, ctx, {
         id: item?.id ?? null, name, sku, category, unit, priceMinor, costMinor, trackStock: track,
@@ -139,22 +146,22 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
           await recordStockCount(supabase, ctx, item, qtyMilli, costMinor);
         }
       }
-      notify("ok", item ? `حُفظ ${name.trim()}` : `أُضيف ${name.trim()}`);
+      notify("ok", item ? tr(`حُفظ ${name.trim()}`, `Saved ${name.trim()}`) : tr(`أُضيف ${name.trim()}`, `Added ${name.trim()}`));
       onSaved();
-    } catch (e) { notify("err", errText(e)); }
+    } catch (e) { notify("err", errText(e, tr)); }
     setBusy(false);
   }
 
   return (
-    <Sheet title={item ? "تعديل صنف" : "صنف جديد"} onClose={onClose}>
+    <Sheet title={item ? tr("تعديل صنف", "Edit item") : tr("صنف جديد", "New item")} onClose={onClose}>
       <div className="space-y-3">
-        <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="اسم الصنف" aria-label="اسم الصنف" />
+        <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("اسم الصنف", "Item name")} aria-label={tr("اسم الصنف", "Item name")} />
         <div className="flex gap-2">
-          <input className="field num" dir="ltr" inputMode="numeric" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="الباركود (اختياري)" aria-label="الباركود" />
-          <button onClick={() => void scanSku()} className="btn btn-soft !px-3" aria-label="مسح الباركود"><Camera className="h-5 w-5" /></button>
+          <input className="field num" dir="ltr" inputMode="numeric" value={sku} onChange={(e) => setSku(e.target.value)} placeholder={tr("الباركود (اختياري)", "Barcode (optional)")} aria-label={tr("الباركود", "Barcode")} />
+          <button onClick={() => void scanSku()} className="btn btn-soft !px-3" aria-label={tr("مسح الباركود", "Scan barcode")}><Camera className="h-5 w-5" /></button>
         </div>
         <div>
-          <input className="field" list="sama-cats" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="القسم: مواد غذائية، منظفات، أدوات صحية…" aria-label="القسم" />
+          <input className="field" list="sama-cats" value={category} onChange={(e) => setCategory(e.target.value)} placeholder={tr("القسم: مواد غذائية، منظفات، أدوات صحية…", "Category: groceries, cleaning, toiletries…")} aria-label={tr("القسم", "Category")} />
           <datalist id="sama-cats">{cats.map((c) => <option key={c} value={c} />)}</datalist>
           {cats.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -163,30 +170,30 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
           )}
         </div>
         <div>
-          <div className="mb-1 text-sm text-[var(--muted)]">الوحدة</div>
-          <div className="seg">{UNITS.map((u) => <button key={u.id} aria-pressed={unit === u.id} onClick={() => setUnit(u.id)}>{u.name}</button>)}</div>
+          <div className="mb-1 text-sm text-[var(--muted)]">{tr("الوحدة", "Unit")}</div>
+          <div className="seg">{UNITS.map((u) => <button key={u.id} aria-pressed={unit === u.id} onClick={() => setUnit(u.id)}>{lang === "en" ? unitText(u.id, lang) : u.name /* Arabic keeps the lib label */}</button>)}</div>
         </div>
         <div className="grid grid-cols-2 gap-2">
-          <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">سعر البيع</span>
+          <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">{tr("سعر البيع", "Selling price")}</span>
             <input className="field num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0" /></label>
-          <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">سعر الشراء</span>
+          <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">{tr("سعر الشراء", "Cost price")}</span>
             <input className="field num" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} placeholder="0" /></label>
         </div>
         <div className="tile p-3">
           <label className="flex items-center justify-between gap-3">
-            <span><span className="block font-semibold">عدّ الكمية في المخزون</span><span className="text-xs text-[var(--muted)]">أوقفه للخدمات أو ما لا يُعدّ.</span></span>
+            <span><span className="block font-semibold">{tr("عدّ الكمية في المخزون", "Track stock quantity")}</span><span className="text-xs text-[var(--muted)]">{tr("أوقفه للخدمات أو ما لا يُعدّ.", "Turn off for services or things you don't count.")}</span></span>
             <input type="checkbox" className="h-6 w-6 accent-[var(--primary)]" checked={track} disabled={!!item?.track_stock} onChange={(e) => setTrack(e.target.checked)} />
           </label>
           {track && (
             <div className="mt-3 grid grid-cols-2 gap-2">
-              <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">{item?.track_stock ? "الكمية الموجودة الآن (جرد)" : "الكمية الموجودة الآن"}</span>
+              <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">{item?.track_stock ? tr("الكمية الموجودة الآن (جرد)", "Quantity on hand (stock count)") : tr("الكمية الموجودة الآن", "Quantity on hand")}</span>
                 <input className="field num" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="0" /></label>
-              <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">نبّهني إن قلّت عن</span>
-                <input className="field num" inputMode="decimal" value={minQty} onChange={(e) => setMinQty(e.target.value)} placeholder="مثلاً 5" /></label>
+              <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">{tr("نبّهني إن قلّت عن", "Alert me below")}</span>
+                <input className="field num" inputMode="decimal" value={minQty} onChange={(e) => setMinQty(e.target.value)} placeholder={tr("مثلاً 5", "e.g. 5")} /></label>
             </div>
           )}
         </div>
-        <button onClick={() => void save()} disabled={busy || !name.trim()} className="btn btn-primary w-full !min-h-12 text-base">{busy ? "جارِ الحفظ…" : "حفظ"}</button>
+        <button onClick={() => void save()} disabled={busy || !name.trim()} className="btn btn-primary w-full !min-h-12 text-base">{busy ? tr("جارِ الحفظ…", "Saving…") : tr("حفظ", "Save")}</button>
       </div>
     </Sheet>
   );

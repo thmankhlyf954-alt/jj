@@ -1,57 +1,103 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { BarChart3, Boxes, HandCoins, LogOut, Menu, Package, ShoppingCart, X } from "lucide-react";
+// Sama Business — Premium Edition. One responsive app for web and the Android (Capacitor) build:
+// navy sidebar on wide screens, bottom navigation with a prominent "add" button on phones.
+// All money operations still go through the same tested functions in lib/shop.ts.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { KeyRound, LogOut, Settings as SettingsIcon, Sparkles } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { localizeErrorText } from "@/lib/rpc-errors";
 import { withBasePath } from "@/lib/base-path";
-import { arabicDate } from "@/lib/share";
 import type { Receipt } from "@/lib/share";
-import { createShop, loadContext, loadReceipt, recordOpeningCash, subscriptionState, type ShopContext } from "@/lib/shop";
+import { createShop, loadContext, loadReceipt, loadToday, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { parseMinor } from "@/lib/money";
 import { canManage, CodesSheet, StaffSheet, SubscriptionSheet, subscriptionLine } from "./ShopAdmin";
 import { InventoryScreen } from "./ShopInventory";
-import { DebtsScreen, ExpenseScreen, ReceiptView, TodayScreen, TradeScreen, type Notify } from "./ShopScreens";
+import { ContactsScreen } from "./ContactsScreen";
+import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } from "./ShopScreens";
+import { dateText, planName } from "./ShopBits";
+import { LangContext, LANG_KEY, daysText, dirFor, useTr, type Lang } from "@/components/premium/i18n";
+import { tabAllowed, type Tab } from "@/components/premium/types";
+import { entriesFor, type NavEntry } from "@/components/premium/nav";
+import { AddSheet, BottomNav, MenuButton, MoreSheet, NotificationsList, PSheet, Sidebar, Topbar, type Note, type QuickAction } from "@/components/premium/Chrome";
+import { Dashboard } from "@/components/premium/Dashboard";
+import { SearchPalette } from "@/components/premium/SearchPalette";
+import { HelpScreen, SettingsScreen, type Appearance } from "@/components/premium/SystemScreens";
+import { Icon3D, SamaLogo, type Icon3DName } from "@/components/premium/Icon3D";
 import "./shop.css";
+import "@/components/premium/premium.css";
 
-type Tab = "today" | "stock" | "buy" | "sell" | "expense" | "debts";
-const TITLES: Record<Tab, string> = { today: "اليوم", stock: "المخزون", buy: "شراء", sell: "بيع", expense: "مصروف", debts: "الديون" };
 const CURRENCIES = ["USD", "SYP", "IQD", "EUR", "TRY", "AED", "SAR", "JOD", "EGP", "LBP"];
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
-export const THEMES = [
-  { id: "clean", name: "أبيض نظيف" },
-  { id: "royal", name: "ملكي: كحلي وذهبي" },
-  { id: "sky", name: "سماوي" },
-] as const;
-export type ThemeId = (typeof THEMES)[number]["id"];
-const DEFAULT_THEME: ThemeId = "clean";
+const APPEARANCE_KEY = "sama-appearance";
 
-function useTheme(): [ThemeId, (t: ThemeId) => void] {
-  const [theme, setTheme] = useState<ThemeId>(DEFAULT_THEME);
+const TITLES: Record<Tab, [string, string]> = {
+  home: ["لوحة التحكم", "Dashboard"], sell: ["المبيعات", "Sales"], buy: ["المشتريات", "Purchases"], stock: ["المخزون", "Inventory"],
+  expense: ["المصروفات", "Expenses"], debts: ["الديون والحقوق", "Debts & receivables"], contacts: ["العملاء والموردون", "Customers & suppliers"],
+  settings: ["الإعدادات", "Settings"], help: ["المساعدة والدعم", "Help & support"],
+};
+
+function readStore(key: string): string | null {
+  try { return window.localStorage.getItem(key); } catch { return null; }
+}
+function writeStore(key: string, v: string) {
+  try { window.localStorage.setItem(key, v); } catch { /* storage may be unavailable */ }
+}
+
+function useAppearance(): [Appearance, (a: Appearance) => void, boolean] {
+  const [appearance, setAppearance] = useState<Appearance>("light");
+  const [systemDark, setSystemDark] = useState(false);
   useEffect(() => {
-    try {
-      const q = new URLSearchParams(window.location.search).get("theme");
-      const saved = q ?? window.localStorage.getItem("sama-theme");
-      if (saved && THEMES.some((t) => t.id === saved)) setTheme(saved as ThemeId);
-    } catch { /* storage may be unavailable */ }
+    const saved = readStore(APPEARANCE_KEY);
+    if (saved === "light" || saved === "dark" || saved === "system") setAppearance(saved);
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    setSystemDark(mq.matches);
+    const on = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
   }, []);
-  const choose = useCallback((t: ThemeId) => {
-    setTheme(t);
-    try { window.localStorage.setItem("sama-theme", t); } catch { /* ignore */ }
-  }, []);
-  return [theme, choose];
+  const dark = appearance === "dark" || (appearance === "system" && systemDark);
+  useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light"; }, [dark]);
+  const choose = useCallback((a: Appearance) => { setAppearance(a); writeStore(APPEARANCE_KEY, a); }, []);
+  return [appearance, choose, dark];
+}
+
+function useLanguage(): [Lang, (l: Lang) => void] {
+  const [lang, setLang] = useState<Lang>("ar");
+  useEffect(() => { if (readStore(LANG_KEY) === "en") setLang("en"); }, []);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = dirFor(lang);
+  }, [lang]);
+  const choose = useCallback((l: Lang) => { setLang(l); writeStore(LANG_KEY, l); }, []);
+  return [lang, choose];
 }
 
 export function ShopApp() {
+  const [lang, setLang] = useLanguage();
+  return (
+    <LangContext.Provider value={lang}>
+      <App lang={lang} setLang={setLang} />
+    </LangContext.Provider>
+  );
+}
+
+function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
+  const tr = useTr();
   const [phase, setPhase] = useState<"loading" | "login" | "recovery" | "setup" | "ready">("loading");
   const [ctx, setCtx] = useState<ShopContext | null>(null);
-  const [tab, setTab] = useState<Tab>("today");
+  const [tab, setTab] = useState<Tab>("home");
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [todayKey, setTodayKey] = useState(0);
-  const [menu, setMenu] = useState(false);
-  const [sheet, setSheet] = useState<"subscription" | "staff" | "codes" | null>(null);
-  const [theme, setTheme] = useTheme();
+  const [today, setToday] = useState<TodayFigures | null>(null);
+  const [todayBusy, setTodayBusy] = useState(false);
+  const [sheet, setSheet] = useState<"subscription" | "staff" | "codes" | "add" | "more" | "notes" | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [appearance, setAppearance, dark] = useAppearance();
   const [receipt, setReceipt] = useState<{ data: Receipt; fresh: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => { if (readStore("sama-sidebar") === "collapsed") setCollapsed(true); }, []);
 
   const notify: Notify = useCallback((type, text) => {
     setMsg({ type, text: type === "err" ? localizeErrorText(text) : text });
@@ -65,8 +111,8 @@ export function ShopApp() {
       if (!c) { setPhase("login"); setCtx(null); return; }
       setCtx(c);
       setPhase(c.orgId ? "ready" : "setup");
-    } catch (e) { notify("err", e instanceof Error ? e.message : "تعذر التحميل"); setPhase("login"); }
-  }, [notify]);
+    } catch (e) { notify("err", e instanceof Error ? e.message : tr("تعذر التحميل", "Could not load")); setPhase("login"); }
+  }, [notify, tr]);
 
   useEffect(() => {
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
@@ -79,184 +125,307 @@ export function ShopApp() {
     return () => sub.subscription.unsubscribe();
   }, [refresh]);
 
+  const loadTodayFigures = useCallback(async () => {
+    if (!ctx?.orgId) return;
+    setTodayBusy(true);
+    try { setToday(await loadToday(supabase, ctx)); } catch (e) { notify("err", e instanceof Error ? e.message : String(e)); }
+    setTodayBusy(false);
+  }, [ctx, notify]);
+  useEffect(() => { if (phase === "ready") void loadTodayFigures(); }, [phase, loadTodayFigures, todayKey]);
+
   const openReceipt = useCallback(async (id: string, fresh = false) => {
     if (!ctx) return;
     try { setReceipt({ data: await loadReceipt(supabase, ctx, id), fresh }); }
-    catch (e) { notify("err", e instanceof Error ? e.message : "تعذر فتح الإيصال"); }
-  }, [ctx, notify]);
+    catch (e) { notify("err", e instanceof Error ? e.message : tr("تعذر فتح الإيصال", "Could not open the receipt")); }
+  }, [ctx, notify, tr]);
   const changed = useCallback(() => setTodayKey((k) => k + 1), []);
 
+  const fullAccess = !!ctx && ["owner", "admin", "accountant"].includes(ctx.role);
+  const manager = !!ctx && canManage(ctx);
+  const go = useCallback((t: Tab) => {
+    if (!tabAllowed(t, fullAccess)) return;
+    setTab(t);
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [fullAccess]);
+  const openPro = useCallback((section: string) => {
+    window.location.href = withBasePath(`/pro/?section=${encodeURIComponent(section)}`, basePath);
+  }, []);
+  const signOut = useCallback(() => { void supabase.auth.signOut(); }, []);
+
+  // Ctrl/⌘ + K opens the global search.
+  useEffect(() => {
+    if (phase !== "ready") return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setSearchOpen(true); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [phase]);
+
+  const sub = ctx ? subscriptionState(ctx.planCode, ctx.periodEnd) : null;
+  const entries = useMemo(() => entriesFor(fullAccess, manager), [fullAccess, manager]);
+
+  const notes: Note[] = useMemo(() => {
+    if (!ctx) return [];
+    const list: Note[] = [];
+    if (sub?.kind === "expired") list.push({ id: "sub-expired", tone: "red", title: tr("انتهى الاشتراك", "Subscription expired"), body: tr("بياناتك محفوظة. أدخل كود التفعيل لتسجيل عمليات جديدة.", "Your data is safe. Enter an activation code to record new transactions."), action: () => setSheet("subscription") });
+    else if (sub?.kind === "trial" && (sub.daysLeft ?? 99) <= 7) list.push({ id: "sub-trial", tone: "gold", title: tr(`باقي ${daysText("ar", sub.daysLeft ?? 0)} من التجربة`, `${daysText("en", sub.daysLeft ?? 0)} left in your trial`), body: tr("فعّل اشتراكك حتى لا يتوقف التسجيل.", "Activate to keep recording without interruption."), action: () => setSheet("subscription") });
+    if (today && fullAccess) for (const p of today.lowStock.slice(0, 5)) list.push({ id: `low-${p.name}`, tone: "blue", title: tr(`«${p.name}» ينفد`, `"${p.name}" is running low`), body: tr("راجع الكمية في المخزون.", "Check the quantity in Inventory."), action: () => go("stock") });
+    if (today?.profit?.estimated) list.push({ id: "estimated", tone: "gold", title: tr("ربح اليوم تقديري", "Today's profit is an estimate"), body: tr("بعض الأصناف المبيعة بلا سعر شراء مسجّل.", "Some items sold have no recorded purchase cost."), action: fullAccess ? () => go("buy") : undefined });
+    if (today && today.owedToMe > 0n) list.push({ id: "receivables", tone: "green", title: tr("ديون لك عند الزبائن", "Customers owe you"), body: tr("ذكّرهم بواتساب من شاشة الديون.", "Send WhatsApp reminders from Debts."), action: () => go("debts") });
+    return list;
+  }, [ctx, sub, today, fullAccess, go, tr]);
+
   if (!isSupabaseConfigured) {
-    return <Shell theme={theme}><p className="pt-20 text-center text-[var(--pome)]">التطبيق غير مربوط بقاعدة البيانات.</p></Shell>;
+    return <Shell><p className="pt-20 text-center text-[var(--p-red)]">{tr("التطبيق غير مربوط بقاعدة البيانات.", "The app is not connected to its database.")}</p></Shell>;
   }
 
-  const canSeePro = !!ctx && ["owner", "admin", "accountant"].includes(ctx.role);
-  // Cashiers sell and collect debts; purchases and expenses stay with the owner and accountant.
-  const fullAccess = canSeePro;
-  const sub = ctx ? subscriptionState(ctx.planCode, ctx.periodEnd) : null;
-  const navItem = (id: Tab, label: string, Icon: typeof BarChart3) => (
-    <button key={id} onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined} className="flex flex-col items-center gap-0.5 py-1.5 text-[12px] font-semibold">
-      <Icon className="h-[22px] w-[22px]" />{label}<span className="dot" />
-    </button>
+  const toast = msg && (
+    <div role="status" onClick={() => setMsg(null)}
+      className={`fixed inset-x-3 top-3 z-[70] mx-auto max-w-xl rounded-2xl px-4 py-3 text-[15px] font-semibold text-white shadow-lg ${msg.type === "ok" ? "bg-[var(--p-green)]" : "bg-[var(--p-red)]"}`}>
+      {msg.text}
+    </div>
   );
 
+  if (phase !== "ready" || !ctx) {
+    return (
+      <Shell>
+        {toast}
+        {phase === "loading" && <div className="grid min-h-screen place-items-center"><div className="flex flex-col items-center gap-4"><SamaLogo size={56} /><span className="text-[var(--p-muted)]">{tr("جارِ التحميل…", "Loading…")}</span></div></div>}
+        {phase === "login" && <Login notify={notify} onIn={() => void refresh()} lang={lang} setLang={setLang} />}
+        {phase === "recovery" && <AuthFrame lang={lang} setLang={setLang}><NewPassword notify={notify} onDone={() => void refresh()} /></AuthFrame>}
+        {phase === "setup" && <AuthFrame lang={lang} setLang={setLang}><Setup notify={notify} onDone={() => void refresh()} /></AuthFrame>}
+      </Shell>
+    );
+  }
+
+  const userName = (ctx.email.split("@")[0] || ctx.orgName || "Sama").replace(/[._-]+/g, " ");
+  const planTitle = planName(ctx.planCode, lang);
+  const planLine = subscriptionLine(ctx, lang);
+  const activeEntry = tab;
+  const pickEntry = (e: NavEntry) => {
+    if (e.tab) go(e.tab);
+    else if (e.pro) openPro(e.pro);
+    else if (e.id === "staff") setSheet("staff");
+  };
+  const actions: QuickAction[] = ([
+    { id: "sell", ar: "بيع", en: "Sell", hintAr: "فاتورة مبيعات وإيصال", hintEn: "Sales invoice & receipt", icon: "sales", tile: "green", run: () => go("sell") },
+    fullAccess && { id: "buy", ar: "شراء", en: "Buy", hintAr: "بضاعة من مورد", hintEn: "Stock from a supplier", icon: "purchases", tile: "blue", run: () => go("buy") },
+    fullAccess && { id: "expense", ar: "مصروف", en: "Expense", hintAr: "إيجار، كهرباء، رواتب", hintEn: "Rent, utilities, wages", icon: "expenses", tile: "orange", run: () => go("expense") },
+    { id: "debts", ar: "قبض أو دفع دَين", en: "Settle a debt", hintAr: "من زبون أو لمورد", hintEn: "From a customer or to a supplier", icon: "debts", tile: "gold", run: () => go("debts") },
+    fullAccess && { id: "stock", ar: "صنف أو جرد", en: "Item or count", hintAr: "إضافة صنف وتعديل الكمية", hintEn: "Add items, adjust stock", icon: "inventory", tile: "sky", run: () => go("stock") },
+    fullAccess && { id: "contact", ar: "زبون أو مورد", en: "Customer or supplier", hintAr: "إضافة اسم وهاتف", hintEn: "Add a name and phone", icon: "customers", tile: "purple", run: () => go("contacts") },
+  ] as Array<QuickAction | false>).filter((a): a is QuickAction => !!a);
+
+  const profileMenu = (close: () => void) => (
+    <>
+      <MenuButton icon={<Icon3D name="subscription" size={26} />} onClick={() => { close(); setSheet("subscription"); }}>
+        <span className="min-w-0 flex-1"><span className="block">{tr("الاشتراك", "Subscription")}</span><span className={`block truncate text-xs font-medium ${sub?.kind === "expired" ? "text-[var(--p-red)]" : "text-[var(--p-muted)]"}`}>{planLine}</span></span>
+      </MenuButton>
+      {manager && <MenuButton icon={<Icon3D name="employees" size={26} />} onClick={() => { close(); setSheet("staff"); }}>{tr("الموظفون", "Staff")}</MenuButton>}
+      {ctx.isPlatformOwner && <MenuButton icon={<KeyRound className="h-5 w-5 text-[var(--p-gold)]" />} onClick={() => { close(); setSheet("codes"); }}>{tr("إصدار أكواد للوكلاء", "Issue reseller codes")}</MenuButton>}
+      {fullAccess && <MenuButton icon={<Sparkles className="h-5 w-5 text-[var(--p-purple)]" />} onClick={() => { close(); openPro("home"); }}>{tr("الشاشات المتقدمة للمحاسب", "Advanced accountant screens")}</MenuButton>}
+      <MenuButton icon={<SettingsIcon className="h-5 w-5 text-[var(--p-muted)]" />} onClick={() => { close(); go("settings"); }}>{tr("الإعدادات", "Settings")}</MenuButton>
+      <MenuButton icon={<LogOut className="h-5 w-5" />} danger onClick={() => { close(); signOut(); }}>{tr("تسجيل الخروج", "Sign out")}</MenuButton>
+    </>
+  );
+
+  const screenWidth = tab === "home" ? "" : tab === "stock" || tab === "contacts" ? "mx-auto max-w-5xl" : tab === "settings" || tab === "help" ? "" : "mx-auto max-w-3xl";
+
   return (
-    <Shell theme={theme}>
-      {msg && (
-        <div role="status" onClick={() => setMsg(null)}
-          className={`fixed inset-x-3 top-3 z-[60] mx-auto max-w-xl rounded-2xl px-4 py-3 text-[15px] font-semibold shadow-lg ${msg.type === "ok" ? "bg-[var(--mint)] text-white" : "bg-[var(--pome)] text-white"}`}>
-          {msg.text}
-        </div>
-      )}
-      {phase === "loading" && <p className="pt-24 text-center text-[var(--muted)]">جارِ التحميل…</p>}
-      {phase === "login" && <Login notify={notify} onIn={() => void refresh()} />}
-      {phase === "recovery" && <NewPassword notify={notify} onDone={() => void refresh()} />}
-      {phase === "setup" && <Setup notify={notify} onDone={() => void refresh()} />}
-      {phase === "ready" && ctx && (
-        <>
-          <header className="counter -mx-4 flex items-center justify-between px-4 pb-3 pt-[max(env(safe-area-inset-top),14px)]">
-            <div className="min-w-0">
-              <div className="truncate text-lg font-bold">{tab === "today" ? ctx.orgName : TITLES[tab]}</div>
-              <div className="text-xs text-[var(--on-bar-muted)]">{tab === "today" ? arabicDate(new Date()) : ctx.orgName}</div>
-            </div>
-            <button onClick={() => setMenu(true)} className="rounded-xl bg-[var(--bar-btn)] p-2.5" aria-label="القائمة"><Menu className="h-5 w-5" /></button>
-          </header>
+    <Shell>
+      {toast}
+      <div className="p-shell">
+        <Sidebar entries={entries} activeId={activeEntry} onSelect={pickEntry} collapsed={collapsed}
+          onToggle={() => setCollapsed((c) => { writeStore("sama-sidebar", c ? "open" : "collapsed"); return !c; })}
+          planTitle={planTitle} planLine={planLine} onPlan={() => setSheet("subscription")} />
+        <div className="p-main">
+          <Topbar title={tr(...TITLES[tab])} subtitle={tab === "home" ? `${ctx.orgName} · ${dateText(new Date(), lang)}` : ctx.orgName}
+            onSearch={() => setSearchOpen(true)} notes={notes} userName={userName} orgName={ctx.orgName} email={ctx.email}
+            currency={ctx.currency} onCurrency={fullAccess ? () => openPro("settings") : undefined}
+            lang={lang} onLang={() => setLang(lang === "ar" ? "en" : "ar")} dark={dark} onTheme={() => setAppearance(dark ? "light" : "dark")}
+            profileMenu={profileMenu} onMobileMenu={() => setSheet("more")} />
 
-          {sub?.kind === "expired" && (
-            <div className="mt-3 rounded-2xl border border-[var(--pome)] bg-[var(--pome-soft)] p-3 text-[14px] leading-6 text-[#8f2a2a]">
-              <b>انتهى الاشتراك.</b> بياناتك محفوظة وتستطيع رؤيتها، ولتسجيل عمليات جديدة {canManage(ctx) ? "أدخل كود التفعيل." : "اطلب من صاحب المحل تفعيل الاشتراك."}
-              {canManage(ctx) && <button onClick={() => setSheet("subscription")} className="btn btn-pome mt-2 w-full">إدخال كود التفعيل</button>}
-            </div>
-          )}
-          {sub?.kind === "trial" && (sub.daysLeft ?? 99) <= 3 && (
-            <button onClick={() => setSheet("subscription")} className="mt-3 w-full rounded-2xl bg-[var(--warn-soft)] px-3 py-2 text-start text-[14px] text-[#6b4a00]">
-              باقي {sub.daysLeft} {sub.daysLeft === 1 ? "يوم" : "أيام"} من التجربة المجانية. اضغط لإدخال كود التفعيل.
-            </button>
-          )}
+          <main className="p-content">
+            {sub?.kind === "expired" && (
+              <div className="mb-4 rounded-2xl border border-[var(--p-red)] bg-[var(--p-red-soft)] p-3 text-[14px] leading-6">
+                <b>{tr("انتهى الاشتراك.", "Subscription expired.")}</b> {tr("بياناتك محفوظة وتستطيع رؤيتها، ولتسجيل عمليات جديدة", "Your data is safe and visible. To record new transactions")} {manager ? tr("أدخل كود التفعيل.", "enter an activation code.") : tr("اطلب من صاحب المحل تفعيل الاشتراك.", "ask the shop owner to activate.")}
+                {manager && <button onClick={() => setSheet("subscription")} className="btn btn-pome mt-2 w-full">{tr("إدخال كود التفعيل", "Enter activation code")}</button>}
+              </div>
+            )}
+            {sub?.kind === "trial" && (sub.daysLeft ?? 99) <= 3 && (
+              <button onClick={() => setSheet("subscription")} className="mb-4 w-full rounded-2xl bg-[var(--p-gold-soft)] px-3 py-2 text-start text-[14px]">
+                {tr(`باقي ${daysText("ar", sub.daysLeft ?? 0)} من التجربة المجانية. اضغط لإدخال كود التفعيل.`, `${daysText("en", sub.daysLeft ?? 0)} left in your free trial. Tap to enter an activation code.`)}
+              </button>
+            )}
 
-          <main className="pb-32">
-            {tab === "today" && <TodayScreen key={todayKey} ctx={ctx} notify={notify} openReceipt={(id) => void openReceipt(id)} go={setTab} quick={fullAccess ? setTab : undefined} />}
-            {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} />}
-            {tab === "sell" && <TradeScreen ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
-            {tab === "buy" && <TradeScreen ctx={ctx} notify={notify} kind="purchase" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
-            {tab === "expense" && <ExpenseScreen ctx={ctx} notify={notify} onDone={changed} />}
-            {tab === "debts" && <DebtsScreen ctx={ctx} notify={notify} onDone={changed} />}
+            {tab !== "home" && (
+              <div className={`mb-3 flex items-center gap-3 lg:hidden ${screenWidth}`}>
+                <Icon3D name={entries.find((e) => e.tab === tab)?.icon ?? "home"} size={36} />
+                <h1 className="text-[20px] font-bold">{tr(...TITLES[tab])}</h1>
+              </div>
+            )}
+
+            <div className={screenWidth}>
+              {tab === "home" && <Dashboard ctx={ctx} notify={notify} today={today} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
+                fullAccess={fullAccess} go={go} openReceipt={(id) => void openReceipt(id)} openPro={fullAccess ? openPro : null} userName={userName} reloadKey={todayKey} />}
+              {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} />}
+              {tab === "sell" && <TradeScreen ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
+              {tab === "buy" && <TradeScreen ctx={ctx} notify={notify} kind="purchase" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
+              {tab === "expense" && <ExpenseScreen ctx={ctx} notify={notify} onDone={changed} />}
+              {tab === "debts" && <DebtsScreen ctx={ctx} notify={notify} onDone={changed} />}
+              {tab === "contacts" && <ContactsScreen ctx={ctx} notify={notify} onDone={changed} />}
+              {tab === "settings" && <SettingsScreen appearance={appearance} setAppearance={setAppearance} lang={lang} setLang={setLang} planLine={planLine}
+                onSubscription={() => setSheet("subscription")} onStaff={manager ? () => setSheet("staff") : null} onCodes={ctx.isPlatformOwner ? () => setSheet("codes") : null}
+                onPro={fullAccess ? () => openPro("home") : null} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
+              {tab === "help" && <HelpScreen />}
+            </div>
           </main>
+        </div>
+      </div>
 
-          <nav className="nav fixed inset-x-0 bottom-0 z-40 pb-[max(env(safe-area-inset-bottom),6px)]" aria-label="التنقل">
-            <div className={`mx-auto grid max-w-xl items-end px-2 ${fullAccess ? "grid-cols-5" : "grid-cols-3"}`}>
-              {navItem("today", "اليوم", BarChart3)}
-              {fullAccess && navItem("stock", "المخزون", Boxes)}
-              <div className="flex justify-center">
-                <button onClick={() => setTab("sell")} aria-current={tab === "sell" ? "page" : undefined} aria-label="بيع" className="fab grid place-items-center">
-                  <ShoppingCart className="h-7 w-7" />
-                </button>
-              </div>
-              {fullAccess && navItem("buy", "شراء", Package)}
-              {navItem("debts", "الديون", HandCoins)}
-            </div>
-          </nav>
+      <BottomNav active={tab === "home" ? "home" : sheet === "more" ? "more" : "other"} onHome={() => go("home")} onSearch={() => setSearchOpen(true)}
+        onAdd={() => setSheet("add")} onNotes={() => setSheet("notes")} onMore={() => setSheet("more")} noteCount={notes.length} />
 
-          {sheet === "subscription" && <SubscriptionSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} onChanged={() => void refresh()} />}
-          {sheet === "staff" && <StaffSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} />}
-          {sheet === "codes" && <CodesSheet notify={notify} onClose={() => setSheet(null)} />}
-          {receipt && <ReceiptView ctx={ctx} notify={notify} receipt={receipt.data} fresh={receipt.fresh} onClose={() => setReceipt(null)} />}
-
-          {menu && (
-            <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="القائمة">
-              <button className="sheet-backdrop absolute inset-0" aria-label="إغلاق" onClick={() => setMenu(false)} />
-              <div className="absolute inset-x-3 top-3 mx-auto max-w-xl rounded-2xl bg-white p-2 shadow-xl">
-                <div className="flex items-center justify-between px-3 py-2">
-                  <div className="min-w-0"><div className="truncate font-bold">{ctx.orgName}</div><div className="truncate text-xs text-[var(--muted)]">{ctx.email}</div></div>
-                  <button onClick={() => setMenu(false)} className="p-2" aria-label="إغلاق"><X className="h-5 w-5" /></button>
-                </div>
-                <button onClick={() => { setMenu(false); setSheet("subscription"); }} className="block w-full rounded-xl px-3 py-3 text-start hover:bg-[var(--page)]">
-                  <span className="block font-semibold">الاشتراك</span>
-                  <span className={`text-xs ${sub?.kind === "expired" ? "text-[var(--pome)]" : "text-[var(--muted)]"}`}>{subscriptionLine(ctx)}</span>
-                </button>
-                {canManage(ctx) && <button onClick={() => { setMenu(false); setSheet("staff"); }} className="block w-full rounded-xl px-3 py-3 text-start font-semibold hover:bg-[var(--page)]">الموظفون</button>}
-                {ctx.isPlatformOwner && <button onClick={() => { setMenu(false); setSheet("codes"); }} className="block w-full rounded-xl px-3 py-3 text-start font-semibold hover:bg-[var(--page)]">إصدار أكواد للوكلاء</button>}
-                <div className="px-3 pb-1 pt-2 text-xs text-[var(--muted)]">المظهر</div>
-                <div className="seg mx-3 mb-2">
-                  {THEMES.map((t) => <button key={t.id} aria-pressed={theme === t.id} onClick={() => setTheme(t.id)}>{t.name.split(":")[0]}</button>)}
-                </div>
-                {canSeePro && <a href={withBasePath("/pro/", basePath)} className="block rounded-xl px-3 py-3 font-semibold hover:bg-[var(--page)]">الشاشات المتقدمة للمحاسب</a>}
-                <button onClick={() => { setMenu(false); void supabase.auth.signOut(); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-3 font-semibold text-[var(--pome)] hover:bg-[var(--page)]"><LogOut className="h-4 w-4" />تسجيل الخروج</button>
-              </div>
-            </div>
-          )}
-        </>
+      <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} ctx={ctx} notify={notify} fullAccess={fullAccess}
+        onNavigate={go} onOpenReceipt={(id) => void openReceipt(id)} />
+      {sheet === "add" && <AddSheet actions={actions} onClose={() => setSheet(null)} />}
+      {sheet === "notes" && <PSheet title={tr("الإشعارات", "Notifications")} onClose={() => setSheet(null)}><NotificationsList notes={notes} onPick={() => setSheet(null)} /></PSheet>}
+      {sheet === "more" && (
+        <MoreSheet entries={entries} onPick={pickEntry} onClose={() => setSheet(null)} footer={
+          <>
+            <MenuButton icon={<Icon3D name="language" size={26} />} onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{lang === "ar" ? "English" : "العربية"}</MenuButton>
+            <MenuButton icon={<Icon3D name="subscription" size={26} />} onClick={() => setSheet("subscription")}>
+              <span className="min-w-0 flex-1"><span className="block">{tr("الاشتراك", "Subscription")}</span><span className="block truncate text-xs font-medium text-[var(--p-muted)]">{planLine}</span></span>
+            </MenuButton>
+            {ctx.isPlatformOwner && <MenuButton icon={<KeyRound className="h-5 w-5 text-[var(--p-gold)]" />} onClick={() => setSheet("codes")}>{tr("إصدار أكواد للوكلاء", "Issue reseller codes")}</MenuButton>}
+            <MenuButton icon={<LogOut className="h-5 w-5" />} danger onClick={() => { setSheet(null); signOut(); }}>{tr("تسجيل الخروج", "Sign out")}</MenuButton>
+          </>
+        } />
       )}
+      {sheet === "subscription" && <SubscriptionSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} onChanged={() => void refresh()} />}
+      {sheet === "staff" && <StaffSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} />}
+      {sheet === "codes" && <CodesSheet notify={notify} onClose={() => setSheet(null)} />}
+      {receipt && <ReceiptView ctx={ctx} notify={notify} receipt={receipt.data} fresh={receipt.fresh} onClose={() => setReceipt(null)} />}
     </Shell>
   );
 }
 
-function Shell({ children, theme }: { children: React.ReactNode; theme: ThemeId }) {
-  return <div dir="rtl" className={`sama theme-${theme} px-4`}><div className="mx-auto max-w-xl">{children}</div></div>;
+function Shell({ children }: { children: React.ReactNode }) {
+  const tr = useTr();
+  return <div dir={tr("rtl", "ltr")} className="sama premium">{children}</div>;
 }
 
-function Login({ notify, onIn }: { notify: Notify; onIn: () => void }) {
+/* ---------------- Sign-in, password recovery, first setup ---------------- */
+function AuthFrame({ children, lang, setLang }: { children: React.ReactNode; lang: Lang; setLang: (l: Lang) => void }) {
+  const tr = useTr();
+  const features: Array<{ icon: Icon3DName; ar: string; en: string }> = [
+    { icon: "cashbox", ar: "أمان عالٍ وحماية كاملة لبياناتك", en: "Bank-grade security for your data" },
+    { icon: "revenue", ar: "مزامنة سحابية بين جميع الأجهزة", en: "Cloud sync across all your devices" },
+    { icon: "reports", ar: "تقارير وأرباح لحظية دقيقة", en: "Exact, real-time profit and reports" },
+    { icon: "support", ar: "دعم فني ومساعدة مباشرة", en: "Direct support when you need it" },
+  ];
+  return (
+    <div className="grid min-h-screen lg:grid-cols-[1.05fr_1fr]">
+      <section className="p-auth-hero flex flex-col justify-between gap-8 px-6 pb-10 pt-[max(env(safe-area-inset-top),28px)] lg:px-14 lg:py-12">
+        <div className="flex items-center justify-between">
+          <SamaLogo size={48} withText textTone="light" />
+          <button type="button" onClick={() => setLang(lang === "ar" ? "en" : "ar")} className="rounded-xl bg-white/10 px-3 py-2 text-[13px] font-semibold text-white hover:bg-white/15">{lang === "ar" ? "English" : "العربية"}</button>
+        </div>
+        <div className="max-w-xl">
+          <h1 className="text-[30px] font-bold leading-tight lg:text-[44px]">{tr("محاسبة ذكية… لنجاح أكبر", "Smart accounting for bigger success")}</h1>
+          <p className="mt-3 text-[15px] leading-7 text-white/75 lg:text-[17px]">{tr("إدارة مالية احترافية بسهولة: بيع وشراء ومخزون وديون وأرباح لحظية، للشركات والمتاجر والأفراد.", "Professional finance made simple: sales, purchases, stock, debts and live profit for companies, shops and individuals.")}</p>
+        </div>
+        <ul className="hidden grid-cols-2 gap-3 lg:grid">
+          {features.map((f) => (
+            <li key={f.ar} className="p-glass flex items-center gap-3 p-3">
+              <Icon3D name={f.icon} size={40} />
+              <span className="text-[14px] font-semibold leading-6">{tr(f.ar, f.en)}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="-mt-6 flex items-start justify-center rounded-t-[28px] bg-[var(--p-bg)] px-5 pb-12 pt-8 lg:mt-0 lg:items-center lg:rounded-none lg:px-10">
+        <div className="w-full max-w-md">{children}</div>
+      </section>
+    </div>
+  );
+}
+
+function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => void; lang: Lang; setLang: (l: Lang) => void }) {
+  const tr = useTr();
   const [mode, setMode] = useState<"in" | "up">("in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   async function go() {
     const e = email.trim().toLowerCase();
-    if (!e || password.length < 6) return notify("err", "اكتب البريد وكلمة مرور من 6 أحرف على الأقل.");
+    if (!e || password.length < 6) return notify("err", tr("اكتب البريد وكلمة مرور من 6 أحرف على الأقل.", "Enter your email and a password of at least 6 characters."));
     setBusy(true);
     const { data, error } = mode === "in"
       ? await supabase.auth.signInWithPassword({ email: e, password })
       : await supabase.auth.signUp({ email: e, password, options: { emailRedirectTo: `${window.location.origin}${withBasePath("/", basePath)}` } });
     setBusy(false);
-    if (error) return notify("err", /invalid login/i.test(error.message) ? "البريد أو كلمة المرور غير صحيحة." : error.message);
-    if (mode === "up" && !data.session) return notify("ok", "أرسلنا لك رسالة تأكيد على البريد. افتحها ثم سجّل الدخول.");
+    if (error) return notify("err", /invalid login/i.test(error.message) ? tr("البريد أو كلمة المرور غير صحيحة.", "Wrong email or password.") : error.message);
+    if (mode === "up" && !data.session) return notify("ok", tr("أرسلنا لك رسالة تأكيد على البريد. افتحها ثم سجّل الدخول.", "We sent you a confirmation email. Open it, then sign in."));
     onIn();
   }
   async function forgot() {
     const e = email.trim().toLowerCase();
-    if (!e) return notify("err", "اكتب بريدك أولاً.");
+    if (!e) return notify("err", tr("اكتب بريدك أولاً.", "Enter your email first."));
     const { error } = await supabase.auth.resetPasswordForEmail(e, { redirectTo: `${window.location.origin}${withBasePath("/", basePath)}` });
-    if (error) notify("err", error.message); else notify("ok", "إن كان البريد مسجلاً ستصلك رسالة لتغيير كلمة المرور.");
+    if (error) notify("err", error.message); else notify("ok", tr("إن كان البريد مسجلاً ستصلك رسالة لتغيير كلمة المرور.", "If this email is registered you'll receive a reset link."));
   }
   return (
-    <div className="space-y-4 pb-10">
-      <div className="counter -mx-4 rounded-b-[28px] px-6 pb-10 pt-16 text-center">
-        <div className="text-5xl font-bold tracking-tight">سما</div>
-        <div className="mt-3 text-[15px] leading-7 text-[var(--on-bar-muted)]">دفتر محلك الذكي: بيع وشراء ومصاريف وديون، وحساب ربحك كل يوم.</div>
-      </div>
-      <input className="field" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="البريد الإلكتروني" dir="ltr" />
-      <input className="field" type="password" autoComplete={mode === "in" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="كلمة المرور" dir="ltr" />
-      <button onClick={() => void go()} disabled={busy} className="btn btn-primary w-full !min-h-12 text-base">{busy ? "…" : mode === "in" ? "دخول" : "إنشاء حساب"}</button>
-      <div className="flex justify-between text-base">
-        <button onClick={() => setMode(mode === "in" ? "up" : "in")} className="font-semibold text-[var(--night)]">{mode === "in" ? "حساب جديد" : "عندي حساب"}</button>
-        {mode === "in" && <button onClick={() => void forgot()} className="text-[var(--muted)]">نسيت كلمة المرور</button>}
-      </div>
-    </div>
+    <AuthFrame lang={lang} setLang={setLang}>
+      <form className="p-card space-y-4 p-6 lg:p-8" onSubmit={(e) => { e.preventDefault(); void go(); }}>
+        <div>
+          <h2 className="text-[24px] font-bold">{mode === "in" ? tr("مرحباً بعودتك", "Welcome back") : tr("أنشئ حسابك", "Create your account")}</h2>
+          <p className="mt-1 text-[14px] text-[var(--p-muted)]">{mode === "in" ? tr("سجّل الدخول لمتابعة أعمالك.", "Sign in to continue.") : tr("ابدأ تجربتك المجانية الكاملة الآن.", "Start your full free trial now.")}</p>
+        </div>
+        <div className="p-seg w-full" role="group">
+          <button type="button" className="flex-1" aria-pressed={mode === "in"} onClick={() => setMode("in")}>{tr("تسجيل الدخول", "Sign in")}</button>
+          <button type="button" className="flex-1" aria-pressed={mode === "up"} onClick={() => setMode("up")}>{tr("حساب جديد", "New account")}</button>
+        </div>
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-semibold text-[var(--p-muted)]">{tr("البريد الإلكتروني", "Email")}</span>
+          <input className="field !min-h-12" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" dir="ltr" />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-semibold text-[var(--p-muted)]">{tr("كلمة المرور", "Password")}</span>
+          <input className="field !min-h-12" type="password" autoComplete={mode === "in" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" dir="ltr" />
+        </label>
+        <button type="submit" disabled={busy} className="btn btn-primary w-full !min-h-12 text-base">{busy ? "…" : mode === "in" ? tr("دخول", "Sign in") : tr("إنشاء حساب", "Create account")}</button>
+        {mode === "in" && <button type="button" onClick={() => void forgot()} className="w-full text-center text-[14px] font-semibold text-[var(--p-royal)]">{tr("نسيت كلمة المرور؟", "Forgot password?")}</button>}
+      </form>
+    </AuthFrame>
   );
 }
 
 function NewPassword({ notify, onDone }: { notify: Notify; onDone: () => void }) {
+  const tr = useTr();
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   async function save() {
-    if (password.length < 6) return notify("err", "كلمة المرور 6 أحرف على الأقل.");
+    if (password.length < 6) return notify("err", tr("كلمة المرور 6 أحرف على الأقل.", "Password must be at least 6 characters."));
     setBusy(true);
     const { error } = await supabase.auth.updateUser({ password });
     setBusy(false);
     if (error) return notify("err", error.message);
-    notify("ok", "تم تغيير كلمة المرور ✓");
+    notify("ok", tr("تم تغيير كلمة المرور ✓", "Password changed ✓"));
     onDone();
   }
   return (
-    <div className="space-y-4">
-      <h2 className="pt-10 text-2xl font-bold">كلمة مرور جديدة</h2>
-      <input className="field" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} dir="ltr" />
-      <button onClick={() => void save()} disabled={busy} className="btn btn-primary w-full !min-h-12 text-base">حفظ</button>
+    <div className="p-card space-y-4 p-6">
+      <h2 className="text-2xl font-bold">{tr("كلمة مرور جديدة", "New password")}</h2>
+      <input className="field !min-h-12" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} dir="ltr" />
+      <button onClick={() => void save()} disabled={busy} className="btn btn-primary w-full !min-h-12 text-base">{tr("حفظ", "Save")}</button>
     </div>
   );
 }
 
 function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
+  const tr = useTr();
   const [mode, setMode] = useState<"choose" | "owner" | "staff">("choose");
   const [name, setName] = useState("");
   const [currency, setCurrency] = useState("USD");
@@ -265,7 +434,7 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
   const [email, setEmail] = useState("");
   useEffect(() => { void supabase.auth.getUser().then(({ data }) => setEmail(data.user?.email ?? "")); }, []);
   async function go() {
-    if (!name.trim()) return notify("err", "اكتب اسم المحل.");
+    if (!name.trim()) return notify("err", tr("اكتب اسم المحل.", "Enter the shop name."));
     setBusy(true);
     try {
       await createShop(supabase, name, currency);
@@ -273,59 +442,61 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
         const c = await loadContext(supabase);
         if (c) await recordOpeningCash(supabase, c, parseMinor(cash, c.decimals));
       }
-      notify("ok", "جاهز. ابدأ بأول عملية بيع.");
+      notify("ok", tr("جاهز. ابدأ بأول عملية بيع.", "Ready. Start with your first sale."));
       onDone();
     }
-    catch (e) { notify("err", e instanceof Error ? e.message : "تعذر الإنشاء"); onDone(); }
+    catch (e) { notify("err", e instanceof Error ? e.message : tr("تعذر الإنشاء", "Could not create the shop")); onDone(); }
     setBusy(false);
   }
   if (mode === "choose") return (
-    <div className="space-y-3 pt-10">
-      <h2 className="text-2xl font-bold">أهلاً بك</h2>
-      <button onClick={() => setMode("owner")} className="tile block w-full p-4 text-start">
-        <span className="block text-lg font-bold">أنا صاحب المحل</span>
-        <span className="text-sm text-[var(--muted)]">أنشئ محلك الآن، ومعه تجربة مجانية كاملة.</span>
+    <div className="space-y-3">
+      <h2 className="text-2xl font-bold">{tr("أهلاً بك", "Welcome")}</h2>
+      <button onClick={() => setMode("owner")} className="p-card flex w-full items-center gap-4 p-4 text-start">
+        <Icon3D name="home" tile="blue" size={52} />
+        <span><span className="block text-lg font-bold">{tr("أنا صاحب المحل", "I own the business")}</span>
+          <span className="text-sm text-[var(--p-muted)]">{tr("أنشئ محلك الآن، ومعه تجربة مجانية كاملة.", "Create your shop now with a full free trial.")}</span></span>
       </button>
-      <button onClick={() => setMode("staff")} className="tile block w-full p-4 text-start">
-        <span className="block text-lg font-bold">أنا موظف في محل</span>
-        <span className="text-sm text-[var(--muted)]">صاحب المحل يضيفك ببريدك.</span>
+      <button onClick={() => setMode("staff")} className="p-card flex w-full items-center gap-4 p-4 text-start">
+        <Icon3D name="employees" tile="purple" size={52} />
+        <span><span className="block text-lg font-bold">{tr("أنا موظف في محل", "I'm a staff member")}</span>
+          <span className="text-sm text-[var(--p-muted)]">{tr("صاحب المحل يضيفك ببريدك.", "The owner adds you by email.")}</span></span>
       </button>
-      <button onClick={() => void supabase.auth.signOut()} className="w-full py-3 text-sm text-[var(--muted)]">تسجيل الخروج</button>
+      <button onClick={() => void supabase.auth.signOut()} className="w-full py-3 text-sm text-[var(--p-muted)]">{tr("تسجيل الخروج", "Sign out")}</button>
     </div>
   );
   if (mode === "staff") return (
-    <div className="space-y-4 pt-10">
-      <h2 className="text-2xl font-bold">أعطِ بريدك لصاحب المحل</h2>
-      <div className="tile p-4 text-center">
+    <div className="space-y-4">
+      <h2 className="text-2xl font-bold">{tr("أعطِ بريدك لصاحب المحل", "Give your email to the owner")}</h2>
+      <div className="p-card p-4 text-center">
         <div className="num text-lg font-bold" dir="ltr">{email}</div>
-        <p className="mt-2 text-sm leading-6 text-[var(--muted)]">يكتبه من القائمة، ثم «الموظفون». بعدها اضغط «تحديث» هنا.</p>
+        <p className="mt-2 text-sm leading-6 text-[var(--p-muted)]">{tr("يكتبه من القائمة، ثم «الموظفون». بعدها اضغط «تحديث» هنا.", "They add it under Menu → Staff. Then tap Refresh here.")}</p>
       </div>
-      <button onClick={onDone} className="btn btn-primary w-full !min-h-12">تحديث</button>
-      <button onClick={() => setMode("choose")} className="w-full py-2 text-sm text-[var(--muted)]">رجوع</button>
+      <button onClick={onDone} className="btn btn-primary w-full !min-h-12">{tr("تحديث", "Refresh")}</button>
+      <button onClick={() => setMode("choose")} className="w-full py-2 text-sm text-[var(--p-muted)]">{tr("رجوع", "Back")}</button>
     </div>
   );
   return (
-    <div className="space-y-4">
-      <h2 className="pt-10 text-2xl font-bold">ثلاثة أسئلة فقط</h2>
+    <div className="p-card space-y-4 p-6">
+      <h2 className="text-2xl font-bold">{tr("ثلاثة أسئلة فقط", "Just three questions")}</h2>
       <div>
-        <div className="mb-1 text-sm text-[var(--muted)]">اسم المحل</div>
-        <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="مثلاً: بقالة الأمل" />
+        <div className="mb-1 text-sm text-[var(--p-muted)]">{tr("اسم المحل", "Shop name")}</div>
+        <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("مثلاً: بقالة الأمل", "e.g. Hope Grocery")} />
       </div>
       <div>
-        <div className="mb-1 text-sm text-[var(--muted)]">العملة التي تبيع بها</div>
+        <div className="mb-1 text-sm text-[var(--p-muted)]">{tr("العملة التي تبيع بها", "Selling currency")}</div>
         <div className="grid grid-cols-5 gap-2">
           {CURRENCIES.map((c) => (
-            <button key={c} onClick={() => setCurrency(c)} aria-pressed={currency === c} className={`btn !px-0 num ${currency === c ? "btn-night" : "btn-soft"}`}>{c}</button>
+            <button key={c} onClick={() => setCurrency(c)} aria-pressed={currency === c} className={`btn !px-0 num ${currency === c ? "btn-primary" : "btn-soft"}`}>{c}</button>
           ))}
         </div>
       </div>
       <div>
-        <div className="mb-1 text-sm text-[var(--muted)]">كم في الصندوق الآن؟ ({currency})</div>
+        <div className="mb-1 text-sm text-[var(--p-muted)]">{tr(`كم في الصندوق الآن؟ (${currency})`, `Cash in the drawer now? (${currency})`)}</div>
         <input className="field num" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} placeholder="0" />
-        <p className="mt-1 text-xs leading-5 text-[var(--muted)]">النقد الموجود في درج المحل اليوم، حتى تكون أرقام الصندوق صحيحة من البداية.</p>
+        <p className="mt-1 text-xs leading-5 text-[var(--p-muted)]">{tr("النقد الموجود في درج المحل اليوم، حتى تكون أرقام الصندوق صحيحة من البداية.", "The cash in your drawer today, so cash figures are right from day one.")}</p>
       </div>
-      <button onClick={() => void go()} disabled={busy} className="btn btn-primary w-full !min-h-12 text-base">{busy ? "…" : "ابدأ"}</button>
-      <button onClick={() => setMode("choose")} className="w-full py-2 text-sm text-[var(--muted)]">رجوع</button>
+      <button onClick={() => void go()} disabled={busy} className="btn btn-primary w-full !min-h-12 text-base">{busy ? "…" : tr("ابدأ", "Start")}</button>
+      <button onClick={() => setMode("choose")} className="w-full py-2 text-sm text-[var(--p-muted)]">{tr("رجوع", "Back")}</button>
     </div>
   );
 }
