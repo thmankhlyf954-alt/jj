@@ -18,6 +18,8 @@ export type ShopContext = {
   /** null = no end date. */
   periodEnd: string | null;
   isPlatformOwner: boolean;
+  /** Every organization the user belongs to, for the organization switcher. */
+  orgs?: Array<{ id: string; name: string; currency: string }>;
 };
 
 export type ShopProduct = { id: string; sku: string; name: string; price_minor: string; cost_minor: string; track_stock: boolean; currency: string; category: string | null; unit: string; min_qty_milli: string | null };
@@ -48,13 +50,19 @@ function fail(prefix: string, message?: string): never {
 }
 
 /** Loads the signed-in user's first organization with its branch, cashbox and currency. */
-export async function loadContext(sb: SupabaseClient): Promise<ShopContext | null> {
+export async function loadContext(sb: SupabaseClient, preferredOrgId?: string | null): Promise<ShopContext | null> {
   const { data: u } = await sb.auth.getUser();
   const user = u.user;
   if (!user) return null;
-  const { data: m, error } = await sb.from("memberships").select("org_id, role, organizations(name, base_currency, default_currency)")
-    .eq("user_id", user.id).limit(1).maybeSingle();
+  const { data: all, error } = await sb.from("memberships").select("org_id, role, organizations(name, base_currency, default_currency)")
+    .eq("user_id", user.id).limit(100);
   if (error) fail("تعذر تحميل بيانات المحل", error.message);
+  const rows = all ?? [];
+  const m = rows.find((r) => preferredOrgId && r.org_id === preferredOrgId) ?? rows[0] ?? null;
+  const orgs = rows.map((r) => {
+    const o = (Array.isArray(r.organizations) ? r.organizations[0] : r.organizations) as { name: string; base_currency: string; default_currency: string | null } | null;
+    return { id: r.org_id as string, name: o?.name ?? "", currency: o?.default_currency || o?.base_currency || "" };
+  });
   if (!m) return { userId: user.id, email: user.email ?? "", orgId: "", orgName: "", role: "", currency: "", decimals: 2, branchId: "", cashboxId: null, planCode: "", periodEnd: null, isPlatformOwner: false };
   const org = (Array.isArray(m.organizations) ? m.organizations[0] : m.organizations) as { name: string; base_currency: string; default_currency: string | null } | null;
   const currency = org?.default_currency || org?.base_currency || "USD";
@@ -72,6 +80,7 @@ export async function loadContext(sb: SupabaseClient): Promise<ShopContext | nul
     currency, decimals: cur?.decimals ?? 2, branchId, cashboxId: box?.id ?? null,
     planCode: (sub?.plan_code as string | undefined) ?? "free", periodEnd: (sub?.period_end as string | null | undefined) ?? null,
     isPlatformOwner: owner === true,
+    orgs,
   };
 }
 

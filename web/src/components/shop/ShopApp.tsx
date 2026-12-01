@@ -16,7 +16,8 @@ import { ContactsScreen } from "./ContactsScreen";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } from "./ShopScreens";
 import { dateText, planName } from "./ShopBits";
 import { LangContext, LANG_KEY, daysText, dirFor, useTr, type Lang } from "@/components/premium/i18n";
-import { tabAllowed, type Tab } from "@/components/premium/types";
+import { isProTab, tabAllowed, type Tab } from "@/components/premium/types";
+import { ProWorkspace, type ProSection } from "@/components/premium/pro/ProWorkspace";
 import { entriesFor, type NavEntry } from "@/components/premium/nav";
 import { AddSheet, BottomNav, MenuButton, MoreSheet, NotificationsList, PSheet, Sidebar, Topbar, type Note, type QuickAction } from "@/components/premium/Chrome";
 import { Dashboard } from "@/components/premium/Dashboard";
@@ -34,6 +35,16 @@ const TITLES: Record<Tab, [string, string]> = {
   home: ["لوحة التحكم", "Dashboard"], sell: ["المبيعات", "Sales"], buy: ["المشتريات", "Purchases"], stock: ["المخزون", "Inventory"],
   expense: ["المصروفات", "Expenses"], debts: ["الديون والحقوق", "Debts & receivables"], contacts: ["العملاء والموردون", "Customers & suppliers"],
   settings: ["الإعدادات", "Settings"], help: ["المساعدة والدعم", "Help & support"],
+  invoices: ["الفواتير التفصيلية", "Detailed invoices"], accounting: ["القيود ودليل الحسابات", "Journal & accounts"],
+  cash: ["الصناديق والتحويلات", "Cash & transfers"], reports: ["التقارير والتحليلات", "Reports & analytics"],
+  warehouse: ["المستودعات والتحويل", "Warehouses & transfers"], partners: ["كشوف الحسابات وأعمار الديون", "Statements & aging"],
+  branches: ["الفروع", "Branches"], ai: ["المساعد الذكي والصوت", "AI assistant & voice"],
+  company: ["الشركة والعملات والإقفال", "Company, currencies & closing"], owner: ["لوحة مالك المنصة", "Platform owner"],
+};
+const ORG_KEY = "sama-org";
+const PRO_SECTION: Partial<Record<Tab, ProSection>> = {
+  accounting: "accounting", cash: "cash", reports: "reports", warehouse: "inventory", partners: "contacts",
+  branches: "branches", ai: "ai", company: "settings", owner: "owner",
 };
 
 function readStore(key: string): string | null {
@@ -107,7 +118,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
 
   const refresh = useCallback(async () => {
     try {
-      const c = await loadContext(supabase);
+      const c = await loadContext(supabase, readStore(ORG_KEY));
       if (!c) { setPhase("login"); setCtx(null); return; }
       setCtx(c);
       setPhase(c.orgId ? "ready" : "setup");
@@ -142,14 +153,22 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
 
   const fullAccess = !!ctx && ["owner", "admin", "accountant"].includes(ctx.role);
   const manager = !!ctx && canManage(ctx);
+  const platformOwner = !!ctx?.isPlatformOwner;
   const go = useCallback((t: Tab) => {
-    if (!tabAllowed(t, fullAccess)) return;
+    if (!tabAllowed(t, fullAccess, platformOwner)) return;
     setTab(t);
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [fullAccess]);
+  }, [fullAccess, platformOwner]);
+  const [invoiceKind, setInvoiceKind] = useState<"sales" | "purchases">("sales");
   const openPro = useCallback((section: string) => {
-    window.location.href = withBasePath(`/pro/?section=${encodeURIComponent(section)}`, basePath);
-  }, []);
+    const map: Record<string, Tab> = { cash: "cash", reports: "reports", branches: "branches", settings: "company", home: "accounting" };
+    go(map[section] ?? "accounting");
+  }, [go]);
+  const switchOrg = useCallback((id: string) => {
+    writeStore(ORG_KEY, id);
+    setTab("home"); setToday(null); setPhase("loading");
+    void refresh();
+  }, [refresh]);
   const signOut = useCallback(() => { void supabase.auth.signOut(); }, []);
 
   // Ctrl/⌘ + K opens the global search.
@@ -163,7 +182,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   }, [phase]);
 
   const sub = ctx ? subscriptionState(ctx.planCode, ctx.periodEnd) : null;
-  const entries = useMemo(() => entriesFor(fullAccess, manager), [fullAccess, manager]);
+  const entries = useMemo(() => entriesFor(fullAccess, manager, platformOwner), [fullAccess, manager, platformOwner]);
 
   const notes: Note[] = useMemo(() => {
     if (!ctx) return [];
@@ -205,7 +224,6 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const activeEntry = tab;
   const pickEntry = (e: NavEntry) => {
     if (e.tab) go(e.tab);
-    else if (e.pro) openPro(e.pro);
     else if (e.id === "staff") setSheet("staff");
   };
   const actions: QuickAction[] = ([
@@ -224,13 +242,23 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       </MenuButton>
       {manager && <MenuButton icon={<Icon3D name="employees" size={26} />} onClick={() => { close(); setSheet("staff"); }}>{tr("الموظفون", "Staff")}</MenuButton>}
       {ctx.isPlatformOwner && <MenuButton icon={<KeyRound className="h-5 w-5 text-[var(--p-gold)]" />} onClick={() => { close(); setSheet("codes"); }}>{tr("إصدار أكواد للوكلاء", "Issue reseller codes")}</MenuButton>}
-      {fullAccess && <MenuButton icon={<Sparkles className="h-5 w-5 text-[var(--p-purple)]" />} onClick={() => { close(); openPro("home"); }}>{tr("الشاشات المتقدمة للمحاسب", "Advanced accountant screens")}</MenuButton>}
+      {(ctx.orgs?.length ?? 0) > 1 && (
+        <div className="my-1 border-y border-[var(--p-line)] py-1">
+          <div className="px-3 py-1 text-[12px] font-bold text-[var(--p-muted)]">{tr("تبديل الشركة", "Switch company")}</div>
+          {ctx.orgs!.map((o) => (
+            <MenuButton key={o.id} icon={<Sparkles className={`h-5 w-5 ${o.id === ctx.orgId ? "text-[var(--p-royal)]" : "text-[var(--p-muted)]"}`} />} onClick={() => { close(); if (o.id !== ctx.orgId) switchOrg(o.id); }}>
+              <span className="min-w-0 flex-1 truncate">{o.name} <span className="num text-xs text-[var(--p-muted)]">{o.currency}</span></span>
+              {o.id === ctx.orgId && <span className="text-xs text-[var(--p-royal)]">✓</span>}
+            </MenuButton>
+          ))}
+        </div>
+      )}
       <MenuButton icon={<SettingsIcon className="h-5 w-5 text-[var(--p-muted)]" />} onClick={() => { close(); go("settings"); }}>{tr("الإعدادات", "Settings")}</MenuButton>
       <MenuButton icon={<LogOut className="h-5 w-5" />} danger onClick={() => { close(); signOut(); }}>{tr("تسجيل الخروج", "Sign out")}</MenuButton>
     </>
   );
 
-  const screenWidth = tab === "home" ? "" : tab === "stock" || tab === "contacts" ? "mx-auto max-w-5xl" : tab === "settings" || tab === "help" ? "" : "mx-auto max-w-3xl";
+  const screenWidth = tab === "home" || isProTab(tab) ? "" : tab === "stock" || tab === "contacts" ? "mx-auto max-w-5xl" : tab === "settings" || tab === "help" ? "" : "mx-auto max-w-3xl";
 
   return (
     <Shell>
@@ -277,8 +305,22 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {tab === "contacts" && <ContactsScreen ctx={ctx} notify={notify} onDone={changed} />}
               {tab === "settings" && <SettingsScreen appearance={appearance} setAppearance={setAppearance} lang={lang} setLang={setLang} planLine={planLine}
                 onSubscription={() => setSheet("subscription")} onStaff={manager ? () => setSheet("staff") : null} onCodes={ctx.isPlatformOwner ? () => setSheet("codes") : null}
-                onPro={fullAccess ? () => openPro("home") : null} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
+                onPro={fullAccess ? () => go("company") : null} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
               {tab === "help" && <HelpScreen />}
+              {tab === "invoices" && (
+                <div className="p-seg mb-4" role="group" aria-label={tr("نوع الفواتير", "Invoice type")}>
+                  <button type="button" aria-pressed={invoiceKind === "sales"} onClick={() => setInvoiceKind("sales")}>{tr("فواتير المبيعات", "Sales invoices")}</button>
+                  <button type="button" aria-pressed={invoiceKind === "purchases"} onClick={() => setInvoiceKind("purchases")}>{tr("فواتير المشتريات", "Purchase invoices")}</button>
+                </div>
+              )}
+              {isProTab(tab) && (
+                <ProWorkspace section={tab === "invoices" ? invoiceKind : (PRO_SECTION[tab] ?? "accounting")} orgId={ctx.orgId} lang={lang}
+                  onSection={(s) => {
+                    const back = (Object.entries(PRO_SECTION) as Array<[Tab, ProSection]>).find(([, v]) => v === s)?.[0];
+                    if (s === "sales" || s === "purchases") { setInvoiceKind(s); go("invoices"); }
+                    else if (back) go(back);
+                  }} />
+              )}
             </div>
           </main>
         </div>

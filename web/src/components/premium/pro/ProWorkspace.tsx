@@ -1,10 +1,8 @@
 "use client";
-import "./legacy-theme.css";
-import "./sama-visual-refresh.css";
-import "./sama-visual-refresh-v2.css";
-import "./sama-3d-icons.css";
-import "./sama-simple-experience.css";
-import "./sama-premium.css";
+// Advanced accounting screens (journal, chart of accounts, cash & transfers, branches, reports,
+// advanced invoices, warehouses, statements, AI, company settings, platform owner), hosted inside
+// the Premium shell. Logic is unchanged from the former /pro page.
+import "./pro-workspace.css";
 import { localizeErrorText } from "@/lib/rpc-errors";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -37,13 +35,11 @@ import {
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import schema from "@/lib/schema.json";
-import { translate, dirOf, LANGS, type Lang } from "@/lib/i18n";
+import { translate, type Lang } from "@/lib/i18n";
 import { ACCOUNT_MODES, CAN, navFor, roleAllows, type AccountMode, type NavId } from "@/lib/nav";
 import { deriveAlerts, statements, toCSV, trialBalance } from "@/lib/reports";
 import { InventoryView } from "@/components/InventoryView";
 import { SmartAiHub } from "@/components/SmartAiHub";
-import { RoyalHomeDashboard } from "@/components/RoyalHomeDashboard";
-import { RoyalStatusStrip } from "@/components/RoyalStatusStrip";
 import { VoiceAndThermalSuite } from "@/components/VoiceAndThermalSuite";
 import { DebtsProPanel } from "@/components/DebtsProPanel";
 import { CompleteLedgerView } from "@/components/CompleteLedgerView";
@@ -108,7 +104,13 @@ const todayISO = () => {
   return local.toISOString().slice(0, 10);
 };
 
-export default function HomePage() {
+export type ProSection = NavId | "owner";
+
+export function ProWorkspace({ section: sectionProp, orgId, lang: langProp, onSection }: {
+  section: ProSection; orgId: string; lang: Lang; onSection: (s: ProSection) => void;
+}) {
+  const orgIdRef = useRef(orgId);
+  orgIdRef.current = orgId;
   const orgLoadRequestRef = useRef(0);
   const baseLoadRequestRef = useRef(0);
   const orgDataContextRef = useRef("");
@@ -138,8 +140,9 @@ export default function HomePage() {
   const [organizationCurrencySchemaMissing, setOrganizationCurrencySchemaMissing] = useState(false);
   const [orgs, setOrgs] = useState<Org[]>([]);
   const [activeOrgId, setActiveOrgId] = useState<string>("");
-  const [section, setSection] = useState<NavId>("home");
-  const [lang, setLang] = useState<Lang>("ar");
+  const section = sectionProp as NavId;
+  const setSection = (s: NavId) => onSection(s as ProSection);
+  const lang = langProp;
   const [mode, setMode] = useState<AccountMode>("enterprise");
   const [role, setRole] = useState<string | null>(null);
   const [isOwner, setIsOwner] = useState(false);
@@ -150,7 +153,7 @@ export default function HomePage() {
   const [codePlan, setCodePlan] = useState("shop");
   const [codeMonths, setCodeMonths] = useState("12");
   const t = (key: string, params?: Record<string, string>) => translate(lang, key, params);
-  const dir = dirOf(lang);
+  const dir = lang === "en" ? "ltr" : "rtl";
 
   const [branches, setBranches] = useState<Branch[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -201,7 +204,6 @@ export default function HomePage() {
     orgDataContextRef.current = nextOrgId;
     setBranches([]); setAccounts([]); setCashboxes([]); setEntries([]); setLines([]); setAudits([]);
     setRole(null); setIsOwner(false); setOwnerRows([]); setConfirmReq(null);
-    setSection("home");
     setActiveOrgId(nextOrgId);
   }
 
@@ -233,7 +235,7 @@ export default function HomePage() {
     const list = orgRes.data ?? [];
     setOrgs(list);
     if (list.length > 0) {
-      setActiveOrgId((prev) => (list.some((o) => o.id === prev) ? prev : list[0].id));
+      setActiveOrgId((prev) => (list.some((o) => o.id === orgIdRef.current) ? orgIdRef.current : list.some((o) => o.id === prev) ? prev : list[0].id));
     }
   }, []);
 
@@ -321,55 +323,12 @@ export default function HomePage() {
     };
   }, []);
 
+  // Language, direction and appearance are owned by the Premium shell.
+  // React to the shell choosing another organization.
   useEffect(() => {
-    try {
-      const l = localStorage.getItem("sama.lang");
-      const m = localStorage.getItem("sama.mode");
-      if (l && (LANGS as string[]).includes(l)) setLang(l as Lang);
-      if (m && (ACCOUNT_MODES as string[]).includes(m)) setMode(m as AccountMode);
-    } catch { /* التخزين غير متاح: نبقى على الإعدادات الافتراضية */ }
-  }, []);
-
-  useEffect(() => {
-    document.documentElement.lang = lang;
-    document.documentElement.dir = dir;
-    try { localStorage.setItem("sama.lang", lang); localStorage.setItem("sama.mode", mode); } catch { /* تجاهل */ }
-  }, [lang, mode, dir]);
-
-  // المظهر (فاتح/داكن/حسب النظام) كما اختاره المستخدم في التطبيق الرئيسي — عرض فقط.
-  useEffect(() => {
-    let appearance: string | null = null;
-    try { appearance = localStorage.getItem("sama-appearance"); } catch { /* التخزين غير متاح */ }
-    const media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
-    const apply = () => {
-      const dark = appearance === "dark" || (appearance === "system" && Boolean(media?.matches));
-      document.documentElement.dataset.theme = dark ? "dark" : "light";
-    };
-    apply();
-    if (appearance !== "system" || !media) return;
-    media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
-  }, []);
-
-  // رابط مباشر: ‎/pro?section=<NavId>‎ يفتح القسم مرة واحدة إذا كان متاحاً في القائمة الحالية.
-  const deepLinkSectionRef = useRef<string | null | undefined>(undefined);
-  useEffect(() => {
-    if (!user) return;
-    if (deepLinkSectionRef.current === undefined) {
-      try { deepLinkSectionRef.current = new URLSearchParams(window.location.search).get("section"); } catch { deepLinkSectionRef.current = null; }
-    }
-    const wanted = deepLinkSectionRef.current;
-    if (!wanted) return;
-    if (wanted === "owner") {
-      // ننتظر نتيجة فحص مالك المنصة؛ لغير المالك لا يحدث شيء.
-      if (!isOwner) return;
-      deepLinkSectionRef.current = null;
-      setSection("owner" as NavId);
-      return;
-    }
-    deepLinkSectionRef.current = null;
-    if (navFor(mode).some((item) => item.id === wanted)) setSection(wanted as NavId);
-  }, [user, mode, isOwner]);
+    if (orgId && orgs.some((o) => o.id === orgId) && orgId !== activeOrgId) switchOrganization(orgId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId, orgs]);
 
   // مالك المنصة: الجواب true لك فقط، وأي خطأ أو false يبقي الواجهة كما هي دون أي أثر.
   useEffect(() => {
@@ -936,210 +895,12 @@ export default function HomePage() {
     URL.revokeObjectURL(url);
   }
 
-  if (!isSupabaseConfigured) {
-    return (
-      <main className="max-w-lg mx-auto p-6 mt-12 bg-slate-900 border border-rose-500/40 rounded-2xl">
-        <h1 className="text-xl font-bold text-rose-400 mb-2">ملف الربط غير مهيأ</h1>
-        <p className="text-sm text-slate-300">أضف متغيرات NEXT_PUBLIC_SUPABASE_URL و NEXT_PUBLIC_SUPABASE_ANON_KEY داخل web/.env.local ثم أعد تشغيل الخادم.</p>
-      </main>
-    );
-  }
-
-  if (authLoading) {
-    return <main className="min-h-screen flex items-center justify-center text-slate-400">جاري التحميل...</main>;
-  }
-
-  if (!user || isPasswordRecovery) {
-    return (
-      <main className="min-h-screen flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-11 h-11 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
-              <Building2 className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold">Sama Business</h1>
-              <p className="text-xs text-slate-400">نظام المحاسبة السحابي الآمن</p>
-            </div>
-          </div>
-
-          {!isPasswordRecovery ? (
-            <>
-          <div className="grid grid-cols-2 gap-2 mb-5 bg-slate-950 p-1 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setAuthMode("login")}
-              className={`py-2 rounded-lg text-sm font-medium ${authMode === "login" ? "bg-emerald-600 text-white" : "text-slate-400"}`}
-            >
-              تسجيل الدخول
-            </button>
-            <button
-              type="button"
-              onClick={() => setAuthMode("signup")}
-              className={`py-2 rounded-lg text-sm font-medium ${authMode === "signup" ? "bg-emerald-600 text-white" : "text-slate-400"}`}
-            >
-              حساب جديد
-            </button>
-          </div>
-
-          {msg && (
-            <div className={`mb-4 p-3 rounded-xl text-sm flex gap-2 ${msg.type === "err" ? "bg-rose-950/70 text-rose-300 border border-rose-500/30" : "bg-emerald-950/70 text-emerald-300 border border-emerald-500/30"}`}>
-              {msg.type === "err" ? <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" /> : <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />}
-              <span>{msg.text}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleAuth} className="space-y-4">
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">البريد الإلكتروني</label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@example.com"
-                dir="ltr"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">كلمة المرور</label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                dir="ltr"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-            <button
-              disabled={busy}
-              className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold py-2.5 rounded-xl text-sm transition"
-            >
-              {busy ? "جاري التنفيذ..." : authMode === "login" ? "دخول إلى النظام" : "إنشاء الحساب"}
-            </button>
-          </form>
-          <div className="mt-3 flex flex-wrap justify-between gap-3 text-xs">
-            {authMode === "login" && (
-              <button type="button" disabled={busy} onClick={() => void handleForgotPassword()} className="text-blue-400 hover:text-blue-300 disabled:opacity-50">نسيت كلمة المرور؟</button>
-            )}
-            {authMode === "login" && (
-              <button type="button" disabled={busy} onClick={() => void handleResendConfirmation()} className="text-slate-400 hover:text-white disabled:opacity-50">إعادة إرسال تأكيد البريد</button>
-            )}
-          </div>
-            </>
-          ) : (
-            <>
-            {msg && (
-              <div role="status" className={`mb-4 p-3 rounded-xl text-sm ${msg.type === "err" ? "bg-rose-950/70 text-rose-300 border border-rose-500/30" : "bg-emerald-950/70 text-emerald-300 border border-emerald-500/30"}`}>
-                {msg.text}
-              </div>
-            )}
-            <form onSubmit={handlePasswordUpdate} className="space-y-4">
-              <h2 className="font-semibold text-lg">تعيين كلمة مرور جديدة</h2>
-              <p className="text-sm text-slate-400">أدخل كلمة المرور الجديدة مرتين لتأكيدها.</p>
-              <input type="password" required minLength={8} autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="كلمة المرور الجديدة" className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-3 text-sm" dir="ltr" />
-              <input type="password" required minLength={8} autoComplete="new-password" value={confirmNewPassword} onChange={(e) => setConfirmNewPassword(e.target.value)} placeholder="تأكيد كلمة المرور الجديدة" className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-3 text-sm" dir="ltr" />
-              <button disabled={busy} className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold py-2.5 rounded-xl text-sm">{busy ? "جارٍ الحفظ..." : "حفظ كلمة المرور الجديدة"}</button>
-            </form>
-            </>
-          )}
-        </div>
-      </main>
-    );
+  if (!isSupabaseConfigured || authLoading || !user) {
+    return <div className="p-pro"><div className="p-skel h-40" /></div>;
   }
 
   return (
-    <div dir={dir} className="sama-app-shell w-full max-w-[1600px] mx-auto px-3 py-4 sm:px-5 lg:px-8 lg:py-6 pb-24 space-y-5">
-      {/* Header */}
-      <header className="sama-clean-topbar sama-royal-header bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
-            <Building2 className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="font-bold text-lg leading-tight">Sama Business</h1>
-            <p className="text-xs text-slate-400">{user.email}</p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <a
-            href={withBasePath("/", process.env.NEXT_PUBLIC_BASE_PATH ?? "")}
-            className="sama-pro-home-link inline-flex items-center px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap"
-          >
-            {lang === "en" ? "← Main dashboard" : "← اللوحة الرئيسية"}
-          </a>
-          {orgs.length > 0 && (
-            <select
-              value={activeOrgId}
-              onChange={(e) => switchOrganization(e.target.value)}
-              className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm"
-            >
-              {orgs.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name} ({o.base_currency})
-                </option>
-              ))}
-            </select>
-          )}
-          {activeOrgId && currencies.length > 0 && (
-            <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs">
-              <span className="text-slate-500 whitespace-nowrap">عملة الإدخال</span>
-              <select
-                value={currencyDefault}
-                disabled={organizationCurrencySchemaMissing}
-                onChange={async (e) => {
-                  const next = e.target.value;
-                  setCurrencyDefault(next);
-                  const { error } = await supabase.rpc("set_organization_currencies", {
-                    p_org: activeOrgId, p_enabled_codes: enabledCurrencyCodes, p_default_code: next,
-                  });
-                  if (error) { notify("err", error.message); return; }
-                  await loadBase();
-                }}
-                className="border-0 bg-transparent px-1 py-1 text-xs"
-                aria-label="عملة الإدخال الافتراضية"
-              >
-                {currencies.map((cc) => <option key={cc.code} value={cc.code}>{cc.code}</option>)}
-              </select>
-            </label>
-          )}
-          <select
-            value={mode}
-            onChange={(e) => setMode(e.target.value as AccountMode)}
-            aria-label={t("mode.label")}
-            className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm"
-          >
-            {ACCOUNT_MODES.map((m) => <option key={m} value={m}>{t(`mode.${m}`)}</option>)}
-          </select>
-          <button
-            onClick={() => setLang(lang === "ar" ? "en" : "ar")}
-            className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs"
-          >
-            <Languages className="w-4 h-4" />
-            {lang === "ar" ? "English" : "العربية"}
-          </button>
-          <button
-            onClick={() => (activeOrgId ? loadOrgData(activeOrgId) : loadBase())}
-            className="p-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-slate-300"
-            title="تحديث"
-          >
-            <RefreshCw className={`w-4 h-4 ${busy ? "animate-spin" : ""}`} />
-          </button>
-          <button
-            onClick={() => supabase.auth.signOut()}
-            className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-rose-900/60 text-slate-200 rounded-xl text-xs"
-          >
-            <LogOut className="w-4 h-4" />
-            خروج
-          </button>
-        </div>
-      </header>
-
+    <div className="p-pro space-y-5">
       {organizationCurrencySchemaMissing && (
         <div role="status" className="p-3.5 rounded-xl text-sm flex items-start gap-2 bg-amber-50 text-amber-900 border border-amber-200">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -1189,58 +950,14 @@ export default function HomePage() {
       ) : (
         <>
           {/* القائمة الرئيسية (حسب نمط الحساب والمواصفات) */}
-          <nav className="sama-main-nav" aria-label={lang === "ar" ? "التنقل الرئيسي" : "Main navigation"}>
-            {navItems.map((item) => {
-              const active = section === item.id;
-              const ItemIcon = NAV_ICONS[item.id];
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-nav-id={item.id}
-                  onClick={() => setSection(item.id)}
-                  aria-current={active ? "page" : undefined}
-                  className={`sama-nav-item flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-sm font-medium border transition ${
-                    active
-                      ? "is-active bg-emerald-600/20 border-emerald-500 text-emerald-300"
-                      : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  <span className="sama-nav-icon-tile"><ItemIcon className="sama-nav-icon w-[18px] h-[18px] shrink-0" aria-hidden="true" /></span>
-                  <span>{t(`nav.${item.id}`)}</span>
-                  {item.status === "soon" && (
-                    <span className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded">{t("soon.badge")}</span>
-                  )}
-                </button>
-              );
-            })}
-            {isOwner && (
-              <button
-                type="button"
-                data-nav-id="owner"
-                onClick={() => setSection("owner" as NavId)}
-                aria-current={(section as string) === "owner" ? "page" : undefined}
-                className={`sama-nav-item flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-sm font-medium border transition ${
-                  (section as string) === "owner" ? "is-active bg-emerald-600/20 border-emerald-500 text-emerald-300" : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                <span className="sama-nav-icon-tile sama-nav-icon-tile--crown"><Crown className="sama-nav-icon w-[18px] h-[18px] shrink-0" aria-hidden="true" /></span>
-                <span>لوحة المالك</span>
-              </button>
-            )}
-          </nav>
+          
 
-          {role && (
-            <p className="text-xs text-slate-400">{t("role.label")}: {t(`role.${role}`)}</p>
-          )}
 
           {/* TAB 1: OVERVIEW */}
-          {section === "home" && <RoyalHomeDashboard orgId={activeOrgId} orgName={orgs.find((o) => o.id === activeOrgId)?.name ?? "Sama Business"} baseCurrency={(orgs.find((o) => o.id === activeOrgId) as { base_currency?: string } | undefined)?.base_currency ?? currencies[0]?.code ?? "USD"} currencies={currencies} branchesCount={branches.length} accountsCount={accounts.length} onNavigate={(s) => setSection(s as never)} />}
-          {(section === "home" || section === "sales" || section === "inventory") && <VoiceAndThermalSuite orgId={activeOrgId} role={role} branches={branches} currencies={currencies} notify={notify} onReload={() => void loadOrgData(activeOrgId)} />}
-          {section === "home" && <SmartAiHub mode="home" orgId={activeOrgId} role={role} branches={branches} accounts={accounts} currencies={currencies} notify={notify} askConfirm={askConfirm} onReload={() => void loadOrgData(activeOrgId)} />}
+          {(section === "ai" || section === "sales" || section === "inventory") && <VoiceAndThermalSuite orgId={activeOrgId} role={role} branches={branches} currencies={currencies} notify={notify} onReload={() => void loadOrgData(activeOrgId)} />}
           
-          {section === "home" && (
-            <details className="sama-classic-home-details bg-white border border-[#E4EAF2] rounded-2xl p-3.5 my-3">
+          {section === "reports" && (
+            <details open className="sama-classic-home-details bg-white border border-[#E4EAF2] rounded-2xl p-3.5 my-3">
               <summary className="cursor-pointer list-none flex items-center justify-between text-xs font-bold text-[#152743]">
                 <span>تفاصيل المؤشرات لجميع العملات، التنبيهات، وميزان المراجعة السريع</span>
                 <span className="text-[#2869DB]">عرض / إخفاء ▾</span>

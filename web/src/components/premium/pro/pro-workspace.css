@@ -1,0 +1,474 @@
+/* Sama Business — Premium skin for the advanced workspace (formerly /pro).
+ *
+ * Everything here is scoped to `.p-pro` (mounted inside `.sama.premium`) and reads the
+ * Premium tokens from premium.css (--p-royal, --p-surface, --p-text, ...), so light and
+ * dark mode follow `html[data-theme]` with no extra work.
+ *
+ * The workspace JSX still uses the old dark Tailwind utilities (bg-slate-900, text-slate-400,
+ * bg-emerald-600, ...). Tailwind v4 puts utilities in @layer utilities, and these rules are
+ * unlayered, so they win without !important. A side effect: a remapped `background`,
+ * `border-color` or `color` here also neutralises the matching hover:/focus: utilities, so
+ * each one gets its own state rule below.
+ *
+ * !important is used only in @media print (to beat shop.css's own !important print rules)
+ * and in the reduced-motion block.
+ */
+
+/* ------------------------------------------------------------------ */
+/* 0. Local inks: Premium colours darkened/lightened for small text     */
+/*    (keeps >= 4.5:1 contrast on cards in both themes).               */
+/* ------------------------------------------------------------------ */
+.p-pro {
+  --pp-royal-ink: var(--p-royal);
+  --pp-green-ink: color-mix(in srgb, var(--p-green) 62%, var(--p-text));
+  --pp-red-ink: color-mix(in srgb, var(--p-red) 78%, var(--p-text));
+  --pp-gold-ink: color-mix(in srgb, var(--p-gold) 55%, var(--p-text));
+  --pp-red-line: color-mix(in srgb, var(--p-red) 30%, transparent);
+  --pp-green-line: color-mix(in srgb, var(--p-green) 32%, transparent);
+  --pp-gold-line: color-mix(in srgb, var(--p-gold) 38%, transparent);
+  --pp-royal-line: color-mix(in srgb, var(--p-royal) 26%, transparent);
+  --pp-line-strong: color-mix(in srgb, var(--p-muted) 28%, var(--p-line));
+  --pp-row-hover: color-mix(in srgb, var(--p-royal) 6%, transparent);
+  --pp-ring: color-mix(in srgb, var(--p-royal) 18%, transparent);
+  --pp-navy-fill: var(--p-navy);
+  --pp-shadow-lg: var(--p-shadow-lg, 0 24px 60px -24px rgba(16, 29, 53, 0.35));
+  color: var(--p-text);
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme="dark"] .p-pro {
+  --pp-royal-ink: var(--p-sky);
+  --pp-green-ink: var(--p-green);
+  --pp-red-ink: var(--p-red);
+  --pp-gold-ink: var(--p-gold);
+  --pp-row-hover: rgba(56, 166, 255, 0.08);
+  --pp-ring: rgba(56, 166, 255, 0.3);
+  --pp-navy-fill: #1F3A66;
+  --pp-shadow-lg: 0 30px 60px -24px rgba(0, 0, 0, 0.7);
+}
+
+/* ------------------------------------------------------------------ */
+/* 1. Hairlines                                                         */
+/* ------------------------------------------------------------------ */
+/* Tailwind v4 borders default to currentColor; a bare `border` gets the premium line. */
+.p-pro :is(.border, .border-b, .border-t, .border-2):not([class*="border-slate-"], [class*="border-rose-"], [class*="border-emerald-"], [class*="border-amber-"], [class*="border-blue-"], [class*="border-["]) {
+  border-color: var(--p-line);
+}
+.p-pro :is(.border-slate-800, .border-slate-800\/80, .border-slate-800\/60, .border-slate-700, .border-slate-200, .border-\[\#E4EAF2\]) {
+  border-color: var(--p-line);
+}
+.p-pro :is(.divide-y, .divide-slate-800\/70, .divide-slate-800\/60, .divide-slate-200, .divide-\[\#E4EAF2\]) > * {
+  border-color: var(--p-line);
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. Cards and surfaces                                                */
+/* ------------------------------------------------------------------ */
+.p-pro :is(.bg-slate-900, .bg-white):not(input, select, textarea) {
+  background-color: var(--p-surface);
+  color: var(--p-text);
+  border-color: var(--p-line);
+}
+.p-pro :is(.bg-slate-900, .bg-white, .sama-classic-home-details).rounded-2xl {
+  border-radius: var(--p-radius);
+  box-shadow: var(--p-shadow);
+}
+/* Inner panels (inside cards). */
+.p-pro :is(.bg-slate-950, .bg-slate-950\/70, .bg-\[\#F7F9FC\], .bg-slate-50, .bg-\[\#EDF2F8\]):not(input, select, textarea) {
+  background-color: var(--p-surface-2);
+  color: var(--p-text);
+  border-color: var(--p-line);
+}
+.p-pro .bg-slate-800:not(button) {
+  background-color: var(--p-surface-2);
+  color: var(--p-text);
+}
+/* Small balance / "soon" chips. */
+.p-pro span.bg-slate-800 {
+  background-color: var(--p-royal-soft);
+  color: var(--pp-royal-ink);
+  font-weight: 600;
+}
+/* Progress tracks. */
+.p-pro :is(.bg-slate-800, .bg-slate-100).rounded-full.h-2 {
+  background-color: var(--p-grid);
+}
+
+/* Collapsible "details" block in Reports. */
+.p-pro .sama-classic-home-details summary { color: var(--p-text); }
+.p-pro .sama-classic-home-details summary::-webkit-details-marker { display: none; }
+
+/* Royal and navy fills that are not buttons (chat bubble, scan line, progress fill). */
+.p-pro :is(.bg-emerald-600, .bg-blue-600, .bg-\[\#2869DB\]):not(button) { background-color: var(--p-royal); }
+.p-pro .shadow-\[0_0_8px_\#2869DB\] { box-shadow: 0 0 8px var(--p-royal); }
+.p-pro .bg-\[\#152743\]:not(button) { background-color: var(--pp-navy-fill); color: #fff; }
+
+/* ------------------------------------------------------------------ */
+/* 3. Status surfaces (alerts, badges, chips)                           */
+/* ------------------------------------------------------------------ */
+.p-pro :is(.bg-rose-950\/70, .bg-rose-950\/60, .bg-rose-950\/40, .bg-rose-50, .bg-\[\#FEF2F2\]) {
+  background-color: var(--p-red-soft);
+  color: var(--pp-red-ink);
+  border-color: var(--pp-red-line);
+}
+.p-pro :is(.bg-emerald-950\/70, .bg-emerald-500\/10, .bg-\[\#ECFDF3\]) {
+  background-color: var(--p-green-soft);
+  color: var(--pp-green-ink);
+  border-color: var(--pp-green-line);
+}
+.p-pro :is(.bg-amber-950\/40, .bg-amber-50, .bg-amber-500\/20) {
+  background-color: var(--p-gold-soft);
+  color: var(--pp-gold-ink);
+  border-color: var(--pp-gold-line);
+}
+.p-pro :is(.bg-blue-50, .bg-\[\#F0F6FF\], .bg-emerald-600\/20, .bg-emerald-500\/20) {
+  background-color: var(--p-royal-soft);
+  color: var(--p-text);
+  border-color: var(--pp-royal-line);
+}
+.p-pro .bg-blue-50 { color: var(--pp-royal-ink); }
+
+.p-pro :is(.border-rose-300, .border-rose-500\/30, .border-rose-700\/60) { border-color: var(--pp-red-line); }
+.p-pro :is(.border-emerald-500\/30, .border-\[\#BBF7D0\]) { border-color: var(--pp-green-line); }
+.p-pro :is(.border-amber-500\/30, .border-amber-200, .border-amber-100) { border-color: var(--pp-gold-line); }
+.p-pro :is(.border-blue-100, .border-\[\#BFDBFE\]) { border-color: var(--pp-royal-line); }
+.p-pro .border-\[\#2869DB\] { border-color: var(--p-royal); }
+.p-pro .border-\[\#2869DB\]\/40 { border-color: color-mix(in srgb, var(--p-royal) 40%, transparent); }
+
+/* Camera / OCR viewport stays black on purpose (bg-black is not remapped). */
+
+/* ------------------------------------------------------------------ */
+/* 4. Text colours                                                      */
+/* ------------------------------------------------------------------ */
+.p-pro :is(.text-slate-100, .text-slate-200, .text-slate-300, .text-\[\#152743\]) { color: var(--p-text); }
+.p-pro :is(.text-slate-400, .text-slate-500, .text-slate-600, .text-\[\#68778D\]) { color: var(--p-muted); }
+.p-pro :is(.text-\[\#2869DB\], .text-blue-700, .text-sky-300) { color: var(--pp-royal-ink); }
+/* Emerald text = positive / OK (balanced, check passed, success). */
+.p-pro :is(.text-emerald-300, .text-emerald-400, .text-\[\#15803D\]) { color: var(--pp-green-ink); }
+/* ...except identifiers drawn in emerald by the old theme (dates, codes, audit actions): royal accent. */
+.p-pro :is(.font-mono.text-emerald-400, strong.text-emerald-400) { color: var(--pp-royal-ink); }
+/* KPI figures (revenue, expenses, liabilities...) are neutral, like the Premium dashboard. */
+.p-pro .rounded-2xl > p.text-emerald-400:is(.text-lg, .text-2xl) { color: var(--p-text); }
+.p-pro :is(.text-rose-200, .text-rose-300, .text-rose-400, .text-rose-700, .text-rose-800, .text-\[\#B91C1C\]) { color: var(--pp-red-ink); }
+.p-pro :is(.text-amber-300, .text-amber-400, .text-amber-700, .text-amber-900, .text-\[\#C2410C\]) { color: var(--pp-gold-ink); }
+.p-pro .text-\[\#C5A46D\] { color: var(--p-gold); }
+
+/* ------------------------------------------------------------------ */
+/* 5. Buttons                                                           */
+/* ------------------------------------------------------------------ */
+.p-pro button {
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease, transform 0.12s ease;
+}
+.p-pro button:active:not(:disabled) { transform: translateY(1px); }
+.p-pro button:disabled { cursor: not-allowed; }
+
+/* Primary: royal gradient (old emerald/blue/#2869DB primaries). */
+.p-pro button:is(.bg-emerald-600, .bg-blue-600, .bg-\[\#2869DB\]) {
+  background: linear-gradient(145deg, #2B7BF0, var(--p-royal) 60%, #1259C4);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 10px 20px -12px rgba(23, 105, 224, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.p-pro button:is(.bg-emerald-600, .bg-blue-600, .bg-\[\#2869DB\]) [class*="text-"] { color: inherit; }
+.p-pro button:is(.bg-emerald-600, .bg-blue-600, .bg-\[\#2869DB\], .hover\:bg-emerald-500, .hover\:bg-blue-500, .hover\:bg-\[\#1F57BC\]):hover:not(:disabled) {
+  filter: brightness(1.07);
+  box-shadow: 0 12px 24px -12px rgba(23, 105, 224, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+/* Navy (stock-in mode, "add" next to barcode). */
+.p-pro button.bg-\[\#152743\] {
+  background-color: var(--pp-navy-fill);
+  color: #fff;
+  border-color: transparent;
+}
+.p-pro button.bg-\[\#152743\]:hover:not(:disabled) { filter: brightness(1.15); }
+
+/* Danger. */
+.p-pro button:is(.bg-rose-700, .bg-\[\#B91C1C\]) {
+  background: linear-gradient(180deg, #EE5F6C, var(--p-red));
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 8px 18px -10px rgba(232, 75, 89, 0.7);
+}
+.p-pro button:is(.bg-rose-700, .bg-\[\#B91C1C\]):hover:not(:disabled) { filter: brightness(1.06); }
+/* Soft danger (remove invoice line). */
+.p-pro button.bg-\[\#FEF2F2\]:hover:not(:disabled) { background-color: color-mix(in srgb, var(--p-red) 22%, transparent); }
+
+/* Gold (close period, stock adjustment). */
+.p-pro button.bg-amber-600 {
+  background: linear-gradient(180deg, #F0BE55, var(--p-gold));
+  color: #3A2604;
+  border-color: transparent;
+  box-shadow: 0 8px 18px -10px rgba(232, 173, 54, 0.7);
+}
+.p-pro button:is(.bg-amber-600, .hover\:bg-amber-500):hover:not(:disabled) { filter: brightness(1.05); }
+/* Gold soft (reverse journal entry). */
+.p-pro button.bg-amber-600\/20 {
+  background-color: var(--p-gold-soft);
+  color: var(--pp-gold-ink);
+  border: 1px solid var(--pp-gold-line);
+}
+.p-pro button.hover\:bg-amber-600\/30:hover:not(:disabled) { background-color: color-mix(in srgb, var(--p-gold) 26%, transparent); }
+
+/* Secondary (old slate buttons): soft surface with a hairline. */
+.p-pro button:is(.bg-slate-800, .bg-slate-700, .bg-slate-100) {
+  background-color: var(--p-surface-2);
+  color: var(--p-text);
+  border: 1px solid var(--pp-line-strong);
+  font-weight: 600;
+}
+/* Soft buttons/labels that already have a border (bg-white, #F7F9FC, #EDF2F8). */
+.p-pro :is(button, label, a):is(.bg-white, .bg-\[\#F7F9FC\], .bg-\[\#EDF2F8\]) { color: var(--p-text); }
+.p-pro button:is(.bg-slate-800, .bg-slate-700, .bg-slate-100, .bg-white, .bg-\[\#F7F9FC\], .bg-\[\#EDF2F8\]):hover:not(:disabled),
+.p-pro :is(.hover\:bg-slate-700, .hover\:bg-\[\#EDF2F8\]):hover,
+.p-pro label.cursor-pointer:is(.bg-\[\#F7F9FC\], .bg-white):hover {
+  background-color: var(--p-royal-soft);
+  border-color: color-mix(in srgb, var(--p-royal) 40%, var(--p-line));
+  color: var(--pp-royal-ink);
+}
+/* Currency picker rows (bg-white + hover:bg-slate-50). */
+.p-pro .hover\:bg-slate-50:hover { background-color: var(--p-surface-2); }
+
+/* ------------------------------------------------------------------ */
+/* 6. Inputs, selects, textareas                                        */
+/* ------------------------------------------------------------------ */
+.premium .p-pro :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]), select, textarea) {
+  min-height: 44px;
+  border-radius: 12px;
+  background-color: var(--p-surface);
+  color: var(--p-text);
+  border: 1px solid var(--pp-line-strong);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.premium .p-pro textarea { min-height: 88px; }
+.premium .p-pro :is(input, select, textarea):hover:not(:disabled):not(:focus) {
+  border-color: color-mix(in srgb, var(--p-royal) 35%, var(--p-line));
+}
+.premium .p-pro :is(input, select, textarea):focus {
+  outline: none;
+  border-color: var(--p-royal);
+  box-shadow: 0 0 0 4px var(--pp-ring);
+}
+.premium .p-pro :is(input, select, textarea):disabled { opacity: 0.6; cursor: not-allowed; }
+.premium .p-pro :is(input, textarea)::placeholder { color: var(--p-muted); opacity: 0.9; }
+.premium .p-pro :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--p-royal); }
+.premium .p-pro select option { background-color: var(--p-surface); color: var(--p-text); }
+
+/* ------------------------------------------------------------------ */
+/* 7. Tables                                                            */
+/* ------------------------------------------------------------------ */
+.p-pro table { border-collapse: collapse; font-variant-numeric: tabular-nums lining-nums; }
+.p-pro :is(td, th, .font-mono, input[inputmode="decimal"], input[inputmode="numeric"]) { font-variant-numeric: tabular-nums lining-nums; }
+.p-pro thead :is(th, td) {
+  background-color: var(--p-surface-2);
+  color: var(--p-muted);
+  font-weight: 700;
+  white-space: nowrap;
+  padding-inline: 0.75rem;
+}
+.p-pro tbody td, .p-pro tfoot :is(td, th) { padding-inline: 0.75rem; vertical-align: middle; }
+.p-pro tbody tr { transition: background-color 0.12s ease; }
+.p-pro tbody tr:hover { background-color: var(--pp-row-hover); }
+.p-pro tfoot :is(td, th) { background-color: var(--p-surface-2); color: var(--p-text); font-weight: 700; }
+
+/* ------------------------------------------------------------------ */
+/* 8. Confirm dialog                                                    */
+/* ------------------------------------------------------------------ */
+.p-pro [role="dialog"].bg-black\/70 {
+  background-color: rgba(10, 18, 36, 0.5);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+.p-pro [role="dialog"] > .bg-slate-900.rounded-2xl {
+  border-radius: 22px;
+  box-shadow: var(--pp-shadow-lg);
+}
+
+/* ------------------------------------------------------------------ */
+/* 9. Legacy custom classes (dashboard hero, KPI cards, quick actions)  */
+/*    restyled to the Premium look (same feel as .p-welcome / .p-kpi).  */
+/* ------------------------------------------------------------------ */
+.p-pro .sama-royal-hero {
+  position: relative;
+  overflow: hidden;
+  color: #fff;
+  border-radius: 22px;
+  background: radial-gradient(120% 140% at 0% 0%, #3E9BFF 0%, transparent 55%), linear-gradient(135deg, #1D74EA, #1462D3 55%, #0F4DB0);
+  box-shadow: 0 18px 36px -18px rgba(23, 105, 224, 0.75);
+}
+.p-pro .sama-royal-hero > * { position: relative; }
+.p-pro .sama-royal-hero :is(.text-white, h1, h2, h3, p, span, strong) { color: inherit; }
+.p-pro .sama-hero-btn,
+.p-pro .sama-hero-subbox {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  transition: background-color 0.16s ease;
+}
+.p-pro .sama-hero-subbox { border-radius: 14px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.p-pro :is(.sama-hero-btn, .sama-hero-subbox):hover { background: rgba(255, 255, 255, 0.22); }
+
+.p-pro .sama-kpi-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--p-surface);
+  color: var(--p-text);
+  border: 1px solid var(--p-line);
+  border-radius: var(--p-radius);
+  box-shadow: var(--p-shadow);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+.p-pro .sama-kpi-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(120% 90% at 100% 0%, var(--kpi-soft, transparent) 0%, transparent 62%);
+}
+[dir="ltr"] .p-pro .sama-kpi-card::before { background: radial-gradient(120% 90% at 0% 0%, var(--kpi-soft, transparent) 0%, transparent 62%); }
+.p-pro .sama-kpi-card > * { position: relative; }
+.p-pro .sama-kpi-card[data-kpi="sales"] { --kpi-soft: var(--p-royal-soft); }
+.p-pro .sama-kpi-card[data-kpi="expenses"] { --kpi-soft: var(--p-gold-soft); }
+.p-pro .sama-kpi-card[data-kpi="profit"] { --kpi-soft: var(--p-green-soft); }
+.p-pro button.sama-kpi-card:hover { transform: translateY(-2px); box-shadow: var(--pp-shadow-lg); }
+
+.p-pro .sama-kpi-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--p-royal-soft);
+  color: var(--pp-royal-ink);
+}
+.p-pro .sama-kpi-icon--sales { background: var(--p-royal-soft); color: var(--pp-royal-ink); }
+.p-pro .sama-kpi-icon--expenses { background: var(--p-gold-soft); color: var(--pp-gold-ink); }
+.p-pro .sama-kpi-icon--profit { background: var(--p-green-soft); color: var(--pp-green-ink); }
+
+.p-pro .sama-quick-primary,
+.p-pro .sama-quick-soft {
+  min-height: 46px;
+  border-radius: 14px;
+  font-weight: 700;
+}
+.p-pro .sama-quick-primary {
+  background: linear-gradient(145deg, #2B7BF0, var(--p-royal) 60%, #1259C4);
+  color: #fff;
+  border: 1px solid transparent;
+  box-shadow: 0 10px 20px -12px rgba(23, 105, 224, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+.p-pro .sama-quick-primary:hover { filter: brightness(1.07); }
+.p-pro .sama-quick-soft {
+  background: var(--p-surface);
+  color: var(--p-text);
+  border: 1px solid var(--p-line);
+  box-shadow: var(--p-shadow-sm);
+}
+.p-pro .sama-quick-soft:hover { border-color: color-mix(in srgb, var(--p-royal) 40%, var(--p-line)); color: var(--pp-royal-ink); }
+
+/* ------------------------------------------------------------------ */
+/* 10. Privacy mode (carried over): <body class="sama-privacy-on">      */
+/*     blurs amounts on screen. Never on paper.                        */
+/* ------------------------------------------------------------------ */
+body.sama-privacy-on .p-pro :is(strong, .font-mono, td.text-end) {
+  filter: blur(6px);
+  user-select: none;
+  -webkit-user-select: none;
+  transition: filter 0.15s ease;
+}
+
+/* ------------------------------------------------------------------ */
+/* 11. Motion                                                           */
+/* ------------------------------------------------------------------ */
+@media (prefers-reduced-motion: reduce) {
+  .p-pro button,
+  .p-pro tbody tr,
+  .p-pro :is(input, select, textarea),
+  .p-pro :is(.sama-kpi-card, .sama-quick-primary, .sama-quick-soft, .sama-hero-btn, .sama-hero-subbox) {
+    transition: none;
+  }
+  .p-pro button:active:not(:disabled),
+  .p-pro button.sama-kpi-card:hover { transform: none; }
+  body.sama-privacy-on .p-pro :is(strong, .font-mono, td.text-end) { transition: none; }
+  /* Recording indicator and refresh spinners stay still. */
+  .p-pro :is(.animate-pulse, .animate-spin) { animation: none; }
+}
+
+/* ------------------------------------------------------------------ */
+/* 12. Printing                                                         */
+/* ------------------------------------------------------------------ */
+/* 80 mm thermal receipt from InvoicesView. Hidden on screen. */
+.sama-thermal-print { display: none; }
+
+@media print {
+  /* Thermal receipt: only the receipt prints (same as the legacy theme).
+     shop.css already sets `@page { size: 80mm auto; margin: 4mm }` and hides `body *`;
+     72mm wide fills that page exactly, like the Premium `.print-area` receipt.
+     The hide rule is limited to pages that hold a receipt, so it never touches
+     `.print-area` (whose own `.sama .print-area` rule is more specific anyway). */
+  body:has(.sama-thermal-print) * { visibility: hidden !important; }
+  /* `html body` outranks `body:has(...) *` (both !important). */
+  html body .sama-thermal-print,
+  html body .sama-thermal-print * { visibility: visible !important; }
+  .sama-thermal-print {
+    display: block !important;
+    position: fixed !important;
+    inset: 0 auto auto 0 !important;
+    width: 72mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+    color: #000 !important;
+    font-size: 12px !important;
+    line-height: 1.5 !important;
+    filter: none !important;
+    box-shadow: none !important;
+  }
+  .sama-thermal-print * { color: #000 !important; filter: none !important; }
+
+  /* Reports "Print" button: with no receipt on the page, print the workspace itself
+     on A4 (shop.css would otherwise hide everything and use the 80mm roll page). */
+  body:not(:has(.sama-thermal-print, .print-area)) .p-pro,
+  body:not(:has(.sama-thermal-print, .print-area)) .p-pro * { visibility: visible !important; }
+  body:not(:has(.sama-thermal-print, .print-area)) .p-pro { page: sama-pro-report; }
+
+  /* Legacy theme hid on-screen controls on paper. */
+  .p-pro button,
+  .p-pro [role="dialog"] { display: none !important; }
+
+  /* Plain black on white, no shadows, whatever the theme. */
+  .p-pro,
+  html[data-theme="dark"] .p-pro {
+    --p-surface: #fff;
+    --p-surface-2: #fff;
+    --p-bg: #fff;
+    --p-text: #000;
+    --p-muted: #333;
+    --p-line: #bbb;
+    --p-grid: #ddd;
+    --p-shadow: none;
+    --p-shadow-sm: none;
+    --p-royal-soft: #fff;
+    --p-green-soft: #fff;
+    --p-red-soft: #fff;
+    --p-gold-soft: #fff;
+    --pp-royal-ink: #000;
+    --pp-green-ink: #000;
+    --pp-red-ink: #000;
+    --pp-gold-ink: #000;
+    --pp-line-strong: #999;
+    --pp-row-hover: transparent;
+    --pp-shadow-lg: none;
+    color-scheme: light;
+  }
+  .p-pro .sama-royal-hero { background: #fff !important; color: #000 !important; border: 1px solid #bbb; box-shadow: none !important; }
+  .p-pro button.sama-kpi-card { display: block !important; }
+  body.sama-privacy-on .p-pro :is(strong, .font-mono, td.text-end) { filter: none !important; }
+  .p-pro tbody tr { break-inside: avoid; }
+}
+
+@page sama-pro-report {
+  size: A4;
+  margin: 12mm;
+}

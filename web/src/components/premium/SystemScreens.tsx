@@ -60,7 +60,7 @@ export function SettingsScreen({ appearance, setAppearance, lang, setLang, planL
         <Row icon="subscription" tile="gold" title={tr("الاشتراك والتفعيل", "Subscription & activation")} hint={planLine} onClick={onSubscription} />
         {onStaff && <Row icon="employees" tile="blue" title={tr("الموظفون والصلاحيات", "Staff & roles")} hint={tr("أضف كاشير أو محاسب ببريده", "Add a cashier or accountant by email")} onClick={onStaff} />}
         {onCodes && <Row icon="crown" tile="purple" title={tr("إصدار أكواد للوكلاء", "Issue reseller codes")} hint={tr("لمالك المنصة فقط", "Platform owner only")} onClick={onCodes} />}
-        {onPro && <Row icon="reports" tile="navy" title={tr("الشاشات المتقدمة للمحاسب", "Advanced accountant screens")} hint={tr("القيود، الصناديق، الفروع، التقارير المالية", "Journal, cash, branches, financial reports")} onClick={onPro} />}
+        {onPro && <Row icon="settings" tile="navy" title={tr("الشركة والعملات والإقفال", "Company, currencies & closing")} hint={tr("العملات المفعلة، إقفال الفترة، فحص النظام", "Enabled currencies, period closing, system check")} onClick={onPro} />}
         <Row icon="logout" tile="red" title={tr("تسجيل الخروج", "Sign out")} onClick={onSignOut} />
       </section>
 
@@ -74,7 +74,7 @@ const GUIDE: Array<{ icon: Icon3DName; ar: [string, string]; en: [string, string
   { icon: "purchases", ar: ["الشراء", "سجّل ما تشتريه بسعر الشراء حتى يُحسب ربحك وتكلفة المخزون بدقة."], en: ["Buying", "Record purchases at cost so profit and stock value stay exact."] },
   { icon: "debts", ar: ["الديون", "البيع أو الشراء بالدَّين يُسجّل على الزبون أو المورد، وتقبضه أو تدفعه لاحقاً من «الديون»."], en: ["Debts", "Credit sales and purchases land on the customer or supplier; settle them later under Debts."] },
   { icon: "expenses", ar: ["المصروفات", "الإيجار والكهرباء والرواتب تُخصم من ربحك تلقائياً."], en: ["Expenses", "Rent, utilities and wages are deducted from profit automatically."] },
-  { icon: "reports", ar: ["التقارير", "اللوحة الرئيسية تعرض الأداء لآخر 7 أو 30 يوماً أو 12 شهراً، والمحاسب يجد القوائم المالية في الشاشات المتقدمة."], en: ["Reports", "The dashboard shows 7/30-day and 12-month performance; accountants get full statements in the advanced screens."] },
+  { icon: "reports", ar: ["التقارير", "اللوحة الرئيسية تعرض الأداء لآخر 7 أو 30 يوماً أو 12 شهراً، والقوائم المالية الكاملة في «التقارير والتحليلات»."], en: ["Reports", "The dashboard shows 7/30-day and 12-month performance; full statements live under Reports & analytics."] },
 ];
 
 export function HelpScreen() {
