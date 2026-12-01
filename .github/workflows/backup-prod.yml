@@ -22,6 +22,9 @@ jobs:
         run: |
           [ -n "$SUPABASE_DB_URL" ] || { echo "::error::SUPABASE_DB_URL غير مضبوط"; exit 1; }
           [ -n "$BACKUP_PASSPHRASE" ] || { echo "::error::BACKUP_PASSPHRASE غير مضبوط"; exit 1; }
+          ref=$(printf '%s' "$SUPABASE_DB_URL" | sed -E 's#^[a-z]+://postgres\.([a-z0-9]+):.*#\1#')
+          [ "$ref" = "vdgftdcjraavemwocswk" ] || { echo "::error::SUPABASE_DB_URL لا يشير إلى مشروع الإنتاج أو ليس رابط Session pooler"; exit 1; }
+          echo "Project ref: $ref"
       - name: Install PostgreSQL 17 client
         run: |
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
