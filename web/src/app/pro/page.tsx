@@ -1,4 +1,9 @@
 "use client";
+import "./legacy-theme.css";
+import "./sama-visual-refresh.css";
+import "./sama-visual-refresh-v2.css";
+import "./sama-3d-icons.css";
+import "./sama-simple-experience.css";
 import { localizeErrorText } from "@/lib/rpc-errors";
 
 import { useCallback, useEffect, useRef, useState } from "react";
