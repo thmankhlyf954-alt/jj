@@ -8,6 +8,10 @@ on:
         type: choice
         options: [production, validation]
         default: production
+      release:
+        description: "نسخة للتوزيع: موقّعة بالمفتاح الدائم وتُنشر في صفحة التنزيل (production فقط)"
+        type: boolean
+        default: false
   push:
     branches:
       - feat/update-6-global-platform-v3
@@ -109,16 +113,80 @@ jobs:
           PY
           grep -nE "CAMERA|RECORD_AUDIO|barcode_ui" android/app/src/main/AndroidManifest.xml
 
+      - name: Set app version
+        working-directory: web/android
+        run: |
+          sed -i -E "s/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName \"[^\"]*\"/versionName \"1.0.${{ github.run_number }}\"/" app/build.gradle
+          grep -nE "versionCode|versionName" app/build.gradle
+
       - name: Assemble debug APK
+        if: ${{ !inputs.release }}
         working-directory: web/android
         run: |
           chmod +x ./gradlew
           ./gradlew --no-daemon --stacktrace assembleDebug
 
       - name: Upload APK artifact
+        if: ${{ !inputs.release }}
         uses: actions/upload-artifact@v5
         with:
           name: sama-business-android-debug-${{ inputs.backend || 'production' }}
           path: web/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      # Every release is signed with the same permanent key, so customers can install updates
+      # over the old version without deleting the app.
+      - name: Assemble and sign release APK
+        if: ${{ inputs.release }}
+        working-directory: web/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ "${{ inputs.backend }}" = "production" ] || { echo "::error::نسخة التوزيع تُبنى على production فقط"; exit 1; }
+          [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] || { echo "::error::أضف السرين ANDROID_KEYSTORE_BASE64 و ANDROID_KEYSTORE_PASSWORD"; exit 1; }
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace assembleRelease
+          ks="$RUNNER_TEMP/sama.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ks"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/zipalign" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          mkdir -p "$RUNNER_TEMP/out"
+          "$bt/apksigner" sign --ks "$ks" --ks-key-alias sama \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --out "$RUNNER_TEMP/out/sama.apk" "$RUNNER_TEMP/aligned.apk"
+          rm -f "$ks"
+          "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/out/sama.apk" | grep -E "SHA-256|DN"
+
+      - name: Upload release APK
+        if: ${{ inputs.release }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: sama-release
+          path: ${{ runner.temp }}/out/sama.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish on the download page
+    needs: build-debug-apk
+    if: ${{ inputs.release }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: sama-release
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          v="1.0.${{ github.run_number }}"
+          gh release create "v$v" sama.apk --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "سما $v" --latest \
+            --notes "نسخة سما $v. رابط التنزيل الدائم لآخر نسخة: https://github.com/${{ github.repository }}/releases/latest/download/sama.apk"
+          echo "### تنزيل: https://github.com/${{ github.repository }}/releases/latest/download/sama.apk" >> "$GITHUB_STEP_SUMMARY"
