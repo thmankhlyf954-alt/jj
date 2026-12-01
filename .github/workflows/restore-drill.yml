@@ -42,10 +42,17 @@ jobs:
       - name: Compare schema versions
         run: |
           set -euo pipefail
-          q="select coalesce(string_agg(name, ',' order by name), '') from supabase_migrations.schema_migrations where name ~ '^[0-9]{4}_'"
-          s=$(psql "$SOURCE_DB_URL" -X -At -c "$q"); r=$(psql "$RESTORE_DB_URL" -X -At -c "$q")
-          [ "$s" = "$r" ] || { echo "::error::الترحيلات غير متطابقة بين المشروعين"; exit 1; }
-          echo "Both projects at: ${s##*,}"
+          # كل ملف في supabase/migrations يجب أن يكون مطبقاً في المشروعين (بحسب الاسم).
+          q="select name from supabase_migrations.schema_migrations where name is not null"
+          psql "$SOURCE_DB_URL" -X -At -c "$q" | sort -u > src.txt
+          psql "$RESTORE_DB_URL" -X -At -c "$q" | sort -u > dst.txt
+          ls supabase/migrations/*.sql | xargs -n1 basename | sed 's/\.sql$//' | sort > repo.txt
+          missing_src=$(comm -23 repo.txt src.txt); missing_dst=$(comm -23 repo.txt dst.txt)
+          echo "Extra names only in production: $(comm -13 repo.txt src.txt | tr '\n' ' ')"
+          echo "Extra names only in validation: $(comm -13 repo.txt dst.txt | tr '\n' ' ')"
+          [ -z "$missing_src" ] || { echo "::error::ترحيلات ناقصة في الإنتاج: $missing_src"; exit 1; }
+          [ -z "$missing_dst" ] || { echo "::error::ترحيلات ناقصة في التحقق: $missing_dst"; exit 1; }
+          echo "Both projects have all $(wc -l < repo.txt) repo migrations (last: $(tail -1 repo.txt))"
       - name: Empty the validation project
         run: |
           set -euo pipefail
