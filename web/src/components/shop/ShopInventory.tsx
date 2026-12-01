@@ -12,6 +12,7 @@ import {
 import { Sheet, type Notify } from "./ShopScreens";
 import { CategoryChips, matchCategory, unitText } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
+import { DualPrice, FxBadge, FxCurToggle, FxHint, useDual, type FxCur } from "@/components/premium/fx";
 
 const errText = (e: unknown, tr?: Tr) => (e instanceof Error ? e.message : tr ? tr("حدث خطأ", "Something went wrong") : "حدث خطأ");
 export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; notify: Notify; onDone: () => void }) {
@@ -49,9 +50,10 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
 
   return (
     <div className="space-y-3 pt-4">
+      <div className="flex justify-end empty:hidden"><FxBadge ctx={ctx} cta /></div>
       <div className="grid grid-cols-3 gap-2">
         <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("الأصناف", "Items")}</div><div className="num text-lg font-bold">{items.length}</div></div>
-        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("قيمة البضاعة", "Stock value")}</div><div className="num text-lg font-bold">{formatMinor(value, ctx.decimals)}</div></div>
+        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("قيمة البضاعة", "Stock value")}</div><DualPrice ctx={ctx} minor={value} code={false} className="block text-lg font-bold" subClassName="truncate !text-[11px]" /></div>
         <button onClick={() => setCat("")} className="tile px-3 py-2.5 text-start"><div className="text-xs text-[var(--muted)]">{tr("تنقص", "Low stock")}</div><div className={`num text-lg font-bold ${lowCount ? "text-[var(--pome)]" : ""}`}>{lowCount}</div></button>
       </div>
 
@@ -70,9 +72,12 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
               <button onClick={() => setEditing(i)} className="flex w-full items-center gap-3 px-4 py-3 text-start">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">{i.name}</span>
-                  <span className="flex gap-3 text-xs text-[var(--muted)]">
+                  <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-[var(--muted)]">
                     <span>{i.category ?? tr("بلا قسم", "Uncategorised")}</span>
-                    <span className="num">{formatMinor(BigInt(i.price_minor), ctx.decimals)}</span>
+                    <span>{tr("بيع", "Sale")} <DualPrice ctx={ctx} minor={BigInt(i.price_minor)} code={false} inline className="font-semibold text-[var(--ink)]" subClassName="!text-[11px]" /></span>
+                    {BigInt(i.cost_minor) > 0n && (
+                      <span>{tr("شراء", "Cost")} <DualPrice ctx={ctx} minor={BigInt(i.cost_minor)} code={false} inline subClassName="!text-[11px]" /></span>
+                    )}
                   </span>
                 </span>
                 {i.track_stock ? (
@@ -118,6 +123,9 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
   const [qty, setQty] = useState(item?.track_stock ? qtyText(item.qtyMilli) : "");
   const [minQty, setMinQty] = useState(item?.min_qty_milli ? qtyText(BigInt(item.min_qty_milli)) : "");
   const [busy, setBusy] = useState(false);
+  const dual = useDual(ctx);
+  const [priceCur, setPriceCur] = useState<FxCur>("shop");
+  const [costCur, setCostCur] = useState<FxCur>("shop");
 
   async function scanSku() {
     if (!isNativeApp()) return notify("err", tr("مسح الباركود متاح في تطبيق أندرويد. اكتب الرقم بيدك.", "Barcode scanning is available in the Android app. Type the number instead."));
@@ -127,8 +135,9 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
   async function save() {
     setBusy(true);
     try {
-      const priceMinor = parseMinor(price || "0", ctx.decimals);
-      const costMinor = parseMinor(cost || "0", ctx.decimals);
+      // A price typed in the other currency is converted exactly into shop-currency minor units.
+      const priceMinor = dual.toShopMinor(price || "0", priceCur);
+      const costMinor = dual.toShopMinor(cost || "0", costCur);
       const qtyMilli = track && qty.trim() ? parseMinor(qty, 3) : null;
       if (qtyMilli !== null && qtyMilli > 0n && costMinor <= 0n && (!item || qtyMilli > item.qtyMilli)) {
         throw new Error(tr("اكتب سعر الشراء حتى تُحسب قيمة البضاعة وربحك بدقة.", "Enter the cost price so your stock value and profit are calculated accurately."));
@@ -174,10 +183,24 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
           <div className="seg">{UNITS.map((u) => <button key={u.id} aria-pressed={unit === u.id} onClick={() => setUnit(u.id)}>{lang === "en" ? unitText(u.id, lang) : u.name /* Arabic keeps the lib label */}</button>)}</div>
         </div>
         <div className="grid grid-cols-2 gap-2">
-          <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">{tr("سعر البيع", "Selling price")}</span>
-            <input className="field num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0" /></label>
-          <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">{tr("سعر الشراء", "Cost price")}</span>
-            <input className="field num" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} placeholder="0" /></label>
+          <div>
+            <div className="mb-1 flex min-h-6 items-center justify-between gap-1 text-sm text-[var(--muted)]">
+              <span>{tr("سعر البيع", "Selling price")}</span>
+              <FxCurToggle ctx={ctx} dual={dual} cur={priceCur} onCur={(c) => { setPrice(dual.convertText(price, priceCur, c)); setPriceCur(c); }} />
+            </div>
+            <input className="field num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0"
+              aria-label={`${tr("سعر البيع", "Selling price")} (${priceCur === "other" && dual.other ? dual.other : ctx.currency})`} />
+            <FxHint ctx={ctx} dual={dual} text={price} cur={priceCur} />
+          </div>
+          <div>
+            <div className="mb-1 flex min-h-6 items-center justify-between gap-1 text-sm text-[var(--muted)]">
+              <span>{tr("سعر الشراء", "Cost price")}</span>
+              <FxCurToggle ctx={ctx} dual={dual} cur={costCur} onCur={(c) => { setCost(dual.convertText(cost, costCur, c)); setCostCur(c); }} />
+            </div>
+            <input className="field num" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} placeholder="0"
+              aria-label={`${tr("سعر الشراء", "Cost price")} (${costCur === "other" && dual.other ? dual.other : ctx.currency})`} />
+            <FxHint ctx={ctx} dual={dual} text={cost} cur={costCur} />
+          </div>
         </div>
         <div className="tile p-3">
           <label className="flex items-center justify-between gap-3">

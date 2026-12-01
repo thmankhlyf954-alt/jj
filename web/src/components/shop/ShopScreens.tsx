@@ -10,6 +10,7 @@ import { browserCanScan, isNativeApp, scanNative } from "@/lib/scanner";
 import { CategoryChips, dateText, matchCategory } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
+import { DualPrice, FxBadge, FxCurToggle, FxHint, useDual, type FxCur } from "@/components/premium/fx";
 import {
   clock, debtReminderText, dialCodeFor, lineTotal, normalizePhone, qtyText, receiptText, whatsappLink,
   type Receipt,
@@ -200,10 +201,15 @@ export function TodayScreen({ ctx, notify, openReceipt, go, quick }: Base & { op
 }
 
 /* ================= بيع / شراء ================= */
-type DraftLine = { key: number; productId: string | null; name: string; qty: string; price: string; barcode?: string };
+type DraftLine = { key: number; productId: string | null; name: string; qty: string; price: string; barcode?: string; cur?: FxCur };
 
-export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & { kind: "sales" | "purchase"; onDone: () => void; openReceipt: (id: string, fresh?: boolean) => void }) {
+export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan }: Base & {
+  kind: "sales" | "purchase"; onDone: () => void; openReceipt: (id: string, fresh?: boolean) => void;
+  /** Open the camera scanner once, right after the screen mounts and the items have loaded. */
+  autoScan?: boolean;
+}) {
   const tr = useTr();
+  const dual = useDual(ctx);
   const sales = kind === "sales";
   const [products, setProducts] = useState<ShopProduct[]>([]);
   const [people, setPeople] = useState<ShopContact[]>([]);
@@ -219,12 +225,15 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
   const [webScan, setWebScan] = useState(false);
   const [manualCode, setManualCode] = useState<string | null>(null);
   const seq = useRef(1);
+  const [loaded, setLoaded] = useState(false);
+  const autoScanned = useRef(false);
 
   const load = useCallback(async () => {
     try {
       const [p, c] = await Promise.all([listProducts(supabase, ctx), listContacts(supabase, ctx, sales ? "customer" : "supplier")]);
       setProducts(p); setPeople(c);
     } catch (e) { notify("err", errText(e, tr)); }
+    setLoaded(true);
   }, [ctx, notify, sales, tr]);
   useEffect(() => { void load(); }, [load]);
 
@@ -256,12 +265,22 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
     setCheckout(true);
     notify("ok", tr("صنف جديد. اكتب اسمه وسعره مرة واحدة، وفي المرة القادمة يُعرف وحده.", "New item. Enter its name and price once; next time it will be recognised automatically."));
   };
+  // The native scanner resolves later: use the latest onCode so the item list loaded meanwhile is seen.
+  const onCodeRef = useRef(onCode);
+  useEffect(() => { onCodeRef.current = onCode; });
   async function startScan() {
     if (isNativeApp()) {
-      try { const code = await scanNative(); if (code) onCode(code); } catch (e) { notify("err", errText(e, tr)); }
+      try { const code = await scanNative(); if (code) onCodeRef.current(code); } catch (e) { notify("err", errText(e, tr)); }
     } else if (browserCanScan()) setWebScan(true);
     else setManualCode("");
   }
+  const startScanRef = useRef(startScan);
+  useEffect(() => { startScanRef.current = startScan; });
+  useEffect(() => {
+    if (!autoScan || !loaded || autoScanned.current) return;
+    autoScanned.current = true;
+    void startScanRef.current();
+  }, [autoScan, loaded]);
   const edit = (key: number, patch: Partial<DraftLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const step = (key: number, d: bigint) => setLines((ls) => ls.map((l) => {
     if (l.key !== key) return l;
@@ -275,7 +294,8 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
   let cart: CartLine[] = [];
   let parseError = "";
   try {
-    cart = lines.map((l) => ({ productId: l.productId, name: l.name, barcode: l.barcode ?? null, qtyMilli: parseMinor(l.qty || "0", 3), unitMinor: parseMinor(l.price || "0", ctx.decimals) }));
+    // Prices typed in the other currency are converted exactly into shop-currency minor units.
+    cart = lines.map((l) => ({ productId: l.productId, name: l.name, barcode: l.barcode ?? null, qtyMilli: parseMinor(l.qty || "0", 3), unitMinor: dual.toShopMinor(l.price || "0", l.cur ?? "shop") }));
     total = cartTotal(cart);
   } catch (e) { parseError = errText(e, tr); }
   const count = lines.length;
@@ -299,6 +319,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
 
   return (
     <div className="pt-4">
+      <div className="mb-2 flex justify-end empty:hidden"><FxBadge ctx={ctx} /></div>
       <div className="flex gap-2">
         <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={sales ? tr("ابحث عن صنف أو اكتب اسماً جديداً", "Search items or type a new name") : tr("اسم الصنف الذي اشتريته", "Name of the item you bought")} />
         <button onClick={() => void startScan()} className="btn btn-night !px-3" aria-label={tr("مسح الباركود بالكاميرا", "Scan barcode with camera")}><Camera className="h-5 w-5" /></button>
@@ -327,7 +348,9 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
               {c && <span className="num absolute -top-2 -end-2 grid h-6 min-w-6 place-items-center rounded-full bg-[var(--primary)] px-1.5 text-xs font-bold text-[var(--on-primary)]">{c.qty}</span>}
               <Initial name={p.name} size={36} />
               <span className="line-clamp-2 text-[13px] font-semibold leading-5">{p.name}</span>
-              <span className="num mt-auto text-xs text-[var(--muted)]">{priceOf(p) > 0n ? fmt(ctx, priceOf(p)) : tr("بلا سعر", "No price")}</span>
+              {priceOf(p) > 0n
+                ? <DualPrice ctx={ctx} minor={priceOf(p)} code={false} className="mt-auto text-xs text-[var(--muted)]" subClassName="!text-[10px] leading-4" />
+                : <span className="mt-auto text-xs text-[var(--muted)]">{tr("بلا سعر", "No price")}</span>}
             </button>
           );
         })}
@@ -344,7 +367,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
         <div className="fixed inset-x-0 bottom-[84px] z-30 px-4">
           <button onClick={() => setCheckout(true)} className="mx-auto flex w-full max-w-xl items-center gap-3 rounded-2xl bg-[var(--night)] px-4 py-3 text-white shadow-lg">
             <span className="num grid h-8 min-w-8 place-items-center rounded-lg bg-[var(--primary)] px-2 font-bold text-[var(--on-primary)]">{count}</span>
-            <Money ctx={ctx} value={total} className="text-lg font-bold" />
+            <DualPrice ctx={ctx} minor={total} inline className="text-lg font-bold" subClassName="!text-white/70" />
             <span className="ms-auto font-semibold">{sales ? tr("متابعة البيع", "Checkout") : tr("متابعة الشراء", "Review purchase")}</span>
           </button>
         </div>
@@ -367,15 +390,18 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
                     <button onClick={() => step(l.key, 1000n)} className="grid h-11 w-10 place-items-center" aria-label={tr("زيادة", "Increase")}><Plus className="h-4 w-4" /></button>
                   </div>
                   <span className="text-[var(--muted)]">×</span>
-                  <input className={`field num flex-1 ${l.price ? "" : "!border-[var(--primary)]"}`} inputMode="decimal" value={l.price} placeholder={sales ? tr("سعر البيع", "Selling price") : tr("سعر الشراء", "Cost price")} onChange={(e) => edit(l.key, { price: e.target.value })} aria-label={tr("السعر", "Price")} />
+                  <input className={`field num min-w-0 flex-1 ${l.price ? "" : "!border-[var(--primary)]"}`} inputMode="decimal" value={l.price} placeholder={sales ? tr("سعر البيع", "Selling price") : tr("سعر الشراء", "Cost price")} onChange={(e) => edit(l.key, { price: e.target.value })}
+                    aria-label={`${tr("السعر", "Price")} (${l.cur === "other" && dual.other ? dual.other : ctx.currency})`} />
+                  <FxCurToggle ctx={ctx} dual={dual} cur={l.cur ?? "shop"} onCur={(c) => edit(l.key, { cur: c, price: dual.convertText(l.price, l.cur ?? "shop", c) })} />
                 </div>
+                <FxHint ctx={ctx} dual={dual} text={l.price} cur={l.cur ?? "shop"} className="text-end" />
               </div>
             ))}
           </div>
 
           <div className="my-4 flex items-baseline justify-between px-1">
             <span className="font-semibold">{tr("المجموع", "Total")}</span>
-            <Money ctx={ctx} value={total} className="text-3xl font-bold" />
+            <DualPrice ctx={ctx} minor={total} className="text-end text-3xl font-bold" subClassName="!text-sm" />
           </div>
 
           <div className="seg">
@@ -395,6 +421,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt }: Base & {
                 </div>
               )}
               <input className="field num" inputMode="decimal" value={paidNow} onChange={(e) => setPaidNow(e.target.value)} placeholder={sales ? tr("قبضت منه الآن (اختياري)", "Received now (optional)") : tr("دفعت له الآن (اختياري)", "Paid now (optional)")} />
+              <FxHint ctx={ctx} dual={dual} text={paidNow} cur="shop" />
             </div>
           )}
           <button onClick={() => void finish()} disabled={busy || total <= 0n} className="btn btn-primary mt-4 w-full !min-h-12 text-base">
@@ -452,8 +479,13 @@ export function ExpenseScreen({ ctx, notify, onDone }: Base & { onDone: () => vo
 }
 
 /* ================= الديون ================= */
-export function DebtsScreen({ ctx, notify, onDone }: Base & { onDone: () => void }) {
+export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
+  onDone: () => void;
+  /** When given, the expanded row offers the contact's statement and invoices. */
+  onStatement?: (b: Balance) => void;
+}) {
   const tr = useTr();
+  const dual = useDual(ctx);
   const [side, setSide] = useState<"receivable" | "payable">("receivable");
   const [rows, setRows] = useState<Balance[]>([]);
   const [open, setOpen] = useState<string | null>(null);
@@ -495,7 +527,7 @@ export function DebtsScreen({ ctx, notify, onDone }: Base & { onDone: () => void
         <span className="text-sm text-[var(--muted)]">{side === "receivable"
           ? tr(`${shown.length} زبون`, `${shown.length} ${shown.length === 1 ? "customer" : "customers"}`)
           : tr(`${shown.length} مورد`, `${shown.length} ${shown.length === 1 ? "supplier" : "suppliers"}`)}</span>
-        <Money ctx={ctx} value={sum} className={`text-2xl font-bold ${side === "receivable" ? "text-[#8a5a00]" : "text-[var(--pome)]"}`} />
+        <DualPrice ctx={ctx} minor={sum} className={`text-end text-2xl font-bold ${side === "receivable" ? "text-[#8a5a00]" : "text-[var(--pome)]"}`} subClassName="!text-sm" />
       </div>
       {shown.length ? shown.map((b) => {
         const isOpen = open === b.contactId;
@@ -508,7 +540,7 @@ export function DebtsScreen({ ctx, notify, onDone }: Base & { onDone: () => void
                 <span className="block truncate font-semibold">{b.name}</span>
                 {b.phone && <span className="num text-xs text-[var(--muted)]">{b.phone}</span>}
               </span>
-              <Money ctx={ctx} value={b.amount} className="font-bold" />
+              <DualPrice ctx={ctx} minor={b.amount} className="text-end font-bold" />
             </button>
             {isOpen && (
               <div className="space-y-2 border-t border-[var(--line)] p-3">
@@ -518,6 +550,7 @@ export function DebtsScreen({ ctx, notify, onDone }: Base & { onDone: () => void
                     {busy ? "…" : b.side === "receivable" ? tr("قبضت", "Received") : tr("دفعت", "Paid")}
                   </button>
                 </div>
+                <FxHint ctx={ctx} dual={dual} text={amount} cur="shop" className="!mt-0 px-1" />
                 <div className="flex gap-2">
                   {b.side === "receivable" && (
                     <button onClick={() => remind(b)} className="btn btn-soft flex-1">
@@ -527,6 +560,9 @@ export function DebtsScreen({ ctx, notify, onDone }: Base & { onDone: () => void
                   )}
                   {b.phone && <button onClick={() => openExternal(`tel:${b.phone}`)} className="btn btn-soft" aria-label={tr(`اتصال بـ ${b.name}`, `Call ${b.name}`)}><Phone className="h-4 w-4" /></button>}
                 </div>
+                {onStatement && (
+                  <button onClick={() => onStatement(b)} className="btn btn-soft w-full">{tr("كشف الحساب والفواتير", "Statement and invoices")}</button>
+                )}
               </div>
             )}
           </div>
