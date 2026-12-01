@@ -1,15 +1,23 @@
 /* سما — واجهة المحل. ألوان قليلة بأدوار ثابتة:
    ليل (الكاونتر والتنقل)، ورق (الإيصالات)، ذهب (الفعل الأساسي)، نعناع (مال داخل)، رمان (مال خارج). */
 .sama {
-  --night: #14213d;
+  /* المظهر الافتراضي: «ملكي» — كحلي وذهبي */
+  --bar: #14213d;          /* الشريط العلوي */
+  --on-bar: #ffffff;
+  --on-bar-muted: rgba(255, 255, 255, 0.72);
+  --bar-btn: rgba(255, 255, 255, 0.12);
+  --band: #14213d;         /* خلفية إيصال «اليوم» */
+  --night: #14213d;        /* الحبر القوي: أزرار داكنة، التحديد */
   --night-2: #1f3158;
+  --primary: #e0a526;      /* الفعل الأساسي: زر البيع */
+  --on-primary: #14213d;
+  --primary-shadow: rgba(224, 165, 38, 0.7);
   --ink: #1b2433;
   --muted: #667085;
   --line: #e2e6ee;
   --page: #eef1f6;
   --paper: #ffffff;
-  --gold: #e0a526;
-  --gold-soft: #fbefd2;
+  --warn-soft: #fbefd2;
   --mint: #1f9d6b;
   --mint-soft: #dcf3e9;
   --pome: #d64545;
@@ -20,8 +28,39 @@
   font-feature-settings: "tnum" 1;
   -webkit-tap-highlight-color: transparent;
 }
+/* «أبيض نظيف»: صفحة بيضاء هادئة، أخضر للفعل الأساسي */
+.sama.theme-clean {
+  --bar: #ffffff;
+  --on-bar: #17202a;
+  --on-bar-muted: #6b7280;
+  --bar-btn: #f1f5f4;
+  --band: #e7f6ef;
+  --night: #17202a;
+  --night-2: #2b3644;
+  --primary: #0e9f6e;
+  --on-primary: #ffffff;
+  --primary-shadow: rgba(14, 159, 110, 0.45);
+  --page: #f6f8f7;
+  --line: #e4e9e7;
+}
+.sama.theme-clean header.counter { border-bottom: 1px solid var(--line); }
+/* «سماوي»: أزرق مشرق مع برتقالي للفعل الأساسي */
+.sama.theme-sky {
+  --bar: #1d63d8;
+  --on-bar: #ffffff;
+  --on-bar-muted: rgba(255, 255, 255, 0.8);
+  --bar-btn: rgba(255, 255, 255, 0.16);
+  --band: #1d63d8;
+  --night: #123c86;
+  --night-2: #1d63d8;
+  --primary: #ff8a00;
+  --on-primary: #ffffff;
+  --primary-shadow: rgba(255, 138, 0, 0.5);
+  --page: #f2f6fc;
+  --line: #dde6f3;
+}
 .sama .num { font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; }
-.sama :focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.sama :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 
 /* الإيصال: ورقة حرارية بحافة سفلية مقطوعة */
 .sama .paper {
@@ -41,7 +80,8 @@
 }
 .sama .rule { border-top: 2px dashed var(--line); }
 
-.sama .counter { background: var(--night); color: #fff; }
+.sama .counter { background: var(--bar); color: var(--on-bar); }
+.sama .band { background: var(--band); color: var(--on-bar); }
 .sama .tile { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; }
 .sama .tile.is-on { background: var(--night); border-color: var(--night); color: #fff; }
 .sama .chip { border-radius: 999px; }
@@ -50,7 +90,7 @@
 .sama .btn { min-height: 44px; border-radius: 12px; padding: 0 16px; font-weight: 600; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; transition: transform 0.08s ease, background-color 0.15s ease; }
 .sama .btn:active { transform: scale(0.97); }
 .sama .btn:disabled { opacity: 0.45; }
-.sama .btn-gold { background: var(--gold); color: var(--night); }
+.sama .btn-primary { background: var(--primary); color: var(--on-primary); }
 .sama .btn-night { background: var(--night); color: #fff; }
 .sama .btn-soft { background: #fff; color: var(--ink); border: 1px solid var(--line); }
 .sama .btn-mint { background: var(--mint); color: #fff; }
@@ -66,8 +106,8 @@
 .sama .nav button { color: var(--muted); }
 .sama .nav button[aria-current="page"] { color: var(--night); }
 .sama .nav button[aria-current="page"] .dot { opacity: 1; }
-.sama .nav .dot { width: 5px; height: 5px; border-radius: 99px; background: var(--gold); opacity: 0; }
-.sama .fab { width: 60px; height: 60px; border-radius: 999px; background: var(--gold); color: var(--night); box-shadow: 0 8px 18px -6px rgba(224, 165, 38, 0.7); margin-top: -26px; border: 4px solid var(--page); }
+.sama .nav .dot { width: 5px; height: 5px; border-radius: 99px; background: var(--primary); opacity: 0; }
+.sama .fab { width: 60px; height: 60px; border-radius: 999px; background: var(--primary); color: var(--on-primary); box-shadow: 0 8px 18px -6px var(--primary-shadow); margin-top: -26px; border: 4px solid var(--page); }
 
 /* الأوراق المنبثقة من الأسفل */
 .sama .sheet-backdrop { background: rgba(20, 33, 61, 0.45); }
