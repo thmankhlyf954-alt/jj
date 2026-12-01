@@ -4,6 +4,14 @@
  * the UI translates the known ones and shows unknown ones unchanged after an Arabic lead.
  */
 const MESSAGES: Array<[RegExp, string]> = [
+  [/subscription expired/i, "انتهت مدة الاشتراك. اطلب كود التفعيل من الوكيل وأدخله من القائمة، ثم «الاشتراك»."],
+  [/no account uses this email yet/i, "لا يوجد حساب بهذا البريد. اطلب من الموظف أن ينزّل التطبيق وينشئ حساباً أولاً."],
+  [/already a member of this organization/i, "هذا الشخص موظف في المحل من قبل."],
+  [/member limit of the plan reached/i, "وصلت إلى حد الموظفين في باقتك. فعّل باقة أكبر بكود."],
+  [/too many failed attempts/i, "محاولات خاطئة كثيرة. حاول بعد ساعة."],
+  [/only an owner can/i, "هذا الإجراء لصاحب المحل فقط."],
+  [/an organization must keep at least one owner/i, "يجب أن يبقى للمحل صاحب واحد على الأقل."],
+  [/invalid barcode, product name, or amount/i, "تحقق من الباركود واسم الصنف وسعره."],
   [/accounts_org_id_code_key/i, "رمز الحساب مستخدم مسبقاً في هذه الشركة؛ اختر رمزاً آخر."],
   [/duplicate key value violates unique constraint/i, "هذه القيمة مسجلة مسبقاً؛ استخدم قيمة مختلفة."],
   [/violates foreign key constraint/i, "لا يمكن تنفيذ العملية لأنها مرتبطة بسجل آخر غير موجود أو مستخدم."],

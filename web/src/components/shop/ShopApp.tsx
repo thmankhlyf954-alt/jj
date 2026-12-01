@@ -6,7 +6,8 @@ import { localizeErrorText } from "@/lib/rpc-errors";
 import { withBasePath } from "@/lib/base-path";
 import { arabicDate } from "@/lib/share";
 import type { Receipt } from "@/lib/share";
-import { createShop, loadContext, loadReceipt, type ShopContext } from "@/lib/shop";
+import { createShop, loadContext, loadReceipt, subscriptionState, type ShopContext } from "@/lib/shop";
+import { canManage, CodesSheet, StaffSheet, SubscriptionSheet, subscriptionLine } from "./ShopAdmin";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TodayScreen, TradeScreen, type Notify } from "./ShopScreens";
 import "./shop.css";
 
@@ -22,6 +23,7 @@ export function ShopApp() {
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [todayKey, setTodayKey] = useState(0);
   const [menu, setMenu] = useState(false);
+  const [sheet, setSheet] = useState<"subscription" | "staff" | "codes" | null>(null);
   const [receipt, setReceipt] = useState<{ data: Receipt; fresh: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -62,7 +64,10 @@ export function ShopApp() {
     return <Shell><p className="pt-20 text-center text-[var(--pome)]">التطبيق غير مربوط بقاعدة البيانات.</p></Shell>;
   }
 
-  const canSeePro = ctx && ["owner", "admin", "accountant"].includes(ctx.role);
+  const canSeePro = !!ctx && ["owner", "admin", "accountant"].includes(ctx.role);
+  // Cashiers sell and collect debts; purchases and expenses stay with the owner and accountant.
+  const fullAccess = canSeePro;
+  const sub = ctx ? subscriptionState(ctx.planCode, ctx.periodEnd) : null;
   const navItem = (id: Tab, label: string, Icon: typeof BarChart3) => (
     <button key={id} onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined} className="flex flex-col items-center gap-0.5 py-1.5 text-[12px] font-semibold">
       <Icon className="h-[22px] w-[22px]" />{label}<span className="dot" />
@@ -91,6 +96,18 @@ export function ShopApp() {
             <button onClick={() => setMenu(true)} className="rounded-xl bg-white/10 p-2.5" aria-label="القائمة"><Menu className="h-5 w-5" /></button>
           </header>
 
+          {sub?.kind === "expired" && (
+            <div className="mt-3 rounded-2xl border border-[var(--pome)] bg-[var(--pome-soft)] p-3 text-[14px] leading-6 text-[#8f2a2a]">
+              <b>انتهى الاشتراك.</b> بياناتك محفوظة وتستطيع رؤيتها، ولتسجيل عمليات جديدة {canManage(ctx) ? "أدخل كود التفعيل." : "اطلب من صاحب المحل تفعيل الاشتراك."}
+              {canManage(ctx) && <button onClick={() => setSheet("subscription")} className="btn btn-pome mt-2 w-full">إدخال كود التفعيل</button>}
+            </div>
+          )}
+          {sub?.kind === "trial" && (sub.daysLeft ?? 99) <= 3 && (
+            <button onClick={() => setSheet("subscription")} className="mt-3 w-full rounded-2xl bg-[var(--gold-soft)] px-3 py-2 text-start text-[14px] text-[#6b4a00]">
+              باقي {sub.daysLeft} {sub.daysLeft === 1 ? "يوم" : "أيام"} من التجربة المجانية. اضغط لإدخال كود التفعيل.
+            </button>
+          )}
+
           <main className="pb-32">
             {tab === "today" && <TodayScreen key={todayKey} ctx={ctx} notify={notify} openReceipt={(id) => void openReceipt(id)} go={setTab} />}
             {tab === "sell" && <TradeScreen ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
@@ -100,19 +117,22 @@ export function ShopApp() {
           </main>
 
           <nav className="nav fixed inset-x-0 bottom-0 z-40 pb-[max(env(safe-area-inset-bottom),6px)]" aria-label="التنقل">
-            <div className="mx-auto grid max-w-xl grid-cols-5 items-end px-2">
+            <div className={`mx-auto grid max-w-xl items-end px-2 ${fullAccess ? "grid-cols-5" : "grid-cols-3"}`}>
               {navItem("today", "اليوم", BarChart3)}
-              {navItem("buy", "شراء", Package)}
+              {fullAccess && navItem("buy", "شراء", Package)}
               <div className="flex justify-center">
                 <button onClick={() => setTab("sell")} aria-current={tab === "sell" ? "page" : undefined} aria-label="بيع" className="fab grid place-items-center">
                   <ShoppingCart className="h-7 w-7" />
                 </button>
               </div>
-              {navItem("expense", "مصروف", ReceiptIcon)}
+              {fullAccess && navItem("expense", "مصروف", ReceiptIcon)}
               {navItem("debts", "الديون", HandCoins)}
             </div>
           </nav>
 
+          {sheet === "subscription" && <SubscriptionSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} onChanged={() => void refresh()} />}
+          {sheet === "staff" && <StaffSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} />}
+          {sheet === "codes" && <CodesSheet notify={notify} onClose={() => setSheet(null)} />}
           {receipt && <ReceiptView ctx={ctx} notify={notify} receipt={receipt.data} fresh={receipt.fresh} onClose={() => setReceipt(null)} />}
 
           {menu && (
@@ -123,6 +143,12 @@ export function ShopApp() {
                   <div className="min-w-0"><div className="truncate font-bold">{ctx.orgName}</div><div className="truncate text-xs text-[var(--muted)]">{ctx.email}</div></div>
                   <button onClick={() => setMenu(false)} className="p-2" aria-label="إغلاق"><X className="h-5 w-5" /></button>
                 </div>
+                <button onClick={() => { setMenu(false); setSheet("subscription"); }} className="block w-full rounded-xl px-3 py-3 text-start hover:bg-[var(--page)]">
+                  <span className="block font-semibold">الاشتراك</span>
+                  <span className={`text-xs ${sub?.kind === "expired" ? "text-[var(--pome)]" : "text-[var(--muted)]"}`}>{subscriptionLine(ctx)}</span>
+                </button>
+                {canManage(ctx) && <button onClick={() => { setMenu(false); setSheet("staff"); }} className="block w-full rounded-xl px-3 py-3 text-start font-semibold hover:bg-[var(--page)]">الموظفون</button>}
+                {ctx.isPlatformOwner && <button onClick={() => { setMenu(false); setSheet("codes"); }} className="block w-full rounded-xl px-3 py-3 text-start font-semibold hover:bg-[var(--page)]">إصدار أكواد للوكلاء</button>}
                 {canSeePro && <a href={withBasePath("/pro/", basePath)} className="block rounded-xl px-3 py-3 font-semibold hover:bg-[var(--page)]">الشاشات المتقدمة للمحاسب</a>}
                 <button onClick={() => { setMenu(false); void supabase.auth.signOut(); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-3 font-semibold text-[var(--pome)] hover:bg-[var(--page)]"><LogOut className="h-4 w-4" />تسجيل الخروج</button>
               </div>
@@ -200,19 +226,47 @@ function NewPassword({ notify, onDone }: { notify: Notify; onDone: () => void })
 }
 
 function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
+  const [mode, setMode] = useState<"choose" | "owner" | "staff">("choose");
   const [name, setName] = useState("");
   const [currency, setCurrency] = useState("USD");
   const [busy, setBusy] = useState(false);
+  const [email, setEmail] = useState("");
+  useEffect(() => { void supabase.auth.getUser().then(({ data }) => setEmail(data.user?.email ?? "")); }, []);
   async function go() {
     if (!name.trim()) return notify("err", "اكتب اسم المحل.");
     setBusy(true);
-    try { await createShop(supabase, name, currency); notify("ok", "جاهز ✓ ابدأ بأول عملية بيع."); onDone(); }
+    try { await createShop(supabase, name, currency); notify("ok", "جاهز. ابدأ بأول عملية بيع."); onDone(); }
     catch (e) { notify("err", e instanceof Error ? e.message : "تعذر الإنشاء"); }
     setBusy(false);
   }
+  if (mode === "choose") return (
+    <div className="space-y-3 pt-10">
+      <h2 className="text-2xl font-bold">أهلاً بك</h2>
+      <button onClick={() => setMode("owner")} className="tile block w-full p-4 text-start">
+        <span className="block text-lg font-bold">أنا صاحب المحل</span>
+        <span className="text-sm text-[var(--muted)]">أنشئ محلك الآن، ومعه تجربة مجانية كاملة.</span>
+      </button>
+      <button onClick={() => setMode("staff")} className="tile block w-full p-4 text-start">
+        <span className="block text-lg font-bold">أنا موظف في محل</span>
+        <span className="text-sm text-[var(--muted)]">صاحب المحل يضيفك ببريدك.</span>
+      </button>
+      <button onClick={() => void supabase.auth.signOut()} className="w-full py-3 text-sm text-[var(--muted)]">تسجيل الخروج</button>
+    </div>
+  );
+  if (mode === "staff") return (
+    <div className="space-y-4 pt-10">
+      <h2 className="text-2xl font-bold">أعطِ بريدك لصاحب المحل</h2>
+      <div className="tile p-4 text-center">
+        <div className="num text-lg font-bold" dir="ltr">{email}</div>
+        <p className="mt-2 text-sm leading-6 text-[var(--muted)]">يكتبه من القائمة، ثم «الموظفون». بعدها اضغط «تحديث» هنا.</p>
+      </div>
+      <button onClick={onDone} className="btn btn-gold w-full !min-h-12">تحديث</button>
+      <button onClick={() => setMode("choose")} className="w-full py-2 text-sm text-[var(--muted)]">رجوع</button>
+    </div>
+  );
   return (
     <div className="space-y-4">
-      <h2 className="pt-10 text-2xl font-bold">أهلاً بك. سؤالان فقط</h2>
+      <h2 className="pt-10 text-2xl font-bold">سؤالان فقط</h2>
       <div>
         <div className="mb-1 text-sm text-[var(--muted)]">اسم المحل</div>
         <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="مثلاً: بقالة الأمل" />
@@ -226,6 +280,7 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
         </div>
       </div>
       <button onClick={() => void go()} disabled={busy} className="btn btn-gold w-full !min-h-12 text-base">{busy ? "…" : "ابدأ"}</button>
+      <button onClick={() => setMode("choose")} className="w-full py-2 text-sm text-[var(--muted)]">رجوع</button>
     </div>
   );
 }
