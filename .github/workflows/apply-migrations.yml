@@ -50,6 +50,12 @@ jobs:
       - name: Find pending migrations
         run: |
           set -euo pipefail
+          ref=$(printf '%s' "$DB_URL" | sed -E 's#^[a-z]+://postgres\.([a-z0-9]+):.*#\1#')
+          ident=$(psql "$DB_URL" -At -c "select (select count(*) from public.organizations)||' orgs, '||(select count(*) from auth.users)||' users'")
+          echo "Project ref: $ref ($ident)"
+          echo "**Project:** \`$ref\` ($ident)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ inputs.target }}" = "production" ] && [ "$ref" != "vdgftdcjraavemwocswk" ]; then echo "::error::SUPABASE_DB_URL لا يشير إلى مشروع الإنتاج أو ليس رابط Session pooler"; exit 1; fi
+          if [ "${{ inputs.target }}" = "validation" ] && [ "$ref" != "webcgpwpesoqsngnnwwa" ]; then echo "::error::VALIDATION_DB_URL لا يشير إلى مشروع التحقق أو ليس رابط Session pooler"; exit 1; fi
           psql "$DB_URL" -At -c "select name from supabase_migrations.schema_migrations where name is not null" | sort -u > applied.txt
           : > pending.txt
           for f in $(ls supabase/migrations/*.sql | sort); do
