@@ -6,7 +6,8 @@ import { localizeErrorText } from "@/lib/rpc-errors";
 import { withBasePath } from "@/lib/base-path";
 import { arabicDate } from "@/lib/share";
 import type { Receipt } from "@/lib/share";
-import { createShop, loadContext, loadReceipt, subscriptionState, type ShopContext } from "@/lib/shop";
+import { createShop, loadContext, loadReceipt, recordOpeningCash, subscriptionState, type ShopContext } from "@/lib/shop";
+import { parseMinor } from "@/lib/money";
 import { canManage, CodesSheet, StaffSheet, SubscriptionSheet, subscriptionLine } from "./ShopAdmin";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TodayScreen, TradeScreen, type Notify } from "./ShopScreens";
 import "./shop.css";
@@ -229,14 +230,23 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
   const [mode, setMode] = useState<"choose" | "owner" | "staff">("choose");
   const [name, setName] = useState("");
   const [currency, setCurrency] = useState("USD");
+  const [cash, setCash] = useState("");
   const [busy, setBusy] = useState(false);
   const [email, setEmail] = useState("");
   useEffect(() => { void supabase.auth.getUser().then(({ data }) => setEmail(data.user?.email ?? "")); }, []);
   async function go() {
     if (!name.trim()) return notify("err", "اكتب اسم المحل.");
     setBusy(true);
-    try { await createShop(supabase, name, currency); notify("ok", "جاهز. ابدأ بأول عملية بيع."); onDone(); }
-    catch (e) { notify("err", e instanceof Error ? e.message : "تعذر الإنشاء"); }
+    try {
+      await createShop(supabase, name, currency);
+      if (cash.trim()) {
+        const c = await loadContext(supabase);
+        if (c) await recordOpeningCash(supabase, c, parseMinor(cash, c.decimals));
+      }
+      notify("ok", "جاهز. ابدأ بأول عملية بيع.");
+      onDone();
+    }
+    catch (e) { notify("err", e instanceof Error ? e.message : "تعذر الإنشاء"); onDone(); }
     setBusy(false);
   }
   if (mode === "choose") return (
@@ -266,7 +276,7 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
   );
   return (
     <div className="space-y-4">
-      <h2 className="pt-10 text-2xl font-bold">سؤالان فقط</h2>
+      <h2 className="pt-10 text-2xl font-bold">ثلاثة أسئلة فقط</h2>
       <div>
         <div className="mb-1 text-sm text-[var(--muted)]">اسم المحل</div>
         <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="مثلاً: بقالة الأمل" />
@@ -278,6 +288,11 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
             <button key={c} onClick={() => setCurrency(c)} aria-pressed={currency === c} className={`btn !px-0 num ${currency === c ? "btn-night" : "btn-soft"}`}>{c}</button>
           ))}
         </div>
+      </div>
+      <div>
+        <div className="mb-1 text-sm text-[var(--muted)]">كم في الصندوق الآن؟ ({currency})</div>
+        <input className="field num" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} placeholder="0" />
+        <p className="mt-1 text-xs leading-5 text-[var(--muted)]">النقد الموجود في درج المحل اليوم، حتى تكون أرقام الصندوق صحيحة من البداية.</p>
       </div>
       <button onClick={() => void go()} disabled={busy} className="btn btn-gold w-full !min-h-12 text-base">{busy ? "…" : "ابدأ"}</button>
       <button onClick={() => setMode("choose")} className="w-full py-2 text-sm text-[var(--muted)]">رجوع</button>

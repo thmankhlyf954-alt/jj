@@ -379,3 +379,22 @@ export async function issueCodes(sb: SupabaseClient, plan: "shop" | "mall", mont
 export function formatCode(code: string): string {
   return code.replace(/(.{4})(?=.)/g, "$1-");
 }
+
+/** Records the cash already in the till when the shop starts using the app (cash against opening balances). */
+export async function recordOpeningCash(sb: SupabaseClient, ctx: ShopContext, amountMinor: bigint): Promise<void> {
+  if (amountMinor <= 0n) return;
+  if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
+  const [{ data: box }, { data: opening }] = await Promise.all([
+    sb.from("cashboxes").select("account_id").eq("id", ctx.cashboxId).maybeSingle(),
+    sb.from("accounts").select("id").eq("org_id", ctx.orgId).eq("code", "3000").maybeSingle(),
+  ]);
+  if (!box?.account_id || !opening?.id) fail("حسابات المحل غير مكتملة");
+  const { error } = await sb.rpc("post_journal_entry_safe", {
+    p_org: ctx.orgId, p_branch: ctx.branchId, p_date: todayISO(), p_memo: "رصيد الصندوق عند البدء", p_key: newKey("shop-opening"),
+    p_lines: [
+      { account_id: box.account_id, currency: ctx.currency, debit: amountMinor.toString(), credit: "0" },
+      { account_id: opening.id, currency: ctx.currency, debit: "0", credit: amountMinor.toString() },
+    ],
+  });
+  if (error) fail("لم يُسجَّل رصيد الصندوق", error.message);
+}

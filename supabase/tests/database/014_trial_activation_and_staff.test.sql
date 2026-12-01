@@ -27,8 +27,15 @@ select ok(
 );
 select set_config('test.branch', (select id::text from public.branches where org_id = current_setting('test.org')::uuid limit 1), true);
 
--- Trial active: posting works.
+-- Trial active: posting works. The till starts with recorded opening cash, as a new shop does.
 select public.test_as_014('e1400000-0000-0000-0000-000000000001');
+select lives_ok(
+  $$select public.post_journal_entry_safe(current_setting('test.org')::uuid, current_setting('test.branch')::uuid, current_date, 'opening cash', 'k014-open',
+      jsonb_build_array(
+        jsonb_build_object('account_id', (select id from public.accounts where org_id = current_setting('test.org')::uuid and code = '1000'), 'currency', 'USD', 'debit', '100000', 'credit', '0'),
+        jsonb_build_object('account_id', (select id from public.accounts where org_id = current_setting('test.org')::uuid and code = '3000'), 'currency', 'USD', 'debit', '0', 'credit', '100000')))$$,
+  'opening cash is recorded during the trial'
+);
 select lives_ok(
   $$select public.post_smart_expense(current_setting('test.org')::uuid, current_setting('test.branch')::uuid, current_date, 'USD', '100', 'trial expense', 'k014-1')$$,
   'an active trial allows new operations'
@@ -44,7 +51,7 @@ select throws_ok(
   'an ended subscription refuses new operations'
 );
 select ok(
-  (select count(*) from public.journal_entries where org_id = current_setting('test.org')::uuid) = 1,
+  (select count(*) from public.journal_entries where org_id = current_setting('test.org')::uuid) = 2,
   'the shop can still read its earlier entries'
 );
 reset role;

@@ -32,7 +32,7 @@ const MESSAGES: Array<[RegExp, string]> = [
   [/invoice currency must match every product currency/i, "عملة الفاتورة يجب أن تطابق عملة كل صنف فيها."],
   [/credit limit/i, "تجاوز هذا البيع حد الائتمان المسموح للعميل."],
   [/insufficient stock in source branch|insufficient stock|no stock is available in this branch|inventory cannot become negative/i, "الكمية المتوفرة في المخزون لا تكفي."],
-  [/insufficient source cashbox balance|cashbox balance/i, "رصيد الصندوق لا يكفي لهذه العملية."],
+  [/insufficient source cashbox balance|cashbox balance/i, "رصيد الصندوق المسجّل لا يكفي لهذه العملية. إن كان في الدرج نقود لم تُسجَّل، سجّلها أولاً."],
   [/payment exceeds outstanding balance/i, "المبلغ أكبر من الرصيد المستحق."],
   [/payment must be positive/i, "المبلغ يجب أن يكون أكبر من صفر."],
   [/entry already reversed/i, "هذا القيد معكوس مسبقاً."],
