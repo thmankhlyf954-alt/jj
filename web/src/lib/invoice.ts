@@ -1,5 +1,7 @@
 // منطق الفواتير والمخزون: دوال نقية، المبالغ bigint بالوحدات الصغرى والكميات بالألف.
 // سياسة التقريب موحدة: نصف بعيداً عن الصفر. حدود المخرجات تطابق PostgreSQL BIGINT.
+import { normalizeAmountInput } from "./amount-input.ts";
+
 export type InvoiceLineInput = {
   qtyMilli: bigint;
   unitMinor: bigint;
@@ -28,7 +30,7 @@ export function roundDiv(n: bigint, d: bigint): bigint {
 
 /** Parse percentage text directly to basis points; never route financial input through float. */
 export function parsePercentToBp(input: string): number {
-  const raw = input.trim() || "0";
+  const raw = normalizeAmountInput(input).trim() || "0";
   const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(raw);
   if (!match) throw new Error("النسبة يجب أن تكون رقماً حتى منزلتين عشريتين");
   const whole = BigInt(match[1] ?? "0");

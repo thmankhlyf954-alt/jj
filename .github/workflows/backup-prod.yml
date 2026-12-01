@@ -1,0 +1,54 @@
+name: Backup production (encrypted)
+
+# يدوي فقط. السرّان المطلوبان في Settings > Secrets and variables > Actions:
+#   SUPABASE_DB_URL     رابط Session pooler (المنفذ 5432) من Supabase > Connect
+#   BACKUP_PASSPHRASE   كلمة تشفير طويلة تحتفظ بها أنت
+# المستودع عام، لذلك لا يُرفع إلا ملف مشفّر.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Check secrets are set
+        run: |
+          [ -n "$SUPABASE_DB_URL" ] || { echo "::error::SUPABASE_DB_URL غير مضبوط"; exit 1; }
+          [ -n "$BACKUP_PASSPHRASE" ] || { echo "::error::BACKUP_PASSPHRASE غير مضبوط"; exit 1; }
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+          pg_dump --version
+      - name: Dump
+        run: |
+          set -euo pipefail
+          mkdir out
+          pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner --schema=public --schema=private --file out/db.dump
+          pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner --schema=auth --file out/auth.dump
+          pg_dump "$SUPABASE_DB_URL" --schema-only --no-owner --file out/schema.sql
+          psql "$SUPABASE_DB_URL" -At -c "select version from supabase_migrations.schema_migrations order by 1" > out/applied_migrations.txt
+          pg_restore --list out/db.dump | wc -l > out/db_toc_entries.txt
+          ( cd out && sha256sum * > SHA256SUMS )
+          echo "Applied migrations: $(wc -l < out/applied_migrations.txt); last: $(tail -1 out/applied_migrations.txt)"
+          ls -l out
+      - name: Encrypt
+        run: |
+          set -euo pipefail
+          tar -C out -czf backup.tar.gz .
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" --symmetric --cipher-algo AES256 -o backup.tar.gz.gpg backup.tar.gz
+          rm -rf out backup.tar.gz
+          ls -l backup.tar.gz.gpg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sama-prod-backup-${{ github.run_id }}
+          path: backup.tar.gz.gpg
+          retention-days: 3
+          if-no-files-found: error
