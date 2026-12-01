@@ -32,6 +32,14 @@ begin
         else
           raise notice 'ISO|ok|$1|%', r.relname;
         end if;
+      elsif r.relname = 'organizations' then
+        execute 'select count(*) from public.organizations where id is distinct from \$1' into n using orgb;
+        if n > 0 then
+          fails := fails + 1;
+          raise notice 'ISO|FAIL|$1|organizations|% other organizations visible', n;
+        else
+          raise notice 'ISO|ok|$1|organizations';
+        end if;
       else
         execute format('select count(*) from public.%I', r.relname) into n;
         raise notice 'ISO|review|$1|%|% rows visible (no org_id column)', r.relname, n;
