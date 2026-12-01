@@ -70,8 +70,8 @@ jobs:
           echo "validation emptied"
       - name: Restore and verify
         env:
-          # يعطّل المشغلات وفحوص المفاتيح الخارجية أثناء النسخ، كما في دليل Supabase للاستعادة
-          PGOPTIONS: "-c session_replication_role=replica"
+          # يعطّل المشغلات وفحوص المفاتيح الخارجية داخل جلسة الاستعادة فقط، كما في دليل Supabase للاستعادة
+          RESTORE_DISABLE_TRIGGERS: "1"
         run: |
           set -euo pipefail
           start=$(date +%s)

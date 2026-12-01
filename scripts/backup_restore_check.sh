@@ -87,14 +87,23 @@ pg_dump "$SOURCE_DB_URL" --format=custom --data-only --no-owner --no-privileges 
   --file="$TMP_DIR/auth-identities-data.dump"
 
 printf '4) استعادة المستخدمين أولاً ثم بيانات التطبيق، دون --clean أو حذف جداول...\n'
-pg_restore --dbname="$RESTORE_DB_URL" --single-transaction --exit-on-error \
-  --no-owner --no-privileges "$TMP_DIR/auth-users-data.dump"
+restore_data() {
+  if [[ "${RESTORE_DISABLE_TRIGGERS:-0}" == "1" ]]; then
+    # Session poolers drop startup options such as PGOPTIONS, so the setting is sent inside the session.
+    # Triggers and FK checks stay off only for this restore session, so defaults created by triggers
+    # (for example organization_currencies on organizations insert) are not inserted twice.
+    { printf 'set session_replication_role = replica;\n'
+      pg_restore --no-owner --no-privileges --file=- "$1"
+    } | psql "$RESTORE_DB_URL" -X -q -v ON_ERROR_STOP=1 --single-transaction >/dev/null
+  else
+    pg_restore --dbname="$RESTORE_DB_URL" --single-transaction --exit-on-error \
+      --no-owner --no-privileges "$1"
+  fi
+}
 
-pg_restore --dbname="$RESTORE_DB_URL" --single-transaction --exit-on-error \
-  --no-owner --no-privileges "$TMP_DIR/auth-identities-data.dump"
-
-pg_restore --dbname="$RESTORE_DB_URL" --single-transaction --exit-on-error \
-  --no-owner --no-privileges "$TMP_DIR/public-data.dump"
+restore_data "$TMP_DIR/auth-users-data.dump"
+restore_data "$TMP_DIR/auth-identities-data.dump"
+restore_data "$TMP_DIR/public-data.dump"
 
 printf '5) مقارنة الأعداد والبصمات ومجاميع المدين والدائن...\n'
 hash_expr() {
