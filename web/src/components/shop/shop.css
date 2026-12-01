@@ -100,6 +100,7 @@
 .sama .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px; }
 .sama .seg button { min-height: 38px; border-radius: 9px; font-weight: 600; font-size: 14px; color: var(--muted); }
 .sama .seg button[aria-pressed="true"] { background: var(--night); color: #fff; }
+.sama .seg-mini button { padding: 0 14px; min-width: 44px; }
 
 /* التنقل السفلي مع زر البيع الذهبي في الوسط */
 .sama .nav { background: rgba(255, 255, 255, 0.96); border-top: 1px solid var(--line); backdrop-filter: blur(8px); }

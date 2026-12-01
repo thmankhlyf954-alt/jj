@@ -3,10 +3,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Camera, PackagePlus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
-import { qtyText } from "@/lib/share";
+import { formatRate } from "@/lib/fx";
+import { curShort, qtyText, showMoney } from "@/lib/share";
 import { isNativeApp, scanNative } from "@/lib/scanner";
 import {
-  categoriesOf, listInventory, recordOpeningStock, recordStockCount, saveProduct, unitName, UNITS,
+  categoriesOf, listInventory, recordOpeningStock, recordStockCount, saveProduct, toShop, unitName, UNITS,
   type ShopContext, type StockItem,
 } from "@/lib/shop";
 import { Sheet, type Notify } from "./ShopScreens";
@@ -48,7 +49,7 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
     <div className="space-y-3 pt-4">
       <div className="grid grid-cols-3 gap-2">
         <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">الأصناف</div><div className="num text-lg font-bold">{items.length}</div></div>
-        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">قيمة البضاعة</div><div className="num text-lg font-bold">{formatMinor(value, ctx.decimals)}</div></div>
+        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">قيمة البضاعة</div><div className="num text-lg font-bold">{showMoney(value, ctx.decimals, ctx.currency)}</div></div>
         <button onClick={() => setCat("")} className="tile px-3 py-2.5 text-start"><div className="text-xs text-[var(--muted)]">تنقص</div><div className={`num text-lg font-bold ${lowCount ? "text-[var(--pome)]" : ""}`}>{lowCount}</div></button>
       </div>
 
@@ -69,7 +70,7 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
                   <span className="block truncate font-semibold">{i.name}</span>
                   <span className="flex gap-3 text-xs text-[var(--muted)]">
                     <span>{i.category ?? "بلا قسم"}</span>
-                    <span className="num">{formatMinor(BigInt(i.price_minor), ctx.decimals)}</span>
+                    <span className="num">{priceLabel(ctx, i)}</span>
                   </span>
                 </span>
                 {i.track_stock ? (
@@ -97,16 +98,44 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
   );
 }
 
+/** «1.30$ · 15,600» for dollar items at today's rate, the plain price otherwise. */
+function priceLabel(ctx: ShopContext, i: StockItem): string {
+  if (ctx.fx && i.ref_currency === ctx.fx.base && i.ref_price_minor !== null) {
+    const usd = BigInt(i.ref_price_minor);
+    const shop = toShop(ctx, usd);
+    return `${formatMinor(usd, ctx.fx.baseDecimals)}$${shop !== null ? ` · ${showMoney(shop, ctx.decimals, ctx.currency)}` : ""}`;
+  }
+  return showMoney(BigInt(i.price_minor), ctx.decimals, ctx.currency);
+}
+
 function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
   ctx: ShopContext; notify: Notify; item: StockItem | null; barcode: string; cats: string[]; onClose: () => void; onSaved: () => void;
 }) {
   const m = (v: string | null | undefined) => (v && BigInt(v) > 0n ? formatMinor(BigInt(v), ctx.decimals).replace(/,/g, "") : "");
+  const baseDec = ctx.fx?.baseDecimals ?? 2;
+  const mu = (v: string | null | undefined) => (v && BigInt(v) > 0n ? formatMinor(BigInt(v), baseDec).replace(/,/g, "") : "");
+  const [usd, setUsd] = useState(!!ctx.fx && !!item?.ref_currency);
   const [name, setName] = useState(item?.name ?? "");
   const [sku, setSku] = useState(item ? (item.sku.startsWith("QK-") ? "" : item.sku) : barcode);
   const [category, setCategory] = useState(item?.category ?? "");
   const [unit, setUnit] = useState(item?.unit ?? "unit");
-  const [price, setPrice] = useState(m(item?.price_minor));
-  const [cost, setCost] = useState(m(item?.cost_minor));
+  const [price, setPrice] = useState(usd ? mu(item?.ref_price_minor) : m(item?.price_minor));
+  const [cost, setCost] = useState(usd ? mu(item?.ref_cost_minor) : m(item?.cost_minor));
+
+  function pricing(toUsd: boolean) {
+    if (toUsd === usd) return;
+    if (toUsd) { setPrice(""); setCost(""); }
+    else {
+      // Back to the shop currency at the exact converted price.
+      const conv = (t: string) => { try { const v = toShop(ctx, parseMinor(t || "0", baseDec)); return v && v > 0n ? formatMinor(v, ctx.decimals).replace(/,/g, "") : ""; } catch { return ""; } };
+      setPrice(conv(price)); setCost(conv(cost));
+    }
+    setUsd(toUsd);
+  }
+  const preview = (t: string) => {
+    if (!usd || !t.trim() || !ctx.fx?.rate) return null;
+    try { const v = toShop(ctx, parseMinor(t, baseDec)); return v === null ? null : `= ${showMoney(v, ctx.decimals, ctx.currency)} ${curShort(ctx.currency)}`; } catch { return null; }
+  };
   const [track, setTrack] = useState(item ? item.track_stock : true);
   const [qty, setQty] = useState(item?.track_stock ? qtyText(item.qtyMilli) : "");
   const [minQty, setMinQty] = useState(item?.min_qty_milli ? qtyText(BigInt(item.min_qty_milli)) : "");
@@ -120,15 +149,26 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
   async function save() {
     setBusy(true);
     try {
-      const priceMinor = parseMinor(price || "0", ctx.decimals);
-      const costMinor = parseMinor(cost || "0", ctx.decimals);
+      let priceMinor: bigint, costMinor: bigint;
+      let ref: { currency: string; priceMinor: bigint; costMinor: bigint } | null = null;
+      if (usd && ctx.fx) {
+        const up = parseMinor(price || "0", baseDec), uc = parseMinor(cost || "0", baseDec);
+        ref = { currency: ctx.fx.base, priceMinor: up, costMinor: uc };
+        // The shop-currency price is a snapshot at today's rate; sales always reprice from the dollar price.
+        priceMinor = toShop(ctx, up) ?? 0n;
+        costMinor = toShop(ctx, uc) ?? 0n;
+      } else {
+        priceMinor = parseMinor(price || "0", ctx.decimals);
+        costMinor = parseMinor(cost || "0", ctx.decimals);
+      }
       const qtyMilli = track && qty.trim() ? parseMinor(qty, 3) : null;
+      if (usd && qtyMilli !== null && qtyMilli > 0n && !ctx.fx?.rate) throw new Error("حدّد سعر الدولار أولاً حتى تُحسب قيمة البضاعة بالليرة.");
       if (qtyMilli !== null && qtyMilli > 0n && costMinor <= 0n && (!item || qtyMilli > item.qtyMilli)) {
         throw new Error("اكتب سعر الشراء حتى تُحسب قيمة البضاعة وربحك بدقة.");
       }
       const id = await saveProduct(supabase, ctx, {
         id: item?.id ?? null, name, sku, category, unit, priceMinor, costMinor, trackStock: track,
-        minQtyMilli: track && minQty.trim() ? parseMinor(minQty, 3) : null,
+        minQtyMilli: track && minQty.trim() ? parseMinor(minQty, 3) : null, ref,
       });
       if (track && qtyMilli !== null) {
         const wasTracked = item?.track_stock ?? false;
@@ -166,12 +206,24 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
           <div className="mb-1 text-sm text-[var(--muted)]">الوحدة</div>
           <div className="seg">{UNITS.map((u) => <button key={u.id} aria-pressed={unit === u.id} onClick={() => setUnit(u.id)}>{u.name}</button>)}</div>
         </div>
+        {ctx.fx && (
+          <div>
+            <div className="mb-1 text-sm text-[var(--muted)]">التسعير</div>
+            <div className="seg">
+              <button aria-pressed={!usd} onClick={() => pricing(false)}>{curShort(ctx.currency)}</button>
+              <button aria-pressed={usd} onClick={() => pricing(true)}>بالدولار، يتبع سعر الصرف</button>
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-2">
-          <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">سعر البيع</span>
-            <input className="field num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0" /></label>
-          <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">سعر الشراء</span>
-            <input className="field num" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} placeholder="0" /></label>
+          <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">سعر البيع{usd ? " $" : ""}</span>
+            <input className="field num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0" />
+            {preview(price) && <span className="num mt-1 block text-xs text-[var(--muted)]">{preview(price)}</span>}</label>
+          <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">سعر الشراء{usd ? " $" : ""}</span>
+            <input className="field num" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} placeholder="0" />
+            {preview(cost) && <span className="num mt-1 block text-xs text-[var(--muted)]">{preview(cost)}</span>}</label>
         </div>
+        {usd && ctx.fx?.rate && <p className="text-xs leading-5 text-[var(--muted)]">بسعر اليوم {formatRate(ctx.fx.rate)}. إذا تغيّر سعر الدولار يتغيّر سعر الصنف بالليرة وحده.</p>}
         <div className="tile p-3">
           <label className="flex items-center justify-between gap-3">
             <span><span className="block font-semibold">عدّ الكمية في المخزون</span><span className="text-xs text-[var(--muted)]">أوقفه للخدمات أو ما لا يُعدّ.</span></span>

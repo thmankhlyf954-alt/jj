@@ -2,11 +2,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Copy, KeyRound, Share2, Trash2, UserPlus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { arabicDate } from "@/lib/share";
+import { arabicDate, clock, curShort } from "@/lib/share";
+import { formatRate } from "@/lib/fx";
 import { shareText } from "@/lib/native-share";
 import {
-  addStaff, formatCode, issueCodes, listStaff, PLAN_NAMES, redeemCode, removeStaff, ROLE_NAMES, subscriptionState,
-  type ShopContext, type StaffMember,
+  addStaff, formatCode, issueCodes, listRates, listStaff, PLAN_NAMES, redeemCode, removeStaff, renameShop, ROLE_NAMES, setExchangeRate,
+  subscriptionState, type ShopContext, type StaffMember,
 } from "@/lib/shop";
 import { Sheet, type Notify } from "./ShopScreens";
 
@@ -18,7 +19,7 @@ export function canManage(ctx: ShopContext) {
 
 export function subscriptionLine(ctx: ShopContext): string {
   const s = subscriptionState(ctx.planCode, ctx.periodEnd);
-  if (s.kind === "unlimited") return `${PLAN_NAMES[ctx.planCode] ?? ctx.planCode}: بلا تاريخ انتهاء`;
+  if (s.kind === "unlimited") return "مفعّل بلا تاريخ انتهاء";
   if (s.kind === "expired") return "انتهى الاشتراك";
   if (s.kind === "trial") return `تجربة مجانية: باقي ${s.daysLeft} ${s.daysLeft === 1 ? "يوم" : "أيام"}`;
   return `${PLAN_NAMES[ctx.planCode] ?? ctx.planCode} حتى ${arabicDate(s.until!)}`;
@@ -173,6 +174,92 @@ export function CodesSheet({ notify, onClose }: { notify: Notify; onClose: () =>
           </div>
         </div>
       )}
+    </Sheet>
+  );
+}
+
+/* ---------------- سعر الدولار ---------------- */
+/** One rate for the whole shop. Every invoice keeps the rate it was made with, so a new rate never changes old invoices. */
+export function RateSheet({ ctx, notify, onClose, onSaved }: { ctx: ShopContext; notify: Notify; onClose: () => void; onSaved: (rate: string, at: string) => void }) {
+  const [rate, setRate] = useState(ctx.fx?.rate ? formatRate(ctx.fx.rate).replace(/,/g, "") : "");
+  const [history, setHistory] = useState<Array<{ rate: string; at: string }>>([]);
+  const [busy, setBusy] = useState(false);
+  const canSet = ["owner", "admin", "accountant"].includes(ctx.role);
+  useEffect(() => {
+    void listRates(supabase, ctx).then(setHistory).catch((e) => notify("err", errText(e)));
+  }, [ctx, notify]);
+  async function save() {
+    setBusy(true);
+    try {
+      const r = await setExchangeRate(supabase, ctx, rate);
+      notify("ok", `سعر الدولار الآن ${formatRate(r.rate)} ${curShort(ctx.currency)}`);
+      onSaved(r.rate, r.effective_at);
+    } catch (e) { notify("err", errText(e)); }
+    setBusy(false);
+  }
+  return (
+    <Sheet title="سعر الدولار" onClose={onClose}>
+      <div className="space-y-3 pb-2">
+        {canSet ? (
+          <div className="tile p-4">
+            <label htmlFor="fx-rate" className="mb-2 block text-sm text-[var(--muted)]">كم {curShort(ctx.currency)} يساوي الدولار الواحد اليوم؟</label>
+            <div className="flex items-center gap-2">
+              <span className="num text-lg font-bold">1$ =</span>
+              <input id="fx-rate" className="field num flex-1 !text-xl font-bold" inputMode="decimal" dir="ltr" value={rate} onChange={(e) => setRate(e.target.value)} placeholder="12000" />
+              <span className="font-semibold">{curShort(ctx.currency)}</span>
+            </div>
+            <button onClick={() => void save()} disabled={busy || !rate.trim()} className="btn btn-primary mt-3 w-full !min-h-12 text-base">{busy ? "جارِ الحفظ…" : "حفظ السعر"}</button>
+          </div>
+        ) : (
+          <div className="tile p-4 text-center">
+            <div className="num text-2xl font-bold">{ctx.fx?.rate ? `1$ = ${formatRate(ctx.fx.rate)} ${curShort(ctx.currency)}` : "لم يُحدَّد بعد"}</div>
+            <p className="mt-1 text-sm text-[var(--muted)]">يغيّره صاحب المحل أو المحاسب.</p>
+          </div>
+        )}
+        <p className="text-[13px] leading-6 text-[var(--muted)]">
+          السعر واحد لكل المحل وكل الأجهزة. الأصناف المسعّرة بالدولار تُحسب به عند البيع والشراء، وكل فاتورة تحفظ السعر الذي صدرت به، فتغيير السعر لا يغيّر الفواتير السابقة ولا الدفاتر.
+        </p>
+        {history.length > 0 && (
+          <section className="tile px-4 py-2">
+            <h3 className="py-1 text-sm font-bold">آخر الأسعار</h3>
+            <ul className="divide-y divide-[var(--line)]">
+              {history.map((h, i) => {
+                const d = new Date(h.at);
+                return (
+                  <li key={i} className="flex justify-between py-2 text-sm">
+                    <span>{arabicDate(d)} <span className="num">{clock(d)}</span></span>
+                    <span className="num font-semibold">{formatRate(h.rate)}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+      </div>
+    </Sheet>
+  );
+}
+
+/* ---------------- اسم المحل ---------------- */
+export function RenameSheet({ ctx, notify, onClose, onSaved }: { ctx: ShopContext; notify: Notify; onClose: () => void; onSaved: () => void }) {
+  const [name, setName] = useState(ctx.orgName);
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    setBusy(true);
+    try {
+      await renameShop(supabase, ctx, name);
+      notify("ok", `اسم المحل الآن «${name.trim()}»`);
+      onSaved();
+    } catch (e) { notify("err", errText(e)); }
+    setBusy(false);
+  }
+  return (
+    <Sheet title="اسم المحل" onClose={onClose}>
+      <div className="space-y-3 pb-2">
+        <input className="field !text-lg" value={name} onChange={(e) => setName(e.target.value)} aria-label="اسم المحل" />
+        <p className="text-[13px] text-[var(--muted)]">يظهر في أعلى الشاشة وعلى كل إيصال.</p>
+        <button onClick={() => void save()} disabled={busy || name.trim().length < 2 || name.trim() === ctx.orgName} className="btn btn-primary w-full !min-h-12 text-base">{busy ? "جارِ الحفظ…" : "حفظ الاسم"}</button>
+      </div>
     </Sheet>
   );
 }

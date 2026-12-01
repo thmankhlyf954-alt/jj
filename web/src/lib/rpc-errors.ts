@@ -5,6 +5,16 @@
  */
 const MESSAGES: Array<[RegExp, string]> = [
   [/barcode already used by another item/i, "هذا الباركود مسجّل لصنف آخر."],
+  [/converted price does not match the invoice exchange rate/i, "سعر الصنف بالليرة لا يطابق سعر الدولار في الفاتورة. أعد فتح الفاتورة ليُحسب من جديد."],
+  [/a converted price needs the invoice exchange rate/i, "الفاتورة فيها أصناف بالدولار بلا سعر صرف. حدّد سعر الدولار ثم أعد المحاولة."],
+  [/exchange rate of an invoice with converted lines cannot change/i, "لا يُغيَّر سعر الصرف لفاتورة فيها أصناف بالدولار."],
+  [/invalid exchange rate currencies/i, "عملة سعر الصرف غير صحيحة."],
+  [/invalid exchange rate/i, "اكتب سعر الدولار رقماً أكبر من صفر، مثل 12000 أو 11950.5."],
+  [/organization name must contain/i, "اكتب اسماً للمحل من حرفين إلى 200 حرف."],
+  [/converted amount is out of range/i, "المبلغ بعد التحويل كبير جداً."],
+  [/counted cash must be a nonnegative amount/i, "اكتب المبلغ الموجود في الدرج، صفراً أو أكثر."],
+  [/an opening balance can only add cash/i, "الدرج فيه أقل من الدفتر. سجّله عجزاً لا رصيد بداية."],
+  [/cashbox not found/i, "الصندوق غير موجود."],
   [/stock tracking cannot be toggled/i, "لا يمكن إيقاف تتبع الكمية لصنف له حركات سابقة."],
   [/opening quantity must be positive/i, "اكتب كمية أكبر من صفر."],
   [/unit cost must be omitted for stock decreases|unit cost must be a nonnegative|unit cost is required/i, "تحقق من سعر الشراء."],

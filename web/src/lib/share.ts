@@ -1,6 +1,7 @@
 // Pure helpers for dates, WhatsApp links and receipts in the shop interface (no network, unit-tested).
 import { computeLine } from "./invoice.ts";
 import { formatMinor } from "./money.ts";
+import { formatRate } from "./fx.ts";
 
 const DAYS = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 
@@ -23,6 +24,20 @@ const DIAL: Record<string, string> = {
   TRY: "90", KWD: "965", QAR: "974", BHD: "973", OMR: "968", YER: "967", LYD: "218",
   TND: "216", DZD: "213", MAD: "212", SDG: "249",
 };
+
+/** Currencies whose fraction is not used in shops: a zero fraction is not shown. */
+const WHOLE = new Set(["SYP", "IQD", "LBP", "YER", "IRR", "SDG", "SOS"]);
+
+/** Amount for display. Whole-number currencies (SYP, IQD, LBP…) drop a zero fraction; nothing else changes. */
+export function showMoney(v: bigint, decimals: number, currency: string): string {
+  const t = formatMinor(v, decimals);
+  return WHOLE.has(currency.toUpperCase()) ? t.replace(/\.0+$/, "") : t;
+}
+
+/** Short Arabic symbol for a currency code, as people write it on a receipt. */
+export function curShort(code: string): string {
+  return ({ SYP: "ل.س", USD: "$", IQD: "د.ع", TRY: "ل.ت", EUR: "€", AED: "د.إ", SAR: "ر.س", JOD: "د.أ", EGP: "ج.م", LBP: "ل.ل" } as Record<string, string>)[code] ?? code;
+}
 
 export function dialCodeFor(currency: string): string | null {
   return DIAL[currency.toUpperCase()] ?? null;
@@ -54,14 +69,16 @@ export function whatsappLink(phone: string | null, text: string): string {
 }
 
 export function debtReminderText(p: { name: string; shop: string; amount: bigint; currency: string; decimals: number }): string {
-  return `مرحباً ${p.name}،\nتذكير من ${p.shop}: المبلغ المتبقي عليك ${formatMinor(p.amount, p.decimals)} ${p.currency}.\nشكراً لك.`;
+  return `مرحباً ${p.name}،\nتذكير من ${p.shop}: المبلغ المتبقي عليك ${showMoney(p.amount, p.decimals, p.currency)} ${curShort(p.currency)}.\nشكراً لك.`;
 }
 
-export type ReceiptLine = { name: string; qtyMilli: bigint; unitMinor: bigint; discountBp?: number; taxBp?: number };
+export type ReceiptLine = { name: string; qtyMilli: bigint; unitMinor: bigint; discountBp?: number; taxBp?: number; refUnitMinor?: bigint | null };
 export type Receipt = {
   id: string; number: string; kind: "sales" | "purchase"; createdAt: string;
   partyName: string | null; partyPhone: string | null; currency: string;
   lines: ReceiptLine[]; total: bigint; paid: bigint;
+  /** Exchange rate the invoice was made with (1 base = rate shop currency). */
+  fx?: { base: string; rate: string } | null;
 };
 
 export function lineTotal(l: ReceiptLine): bigint {
@@ -75,7 +92,7 @@ export function qtyText(qtyMilli: bigint): string {
 
 export function receiptText(r: Receipt, shop: string, decimals: number): string {
   const d = new Date(r.createdAt);
-  const m = (v: bigint) => formatMinor(v, decimals);
+  const m = (v: bigint) => showMoney(v, decimals, r.currency);
   const rule = "------------------------";
   const out = [
     shop,
@@ -86,15 +103,27 @@ export function receiptText(r: Receipt, shop: string, decimals: number): string 
   out.push(rule);
   for (const l of r.lines) {
     out.push(l.name);
-    out.push(`  ${qtyText(l.qtyMilli)} × ${m(l.unitMinor)} = ${m(lineTotal(l))}`);
+    const usd = r.fx && l.refUnitMinor !== null && l.refUnitMinor !== undefined ? ` (${formatMinor(l.refUnitMinor, 2)}${curShort(r.fx.base)})` : "";
+    out.push(`  ${qtyText(l.qtyMilli)} × ${m(l.unitMinor)}${usd} = ${m(lineTotal(l))}`);
   }
   out.push(rule);
-  out.push(`المجموع: ${m(r.total)} ${r.currency}`);
+  out.push(`المجموع: ${m(r.total)} ${curShort(r.currency)}`);
   if (r.paid < r.total) {
-    out.push(`المدفوع: ${m(r.paid)} ${r.currency}`);
-    out.push(`الباقي دَين: ${m(r.total - r.paid)} ${r.currency}`);
+    out.push(`المدفوع: ${m(r.paid)} ${curShort(r.currency)}`);
+    out.push(`الباقي دَين: ${m(r.total - r.paid)} ${curShort(r.currency)}`);
+  }
+  if (r.fx) {
+    out.push(`سعر الصرف: 1${curShort(r.fx.base)} = ${formatRate(r.fx.rate)} ${curShort(r.currency)}`);
+    const refTotal = refTotalOf(r);
+    if (refTotal !== null) out.push(`المجموع بالدولار: ${formatMinor(refTotal, 2)}${curShort(r.fx.base)}`);
   }
   out.push(rule);
   out.push(r.kind === "sales" ? "شكراً لزيارتكم" : "شكراً لتعاملكم");
   return out.join("\n");
+}
+
+/** Dollar total of a receipt when every line was priced in dollars (exact, line by line), else null. */
+export function refTotalOf(r: Receipt): bigint | null {
+  if (!r.fx || !r.lines.length || r.lines.some((l) => l.refUnitMinor === null || l.refUnitMinor === undefined)) return null;
+  return r.lines.reduce((t, l) => t + computeLine({ qtyMilli: l.qtyMilli, unitMinor: l.refUnitMinor as bigint, discountBp: l.discountBp ?? 0, taxBp: l.taxBp ?? 0 }).total, 0n);
 }
