@@ -1,0 +1,92 @@
+name: Restore drill (production -> validation)
+
+# يدوي فقط. ينسخ بيانات الإنتاج (public + auth.users + auth.identities) إلى مشروع التحقق
+# عبر scripts/backup_restore_check.sh، ثم يقارن الأعداد والبصمات ومجاميع المدين والدائن.
+# الإنتاج يُقرأ فقط. مشروع التحقق تُمسح بياناته أولاً، لذلك يلزم كتابة RESET-VALIDATION.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "اكتب RESET-VALIDATION لمسح بيانات مشروع التحقق ثم الاستعادة إليه"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restore-drill
+  cancel-in-progress: false
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SOURCE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      RESTORE_DB_URL: ${{ secrets.VALIDATION_DB_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Guard
+        run: |
+          set -euo pipefail
+          [ "${{ inputs.confirm }}" = "RESET-VALIDATION" ] || { echo "::error::اكتب RESET-VALIDATION في حقل confirm"; exit 1; }
+          ref() { printf '%s' "$1" | sed -E 's#^[a-z]+://postgres\.([a-z0-9]+):.*#\1#'; }
+          [ "$(ref "$SOURCE_DB_URL")" = "vdgftdcjraavemwocswk" ] || { echo "::error::SUPABASE_DB_URL ليس مشروع الإنتاج"; exit 1; }
+          [ "$(ref "$RESTORE_DB_URL")" = "webcgpwpesoqsngnnwwa" ] || { echo "::error::VALIDATION_DB_URL ليس مشروع التحقق"; exit 1; }
+          echo "Source: vdgftdcjraavemwocswk (read only)  Target: webcgpwpesoqsngnnwwa"
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+      - name: Compare schema versions
+        run: |
+          set -euo pipefail
+          q="select coalesce(string_agg(name, ',' order by name), '') from supabase_migrations.schema_migrations where name ~ '^[0-9]{4}_'"
+          s=$(psql "$SOURCE_DB_URL" -X -At -c "$q"); r=$(psql "$RESTORE_DB_URL" -X -At -c "$q")
+          [ "$s" = "$r" ] || { echo "::error::الترحيلات غير متطابقة بين المشروعين"; exit 1; }
+          echo "Both projects at: ${s##*,}"
+      - name: Empty the validation project
+        run: |
+          set -euo pipefail
+          psql "$RESTORE_DB_URL" -X -v ON_ERROR_STOP=1 -q <<'SQL'
+          do $$
+          declare r record;
+          begin
+            for r in select tablename from pg_tables where schemaname = 'public' loop
+              execute format('truncate table public.%I restart identity cascade', r.tablename);
+            end loop;
+          end $$;
+          delete from auth.identities;
+          delete from auth.users;
+          SQL
+          echo "validation emptied"
+      - name: Restore and verify
+        env:
+          # يعطّل المشغلات وفحوص المفاتيح الخارجية أثناء النسخ، كما في دليل Supabase للاستعادة
+          PGOPTIONS: "-c session_replication_role=replica"
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          # المستودع عام: لا تُطبع الأعداد ولا مجاميع المدين والدائن في السجل، بل بصمة SHA-256 لكل توقيع.
+          set +e
+          bash scripts/backup_restore_check.sh > raw.log 2>&1
+          rc=$?
+          set -e
+          while IFS= read -r line; do
+            case "$line" in
+              "المصدر"*|"المستعاد"*) printf '%s sha256=%s\n' "${line%%:*}" "$(printf '%s' "${line#*: }" | sha256sum | cut -c1-16)";;
+              *"COPY "*", line "*) printf '%s\n' "${line%%, line *}, line (row hidden)";;
+              *"DETAIL:"*) printf 'DETAIL: (hidden)\n';;
+              *) printf '%s\n' "$line";;
+            esac
+          done < raw.log | tee drill.log
+          rm -f raw.log
+          echo "Exit: $rc  Duration: $(( $(date +%s) - start ))s" | tee -a drill.log
+          {
+            echo "### Restore drill"
+            echo '```'
+            cat drill.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
