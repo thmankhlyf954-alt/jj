@@ -89,6 +89,26 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Declare camera and microphone use
+        working-directory: web
+        run: |
+          python3 - <<'PY'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          perms = [
+              '<uses-permission android:name="android.permission.CAMERA" />',
+              '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
+              '<uses-feature android:name="android.hardware.camera" android:required="false" />',
+          ]
+          add = "".join("    " + x + "\n" for x in perms if x not in s)
+          s = s.replace("</manifest>", add + "</manifest>", 1)
+          meta = '<meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />'
+          if meta not in s:
+              s = s.replace("</application>", "        " + meta + "\n    </application>", 1)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          grep -nE "CAMERA|RECORD_AUDIO|barcode_ui" android/app/src/main/AndroidManifest.xml
+
       - name: Assemble debug APK
         working-directory: web/android
         run: |

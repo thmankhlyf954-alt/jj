@@ -1,6 +1,7 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Minus, Phone, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Camera, Minus, Phone, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { browserCanScan, isNativeApp, scanNative } from "@/lib/scanner";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import {
@@ -77,7 +78,7 @@ export function TodayScreen({ ctx, notify }: Props) {
 }
 
 /* ---------------- بعت / اشتريت ---------------- */
-type DraftLine = { key: number; productId: string | null; name: string; qty: string; price: string };
+type DraftLine = { key: number; productId: string | null; name: string; qty: string; price: string; barcode?: string };
 
 export function TradeScreen({ ctx, notify, kind, onDone }: Props & { kind: "sales" | "purchase" }) {
   const sales = kind === "sales";
@@ -120,6 +121,22 @@ export function TradeScreen({ ctx, notify, kind, onDone }: Props & { kind: "sale
     }
     setQuery("");
   };
+  const [webScan, setWebScan] = useState(false);
+  const [manualCode, setManualCode] = useState<string | null>(null);
+  const onCode = (code: string) => {
+    const found = products.find((p) => p.sku === code);
+    if (found) { add(found); notify("ok", `أُضيف: ${found.name}`); return; }
+    if (lines.some((l) => l.barcode === code)) return;
+    setLines((ls) => [...ls, { key: seq, productId: null, name: "", qty: "1", price: "", barcode: code }]);
+    setSeq((n) => n + 1);
+    notify("ok", "صنف جديد: اكتب اسمه وسعره مرة واحدة، وفي المرة القادمة يُعرف وحده.");
+  };
+  async function startScan() {
+    if (isNativeApp()) {
+      try { const code = await scanNative(); if (code) onCode(code); } catch (e) { notify("err", errText(e)); }
+    } else if (browserCanScan()) setWebScan(true);
+    else setManualCode("");
+  }
   const edit = (key: number, patch: Partial<DraftLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const step = (key: number, d: number) => setLines((ls) => ls.map((l) => {
     if (l.key !== key) return l;
@@ -131,7 +148,7 @@ export function TradeScreen({ ctx, notify, kind, onDone }: Props & { kind: "sale
   let cart: CartLine[] = [];
   let parseError = "";
   try {
-    cart = lines.map((l) => ({ productId: l.productId, name: l.name, qtyMilli: parseMinor(l.qty || "0", 3), unitMinor: parseMinor(l.price || "0", ctx.decimals) }));
+    cart = lines.map((l) => ({ productId: l.productId, name: l.name, barcode: l.barcode ?? null, qtyMilli: parseMinor(l.qty || "0", 3), unitMinor: parseMinor(l.price || "0", ctx.decimals) }));
     total = cartTotal(cart);
   } catch (e) { parseError = errText(e); }
 
@@ -156,7 +173,17 @@ export function TradeScreen({ ctx, notify, kind, onDone }: Props & { kind: "sale
       <h2 className="text-2xl font-extrabold text-slate-900">{sales ? "بعت" : "اشتريت"}</h2>
 
       <div className="rounded-3xl bg-white p-4 shadow-sm">
-        <input className={input} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="اكتب اسم الصنف" />
+        <div className="flex gap-2">
+          <input className={input} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="اكتب اسم الصنف" />
+          <button onClick={() => void startScan()} className="shrink-0 rounded-2xl bg-slate-900 px-4 text-white" aria-label="مسح الباركود"><Camera className="h-6 w-6" /></button>
+        </div>
+        {manualCode !== null && (
+          <div className="mt-3 flex gap-2">
+            <input className={input} inputMode="numeric" autoFocus value={manualCode} onChange={(e) => setManualCode(e.target.value)} placeholder="الكاميرا غير متاحة هنا: اكتب رقم الباركود" />
+            <button onClick={() => { if (manualCode.trim()) onCode(manualCode.trim()); setManualCode(null); }} className="shrink-0 rounded-2xl bg-emerald-600 px-4 font-bold text-white">إضافة</button>
+          </div>
+        )}
+        {webScan && <WebScanner onCode={(c) => { setWebScan(false); onCode(c); }} onClose={() => setWebScan(false)} onError={(m) => { setWebScan(false); notify("err", m); setManualCode(""); }} />}
         <div className="mt-3 flex flex-wrap gap-2">
           {matches.map((p) => (
             <button key={p.id} onClick={() => add(p)} className="rounded-full bg-slate-100 px-4 py-2 text-base text-slate-800">
@@ -177,7 +204,8 @@ export function TradeScreen({ ctx, notify, kind, onDone }: Props & { kind: "sale
           {lines.map((l) => (
             <div key={l.key} className="rounded-3xl bg-white p-4 shadow-sm">
               <div className="flex items-center justify-between">
-                <span className="text-lg font-bold text-slate-900">{l.name}</span>
+                {l.productId ? <span className="text-lg font-bold text-slate-900">{l.name}</span>
+                  : <input className={`${input} me-2 ${l.name ? "" : "border-amber-400"}`} value={l.name} placeholder={l.barcode ? `اسم الصنف (${l.barcode})` : "اسم الصنف"} onChange={(e) => edit(l.key, { name: e.target.value })} />}
                 <button onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} className="p-2 text-slate-400" aria-label="حذف"><Trash2 className="h-5 w-5" /></button>
               </div>
               <div className="mt-2 grid grid-cols-2 gap-3">
@@ -322,6 +350,46 @@ export function DebtsScreen({ ctx, notify, onDone }: Props) {
           )}
         </div>
       )) : <p className="text-center text-slate-500">لا توجد ديون هنا.</p>}
+    </div>
+  );
+}
+
+/* ---------------- ماسح المتصفح ---------------- */
+type Detector = { detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>> };
+
+function WebScanner({ onCode, onClose, onError }: { onCode: (code: string) => void; onClose: () => void; onError: (msg: string) => void }) {
+  const video = useRef<HTMLVideoElement | null>(null);
+  const handlers = useRef({ onCode, onError });
+  useEffect(() => { handlers.current = { onCode, onError }; }, [onCode, onError]);
+  useEffect(() => {
+    let stream: MediaStream | null = null;
+    let stop = false;
+    (async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+        if (stop || !video.current) { stream.getTracks().forEach((t) => t.stop()); return; }
+        video.current.srcObject = stream;
+        await video.current.play();
+        const Ctor = (window as unknown as { BarcodeDetector: new () => Detector }).BarcodeDetector;
+        const detector = new Ctor();
+        while (!stop) {
+          const found = await detector.detect(video.current).catch(() => []);
+          const code = found.find((f) => f.rawValue)?.rawValue?.trim();
+          if (code) { handlers.current.onCode(code); return; }
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      } catch {
+        if (!stop) handlers.current.onError("تعذر فتح الكاميرا. اسمح للتطبيق باستخدامها، أو اكتب رقم الباركود.");
+      }
+    })();
+    return () => { stop = true; stream?.getTracks().forEach((t) => t.stop()); };
+  }, []);
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-black">
+      <video ref={video} className="h-full w-full object-cover" playsInline muted />
+      <div className="pointer-events-none absolute inset-x-10 top-1/3 h-40 rounded-3xl border-4 border-white/80" />
+      <button onClick={onClose} className="absolute top-5 left-5 rounded-full bg-white/90 p-3" aria-label="إغلاق"><X className="h-6 w-6" /></button>
+      <p className="absolute inset-x-0 bottom-10 text-center text-lg font-bold text-white">وجّه الكاميرا إلى الباركود</p>
     </div>
   );
 }

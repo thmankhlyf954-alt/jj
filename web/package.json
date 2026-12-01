@@ -13,6 +13,8 @@
   "keywords": [],
   "type": "module",
   "dependencies": {
+    "@capacitor-mlkit/barcode-scanning": "8.2.2",
+    "@capacitor/core": "8.6.3",
     "@supabase/supabase-js": "^2.119.2",
     "lucide-react": "^1.81.0",
     "next": "^16.4.6",

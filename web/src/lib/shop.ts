@@ -15,9 +15,9 @@ export type ShopContext = {
   cashboxId: string | null;
 };
 
-export type ShopProduct = { id: string; name: string; price_minor: string; cost_minor: string; track_stock: boolean; currency: string };
+export type ShopProduct = { id: string; sku: string; name: string; price_minor: string; cost_minor: string; track_stock: boolean; currency: string };
 export type ShopContact = { id: string; name: string; kind: "customer" | "supplier" | "both"; phone: string | null; currency: string };
-export type CartLine = { productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint };
+export type CartLine = { productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; barcode?: string | null };
 export type Balance = { contactId: string; name: string; phone: string | null; side: "receivable" | "payable"; amount: bigint };
 
 export function todayISO(now = new Date()): string {
@@ -72,7 +72,7 @@ export async function createShop(sb: SupabaseClient, name: string, currency: str
 }
 
 export async function listProducts(sb: SupabaseClient, ctx: ShopContext): Promise<ShopProduct[]> {
-  const { data, error } = await sb.from("v_products_safe").select("id, name, price_minor, cost_minor, track_stock, currency")
+  const { data, error } = await sb.from("v_products_safe").select("id, sku, name, price_minor, cost_minor, track_stock, currency")
     .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).order("name");
   if (error) fail("تعذر تحميل الأصناف", error.message);
   return (data ?? []) as ShopProduct[];
@@ -116,8 +116,23 @@ export async function recordTrade(
   if (!ctx.branchId) fail("لا يوجد فرع للمحل");
 
   const resolved: Array<{ productId: string; line: CartLine }> = [];
+  if (active.some((l) => !l.productId && !l.name.trim())) fail("اكتب اسم كل صنف جديد");
   for (const l of active) {
     if (l.productId) { resolved.push({ productId: l.productId, line: l }); continue; }
+    if (l.barcode) {
+      // A new item scanned by barcode keeps the barcode as its code, so the next scan finds it.
+      const { data: made, error: me } = await sb.from("products").insert({
+        org_id: ctx.orgId, sku: l.barcode, name: l.name.trim(), currency: ctx.currency,
+        price_minor: kind === "sales" ? l.unitMinor.toString() : "0",
+        cost_minor: kind === "purchase" ? l.unitMinor.toString() : "0",
+        track_stock: kind === "purchase",
+      }).select("id").single();
+      if (made) { resolved.push({ productId: made.id as string, line: l }); continue; }
+      const { data: existing } = await sb.from("v_products_safe").select("id").eq("org_id", ctx.orgId).eq("sku", l.barcode).maybeSingle();
+      if (!existing) fail(`تعذر حفظ الصنف «${l.name.trim()}»`, me?.message);
+      resolved.push({ productId: existing.id as string, line: l });
+      continue;
+    }
     const { data, error } = await sb.rpc("upsert_quick_product", {
       p_org: ctx.orgId, p_name: l.name.trim(), p_currency: ctx.currency,
       p_price_minor: kind === "sales" ? l.unitMinor.toString() : "0",
