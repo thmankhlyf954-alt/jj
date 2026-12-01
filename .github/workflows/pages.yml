@@ -3,14 +3,13 @@ name: Deploy Sama Business to GitHub Pages
 on:
   # Manual deployment stays available for release control.
   workflow_dispatch:
-  # Publish the explicitly scoped visual-only layer after it reaches main.
+  # Publish the web app whenever it changes on main.
   # Database/schema-only changes do not trigger this workflow.
   push:
     branches:
       - main
     paths:
-      - "web/src/app/layout.tsx"
-      - "web/src/app/sama-simple-experience.css"
+      - "web/**"
 
 permissions:
   contents: read

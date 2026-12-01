@@ -43,6 +43,8 @@ export function Sidebar({ entries, activeId, onSelect, collapsed, onToggle, plan
       <div className="p-brand">{collapsed ? <SamaLogo size={40} /> : <SamaLogo size={42} withText textTone="light" />}</div>
       <nav className="p-side-nav" aria-label={tr("التنقل الرئيسي", "Main navigation")}>
         {group("main").map(item)}
+        {group("accounts").length > 0 && <div className="p-side-section">{tr("المحاسبة", "Accounting")}</div>}
+        {group("accounts").map(item)}
         {group("manage").length > 0 && <div className="p-side-section">{tr("الإدارة", "Management")}</div>}
         {group("manage").map(item)}
         <div className="p-side-section">{tr("النظام", "System")}</div>
