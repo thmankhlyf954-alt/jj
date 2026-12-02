@@ -33,7 +33,9 @@ declare
 begin
   if v_uid is null then raise exception 'forbidden' using errcode = '42501'; end if;
   if p_message is null or length(btrim(p_message)) = 0 then return false; end if;
-  -- At most 30 reports per user per hour: a crash loop cannot fill the table.
+  -- At most 30 reports per user per hour: a crash loop cannot fill the table. The lock makes
+  -- parallel calls of one user count one after the other, so the limit holds under concurrency.
+  perform pg_advisory_xact_lock(hashtextextended(v_uid::text || ':client_errors', 62));
   if (select count(*) from public.client_errors where user_id = v_uid and at > now() - interval '1 hour') >= 30 then
     return false;
   end if;
