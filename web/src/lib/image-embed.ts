@@ -38,7 +38,7 @@ export function prepareImageModel(): Promise<Model> {
       loading = null;
       const offline = typeof navigator !== "undefined" && navigator.onLine === false;
       throw new Error(offline
-        ? "نموذج التعرّف غير محفوظ على هذا الجهاز بعد. افتح التطبيق مرة واحدة مع الإنترنت ثم أعد المحاولة."
+        ? "نموذج التعرّف غير محفوظ على هذا الجهاز بعد. استخدم التعرّف بالصورة مرة واحدة مع الإنترنت، فيُحفظ ويعمل بعدها دونه."
         : `تعذر تشغيل نموذج التعرّف بالصورة: ${e instanceof Error ? e.message : String(e)}`);
     });
   }

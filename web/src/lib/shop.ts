@@ -692,26 +692,42 @@ export function unitName(id: string | null | undefined): string {
  * valueMinor: the stock's carrying value from the purchases actually recorded (moving average,
  * the dashboard's formula), null on a database without 0061, where the card cost is the estimate.
  */
-export type StockItem = ShopProduct & { qtyMilli: bigint; valueMinor: bigint | null };
+export type StockItem = ShopProduct & {
+  qtyMilli: bigint; valueMinor: bigint | null;
+  /** The branch's own rows only (legacy rows without a branch are a separate bucket on the
+   *  server, see 0011): the base of the average cost used for a count surplus. */
+  ownQtyMilli: bigint; ownValueMinor: bigint | null;
+};
 
 type StockRow = { product_id: string; branch_id: string | null; qty_milli: string | null; value_minor?: string | null };
 
-/** Sums the rows of the shop's branch (and unassigned legacy rows) per product. */
-export function stockByProduct(rows: StockRow[], branchId: string): Map<string, { qty: bigint; value: bigint | null }> {
-  const out = new Map<string, { qty: bigint; value: bigint | null }>();
+type StockSum = { qty: bigint; value: bigint | null; ownQty: bigint; ownValue: bigint | null };
+
+/**
+ * Sums per product: qty/value = the shop's branch plus unassigned legacy rows (what the screen
+ * shows, as before); ownQty/ownValue = the branch's rows only (what the server averages).
+ */
+export function stockByProduct(rows: StockRow[], branchId: string): Map<string, StockSum> {
+  const out = new Map<string, StockSum>();
+  const add = (a: bigint | null, b: bigint | null) => (a === null || b === null ? null : a + b);
   for (const r of rows) {
     if (branchId && r.branch_id && r.branch_id !== branchId) continue;
-    const cur = out.get(r.product_id) ?? { qty: 0n, value: 0n as bigint | null };
+    const cur = out.get(r.product_id) ?? { qty: 0n, value: 0n, ownQty: 0n, ownValue: 0n };
+    const q = BigInt(String(r.qty_milli ?? "0"));
     const v = r.value_minor === undefined || r.value_minor === null ? null : BigInt(r.value_minor);
-    out.set(r.product_id, { qty: cur.qty + BigInt(String(r.qty_milli ?? "0")), value: cur.value === null || v === null ? null : cur.value + v });
+    const own = !branchId || r.branch_id === branchId;
+    out.set(r.product_id, {
+      qty: cur.qty + q, value: add(cur.value, v),
+      ownQty: own ? cur.ownQty + q : cur.ownQty, ownValue: own ? add(cur.ownValue, v) : cur.ownValue,
+    });
   }
   return out;
 }
 
-/** Average cost of one unit from the carrying value (half away from zero); null when unknown. */
-export function averageCost(item: Pick<StockItem, "qtyMilli" | "valueMinor">): bigint | null {
-  if (item.valueMinor === null || item.qtyMilli <= 0n) return null;
-  return roundDiv(item.valueMinor * 1000n, item.qtyMilli);
+/** Average cost of one unit in the branch itself (half away from zero); null when unknown or not positive. */
+export function averageCost(item: Pick<StockItem, "ownQtyMilli" | "ownValueMinor">): bigint | null {
+  if (item.ownValueMinor === null || item.ownQtyMilli <= 0n || item.ownValueMinor <= 0n) return null;
+  return roundDiv(item.ownValueMinor * 1000n, item.ownQtyMilli);
 }
 
 /** Products of the shop currency with the quantity on hand (and its value) in the shop's branch. */
@@ -730,7 +746,8 @@ export async function listInventory(sb: SupabaseClient, ctx: ShopContext): Promi
   const by = stockByProduct(rows ?? [], ctx.branchId);
   return products.map((p) => {
     const s = by.get(p.id);
-    return { ...p, qtyMilli: s?.qty ?? 0n, valueMinor: s ? s.value : valued.error ? null : 0n };
+    const none = valued.error ? null : 0n;
+    return { ...p, qtyMilli: s?.qty ?? 0n, valueMinor: s ? s.value : none, ownQtyMilli: s?.ownQty ?? 0n, ownValueMinor: s ? s.ownValue : none };
   });
 }
 
