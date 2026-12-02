@@ -1,12 +1,13 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Camera, Home, Minus, MoreHorizontal, Package, Phone, Plus, Printer, RefreshCw, RotateCcw, Share2, ShoppingCart,
+  Camera, Home, Minus, MoreHorizontal, Package, Phone, Plus, Printer, RefreshCw, RotateCcw, ScanSearch, Share2, ShoppingCart,
   Trash2, Truck, Users, Wallet, Wrench, X, Zap,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { useBarcodeScan } from "./BarcodeCamera";
+import { useImageMatch } from "./ImageMatch";
 import { CategoryChips, dateText, matchCategory } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { amountDueToday, type LinkedDebt } from "@/lib/linked-debt";
@@ -287,9 +288,17 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     if (loaded && pendingCode.current) { const c = pendingCode.current; pendingCode.current = null; onCodeRef.current(c); }
   }, [loaded]);
   const { scan, camera } = useBarcodeScan((m) => { notify("err", m); setManualCode(""); });
+  // Recognising an item by photo (sales only): suggests items, the seller taps one to add it.
+  const [photoHint, setPhotoHint] = useState(false);
+  const imageMatch = useImageMatch({
+    ctx, notify, products, priceOf,
+    onPick: (p) => { add(p); setPhotoHint(false); notify("ok", tr(`أُضيف ${p.name}`, `Added ${p.name}`)); },
+  });
   async function startScan() {
     const code = await scan();
-    if (!code) return;
+    // Closed without a code: the item may have no barcode, so offer the photo instead.
+    if (!code) { if (sales) setPhotoHint(true); return; }
+    setPhotoHint(false);
     if (loadedRef.current) onCodeRef.current(code); else pendingCode.current = code;
   }
   const startScanRef = useRef(startScan);
@@ -358,7 +367,15 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       <div className="flex gap-2">
         <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={sales ? tr("ابحث عن صنف أو اكتب اسماً جديداً", "Search items or type a new name") : tr("اسم الصنف الذي اشتريته", "Name of the item you bought")} />
         <button onClick={() => void startScan()} className="btn btn-night !px-3" aria-label={tr("مسح الباركود بالكاميرا", "Scan barcode with camera")}><Camera className="h-5 w-5" /></button>
+        {sales && <button onClick={() => void imageMatch.start()} className="btn btn-soft !px-3" aria-label={tr("التعرّف على القطعة بالصورة", "Recognise item by photo")}><ScanSearch className="h-5 w-5" /></button>}
       </div>
+      {sales && photoHint && (
+        <button onClick={() => { setPhotoHint(false); void imageMatch.start(); }} className="tile mt-2 flex w-full min-w-0 items-center gap-2 p-3 text-start text-sm">
+          <ScanSearch className="h-5 w-5 shrink-0 text-[var(--p-royal,#1D4ED8)]" />
+          <span className="min-w-0 flex-1">{tr("لا يوجد باركود؟ تعرّف على القطعة بالصورة", "No barcode? Recognise the item by photo")}</span>
+        </button>
+      )}
+      {imageMatch.view}
       {manualCode !== null && (
         <div className="mt-2 flex gap-2">
           <input className="field num" inputMode="numeric" autoFocus value={manualCode} onChange={(e) => setManualCode(e.target.value)} placeholder={tr("الكاميرا غير متاحة هنا: اكتب رقم الباركود", "Camera unavailable here: type the barcode number")} />

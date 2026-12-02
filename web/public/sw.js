@@ -1,4 +1,4 @@
-const CACHE_NAME = "sama-static-v2";
+const CACHE_NAME = "sama-static-v3";
 const scopePath = new URL(self.registration.scope).pathname;
 const BASE_PATH = scopePath.endsWith("/") ? scopePath : `${scopePath}/`;
 const assetUrl = (path) => {
@@ -8,6 +8,8 @@ const assetUrl = (path) => {
 const STATIC_ASSETS = [assetUrl("offline.html"), assetUrl("icons/sama-icon.svg")];
 const NEXT_STATIC_PREFIX = assetUrl("_next/static/");
 const ICONS_PREFIX = assetUrl("icons/");
+// The on-device image model (~14 MB): kept once, so recognising by photo works offline.
+const MODELS_PREFIX = assetUrl("models/");
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)));
@@ -39,7 +41,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith(NEXT_STATIC_PREFIX) || url.pathname.startsWith(ICONS_PREFIX)) {
+  if (url.pathname.startsWith(NEXT_STATIC_PREFIX) || url.pathname.startsWith(ICONS_PREFIX) || url.pathname.startsWith(MODELS_PREFIX)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
       const cached = await cache.match(request);

@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { qtyText } from "@/lib/share";
 import { useBarcodeScan } from "./BarcodeCamera";
+import { ItemPhotos } from "./ImageMatch";
 import {
   categoriesOf, listInventory, recordOpeningStock, recordStockCount, saveProduct, UNITS,
   type ShopContext, type StockItem,
@@ -106,15 +107,15 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
       ) : <p className="py-6 text-center text-[var(--muted)]">{tr("جارِ التحميل…", "Loading…")}</p>}
 
       {editing && (
-        <ProductSheet ctx={ctx} notify={notify} item={editing === "new" ? null : editing} barcode={newBarcode} cats={cats}
+        <ProductSheet ctx={ctx} notify={notify} item={editing === "new" ? null : editing} barcode={newBarcode} cats={cats} nameOf={(id) => items.find((i) => i.id === id)?.name}
           onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); onDone(); }} />
       )}
     </div>
   );
 }
 
-function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
-  ctx: ShopContext; notify: Notify; item: StockItem | null; barcode: string; cats: string[]; onClose: () => void; onSaved: () => void;
+function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSaved }: {
+  ctx: ShopContext; notify: Notify; item: StockItem | null; barcode: string; cats: string[]; nameOf: (id: string) => string | undefined; onClose: () => void; onSaved: () => void;
 }) {
   const tr = useTr();
   const lang = useLang();
@@ -257,6 +258,8 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
             </div>
           )}
         </div>
+        {item ? <ItemPhotos ctx={ctx} notify={notify} productId={item.id} nameOf={nameOf} />
+          : <p className="text-xs text-[var(--muted)]">{tr("للتعرّف على القطعة بالصورة: احفظ الصنف، ثم افتحه واضغط «صوّر القطعة».", "To recognise this item by photo: save it, then open it and tap “Photograph”.")}</p>}
         <button onClick={() => void save()} disabled={busy || !name.trim()} className="btn btn-primary w-full !min-h-12 text-base">{busy ? tr("جارِ الحفظ…", "Saving…") : tr("حفظ", "Save")}</button>
       </div>
     </Sheet>
