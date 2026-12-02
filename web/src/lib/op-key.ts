@@ -27,7 +27,9 @@ function defaultStore(): KeyStore {
   return memoryStore;
 }
 
-const MAX_AGE_MS = 7 * 86_400_000;
+// A pending key only covers a prompt retry of the same submission. Longer windows risk a later,
+// genuine identical operation being answered with the earlier result.
+export const MAX_AGE_MS = 15 * 60_000;
 const PREFIX = "sama-op:";
 
 /** Deterministic JSON: object keys sorted, bigint as decimal strings. */
@@ -58,19 +60,38 @@ type Pending = { fp: string; key: string; date: string; at: number };
 export function operationKey(
   scope: string, payload: unknown, prefix: string, today: string,
   store: KeyStore = defaultStore(), now = Date.now(),
-): { key: string; date: string } {
+): { key: string; date: string; reused: boolean } {
   const fp = canonical(payload);
   const slot = PREFIX + scope;
   try {
     const raw = store.getItem(slot);
     const p = raw ? (JSON.parse(raw) as Pending) : null;
     if (p && p.fp === fp && typeof p.key === "string" && typeof p.date === "string" && now - p.at < MAX_AGE_MS) {
-      return { key: p.key, date: p.date };
+      return { key: p.key, date: p.date, reused: true };
     }
   } catch { /* corrupt entry: start over */ }
   const next: Pending = { fp, key: `${prefix}-${randomId()}`, date: today, at: now };
   try { store.setItem(slot, JSON.stringify(next)); } catch { /* best effort */ }
-  return { key: next.key, date: next.date };
+  return { key: next.key, date: next.date, reused: false };
+}
+
+/** Pending (unconfirmed) operations whose scope starts with the given prefix. */
+export function pendingOperations(scopePrefix: string, store: KeyStore = defaultStore(), now = Date.now()): Array<{ scope: string; key: string }> {
+  const out: Array<{ scope: string; key: string }> = [];
+  try {
+    const ls = store as KeyStore & { length?: number; key?: (i: number) => string | null };
+    const keys: string[] = [];
+    if (typeof ls.length === "number" && typeof ls.key === "function") {
+      for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (k) keys.push(k); }
+    } else if (store === memoryStore) keys.push(...memory.keys());
+    for (const k of keys) {
+      if (!k.startsWith(PREFIX + scopePrefix)) continue;
+      const p = JSON.parse(store.getItem(k) ?? "null") as Pending | null;
+      if (p && typeof p.key === "string" && now - p.at < MAX_AGE_MS) out.push({ scope: k.slice(PREFIX.length), key: p.key });
+      else store.removeItem(k);
+    }
+  } catch { /* best effort */ }
+  return out;
 }
 
 /** Call after the server confirmed the operation, so the next identical operation is new. */

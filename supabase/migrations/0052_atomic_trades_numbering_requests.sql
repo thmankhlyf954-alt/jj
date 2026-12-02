@@ -42,7 +42,8 @@ begin
     do update set last_value = public.invoice_number_counters.last_value + 1
   returning last_value into v_n;
   loop
-    v_number := (case when p_kind = 'sales' then 'S' else 'P' end) || v_year::text || '-' || lpad(v_n::text, 6, '0');
+    v_number := (case when p_kind = 'sales' then 'S' else 'P' end) || v_year::text || '-'
+                || case when v_n < 1000000 then lpad(v_n::text, 6, '0') else v_n::text end;
     exit when not exists (
       select 1 from public.invoices where org_id = p_org and kind = p_kind and number = v_number
     );
@@ -142,28 +143,13 @@ begin
          else array['owner','admin','accountant']::public.member_role[] end) then
     raise exception 'forbidden' using errcode = '42501';
   end if;
-  if p_key is null or length(btrim(p_key)) not between 8 and 150 then
+  if p_key is null or length(btrim(p_key)) not between 8 and 140 then
     raise exception 'invalid idempotency key' using errcode = '22023';
   end if;
   if p_paid_minor is null or p_paid_minor !~ '^(0|[1-9][0-9]{0,17})$' then
     raise exception 'invalid paid amount' using errcode = '22023';
   end if;
   v_paid := p_paid_minor::bigint;
-  if not exists (select 1 from public.branches where id = p_branch and org_id = p_org) then
-    raise exception 'branch does not belong to this organization' using errcode = '22023';
-  end if;
-  if v_paid > 0 and not exists (
-    select 1 from public.cashboxes
-    where id = p_cashbox and org_id = p_org and currency = v_currency
-      and (branch_id is null or branch_id = p_branch)
-  ) then
-    raise exception 'cashbox must belong to this organization, branch and currency' using errcode = '22023';
-  end if;
-  if p_contact is not null and not exists (
-    select 1 from public.contacts where id = p_contact and org_id = p_org
-  ) then
-    raise exception 'contact does not belong to this organization' using errcode = '22023';
-  end if;
   if p_lines is null or jsonb_typeof(p_lines) <> 'array'
      or jsonb_array_length(p_lines) not between 1 and 500 then
     raise exception 'between 1 and 500 lines are required' using errcode = '22023';
@@ -175,15 +161,6 @@ begin
      or coalesce(e->>'qty_milli', '') !~ '^[1-9][0-9]{0,15}$'
      or coalesce(e->>'unit_minor', '') !~ '^(0|[1-9][0-9]{0,17})$';
   if v_count > 0 then raise exception 'invalid line' using errcode = '22023'; end if;
-  if exists (
-    select 1 from jsonb_array_elements(p_lines) e
-    where not exists (
-      select 1 from public.products p where p.id = (e->>'product_id')::uuid and p.org_id = p_org
-    )
-  ) then
-    raise exception 'product does not belong to this organization' using errcode = '22023';
-  end if;
-
   -- Order-preserving fingerprint of everything that changes the money, stock or party effect.
   v_hash := extensions.digest(convert_to(jsonb_build_object(
     'op', 'shop_trade', 'kind', p_kind, 'branch', p_branch, 'contact', p_contact,
@@ -202,6 +179,33 @@ begin
     end if;
     return v_old.result || jsonb_build_object('replayed', true);
   end if;
+
+  -- Scope checks run after the replay lookup, so a genuine retry of a committed trade is answered
+  -- even if a cash box, product or contact changed since; new trades are fully validated.
+  if not exists (select 1 from public.branches where id = p_branch and org_id = p_org) then
+    raise exception 'branch does not belong to this organization' using errcode = '22023';
+  end if;
+  if v_paid > 0 and not exists (
+    select 1 from public.cashboxes
+    where id = p_cashbox and org_id = p_org and currency = v_currency
+      and (branch_id is null or branch_id = p_branch)
+  ) then
+    raise exception 'cashbox must belong to this organization, branch and currency' using errcode = '22023';
+  end if;
+  if p_contact is not null and not exists (
+    select 1 from public.contacts where id = p_contact and org_id = p_org
+  ) then
+    raise exception 'contact does not belong to this organization' using errcode = '22023';
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(p_lines) e
+    where not exists (
+      select 1 from public.products p where p.id = (e->>'product_id')::uuid and p.org_id = p_org
+    )
+  ) then
+    raise exception 'product does not belong to this organization' using errcode = '22023';
+  end if;
+
 
   v_number := public.next_invoice_number(p_org, p_kind, v_date);
   insert into public.invoices(org_id, branch_id, kind, number, contact_id, currency, issue_date,

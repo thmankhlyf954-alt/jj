@@ -31,10 +31,11 @@ test("different payload or expired entry starts a new operation", () => {
   const a = operationKey("exp:o", { amount: 5n }, "shop-exp", "2026-03-05", s, 0);
   const b = operationKey("exp:o", { amount: 6n }, "shop-exp", "2026-03-05", s, 1);
   assert.notEqual(a.key, b.key);
-  const c = operationKey("exp:o", { amount: 6n }, "shop-exp", "2026-03-05", s, 8 * 86_400_000);
-  assert.notEqual(b.key, c.key, "keys older than a week are not reused");
+  assert.equal(operationKey("exp:o", { amount: 6n }, "shop-exp", "2026-03-05", s, 2).reused, true);
   s.map.set("sama-op:bad", "{not json");
   assert.ok(operationKey("bad", {}, "p", "2026-01-01", s).key.startsWith("p-"), "corrupt entries are replaced");
+  const late = operationKey("late", { a: 1 }, "p", "2026-01-01", s, 0);
+  assert.notEqual(operationKey("late", { a: 1 }, "p", "2026-01-01", s, 16 * 60_000).key, late.key, "a pending key only covers a prompt retry (15 minutes)");
 });
 
 test("network errors are told apart from refusals", () => {
@@ -74,7 +75,7 @@ test("a sale is one atomic RPC and a retry after a lost response reuses the key"
   const lines = [{ productId: "p-1", name: "Sugar", qtyMilli: 2000n, unitMinor: 1000n }];
   await assert.rejects(recordTrade(sb, ctx, "sales", lines, 2000n, null), /لن تتكرر العملية/);
   const r = await recordTrade(sb, ctx, "sales", lines, 2000n, null);
-  assert.deepEqual(r, { invoiceId: "inv-1", number: "S2026-000001" });
+  assert.deepEqual(r, { invoiceId: "inv-1", number: "S2026-000001", replayed: false });
   assert.equal(calls.length, 2);
   assert.ok(calls.every((c) => c.fn === "record_shop_trade"), "no client-side invoice inserts");
   assert.equal(calls[0].args.p_key, calls[1].args.p_key, "same key on retry");
@@ -107,4 +108,20 @@ test("expenses and debt payments reuse their key on retry", async () => {
   await settleBalance(p.sb, ctx, bal, 400n);
   assert.equal(p.calls[0].args.p_key, p.calls[1].args.p_key);
   assert.equal(p.calls[0].args.p_date, p.calls[1].args.p_date);
+});
+
+test("a server refusal clears the key so the corrected retry is a new operation", async () => {
+  const { sb, calls } = fakeClient([{ error: "insufficient stock" }, "ok"]);
+  const lines = [{ productId: "p-7", name: "Oil", qtyMilli: 1000n, unitMinor: 900n }];
+  await assert.rejects(recordTrade(sb, ctx, "sales", lines, 900n, null), /insufficient stock/);
+  await recordTrade(sb, ctx, "sales", lines, 900n, null);
+  assert.notEqual(calls[0].args.p_key, calls[1].args.p_key, "refusal never committed: fresh key");
+});
+
+test("replayed results are reported, not presented as a new sale", async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const sb = { rpc: (_fn: string, args: Record<string, unknown>) => { calls.push(args); return Promise.resolve({ data: { invoice_id: "inv-9", number: "S2026-000009", replayed: true }, error: null }); } };
+  const r = await recordTrade(sb as unknown as Parameters<typeof recordTrade>[0], ctx, "sales", [{ productId: "p-8", name: "Tea", qtyMilli: 1000n, unitMinor: 600n }], 600n, null);
+  assert.equal(r.replayed, true);
+  assert.ok(String(calls[0].p_key).startsWith("shop-sale-"));
 });

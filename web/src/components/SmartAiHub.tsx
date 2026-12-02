@@ -1,6 +1,6 @@
 "use client";
+import { contextForBranch, recordTrade } from "@/lib/shop";
 import { operationKey, settleOperation } from "@/lib/op-key";
-import { reserveInvoiceNumber } from "@/lib/invoice-number";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, Send, ShieldCheck, Sparkles, TrendingUp, Users, Wand2, Zap } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -164,24 +164,9 @@ export function SmartAiHub({ mode, orgId, role, branches, accounts, currencies, 
               if (qe || !qp) throw new Error(qe?.message ?? "تعذر إنشاء الصنف");
               pid = (qp as { id: string }).id;
             }
-            const aiNumber = await reserveInvoiceNumber(supabase, orgId, "sales", todayISO());
-            const { data: inv, error: e1 } = await supabase.from("invoices").insert({
-              org_id: orgId, branch_id: br, kind: "sales", number: aiNumber,
-              party_name: parsed.party_name || null, currency: curr, issue_date: todayISO(),
-              status: "draft", total_minor: totalMinor.toString(), created_by: uid,
-            }).select("id").single();
-            if (e1 || !inv) throw new Error(e1?.message ?? "تعذر إنشاء الفاتورة");
-            const { error: e2 } = await supabase.from("invoice_lines").insert({
-              invoice_id: inv.id, org_id: orgId, product_id: pid,
-              qty_milli: qtyMilli.toString(), unit_minor: unitMinor.toString(), discount_bp: 0, tax_bp: 0,
-            });
-            if (e2) throw new Error(e2.message);
             const paidMinor = parsed.payment_mode === "credit" ? ZERO : (parsed.payment_mode === "partial" ? parseMinor(parsed.paid_amount || "0", d) : totalMinor);
-            const { error: e3 } = await supabase.rpc("post_sales_invoice_pro", {
-              p_invoice: inv.id, p_paid_minor: paidMinor.toString(),
-              p_contact_id: parsed.contact_id || null, p_due_date: null, p_key: `cmd-sale-${inv.id}`,
-            });
-            if (e3) throw new Error(e3.message);
+            const tctx = await contextForBranch(supabase, { orgId, userId: uid }, br, curr);
+            await recordTrade(supabase, tctx, "sales", [{ productId: pid, name: "", qtyMilli, unitMinor }], paidMinor, parsed.contact_id || null);
           }
           setBusy(false);
           setCmd("");

@@ -1,4 +1,5 @@
 "use client";
+import { cartTotal as shopCartTotal, contextForBranch, recordTrade } from "@/lib/shop";
 import { reserveInvoiceNumber } from "@/lib/invoice-number";
 import { operationKey, settleOperation } from "@/lib/op-key";
 import { type ChangeEvent, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
@@ -352,49 +353,50 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
       const d = decOf(curr);
       const tot = parseMinor(pendingOcr.total_amount || "0", d);
       setAiBusy(true);
-      const ocrNumber = await reserveInvoiceNumber(supabase, orgId, kind, pendingOcr.issue_date || todayISO());
-      const { data: inv, error: e1 } = await supabase.from("invoices").insert({
-        org_id: orgId, branch_id: br, kind,
-        number: ocrNumber,
-        party_name: pendingOcr.party_name || (kind === "sales" ? "زبون (مسح فاتورة)" : "مورد (مسح فاتورة)"),
-        currency: curr, issue_date: pendingOcr.issue_date || todayISO(),
-        status: "draft", total_minor: tot.toString(), created_by: uid,
-      }).select("id").single();
-      if (e1 || !inv) { setAiBusy(false); return notify("err", e1?.message ?? "تعذر إنشاء الفاتورة"); }
-
       const items = pendingOcr.items && pendingOcr.items.length > 0
         ? pendingOcr.items
         : [{ name: pendingOcr.summary_ar || (kind === "sales" ? "مبيعات فاتورة" : "مشتريات فاتورة"), qty: "1", unit_price: pendingOcr.total_amount }];
 
+      // Resolve every line to a product first, so nothing is written for a half-read invoice.
+      const resolved: Array<{ productId: string; qtyMilli: bigint; unitMinor: bigint }> = [];
       for (const it of items) {
         const up = parseMinor(it.unit_price || "0", d);
         const qm = parseMinor(it.qty || "1", 3);
-        const { data: qp } = await supabase.rpc("upsert_quick_product", {
+        const { data: qp, error: qe } = await supabase.rpc("upsert_quick_product", {
           p_org: orgId, p_name: it.name, p_currency: curr,
           p_price_minor: up.toString(), p_cost_minor: kind === "purchase" ? up.toString() : "0",
           p_track_stock: kind === "purchase",
         });
-        if (qp && (qp as { id?: string }).id) {
-          await supabase.from("invoice_lines").insert({
-            invoice_id: inv.id, org_id: orgId, product_id: (qp as { id: string }).id,
-            qty_milli: qm.toString(), unit_minor: up.toString(), discount_bp: 0, tax_bp: 0,
-          });
-        }
+        const pid = (qp as { id?: string } | null)?.id;
+        if (qe || !pid) { setAiBusy(false); return notify("err", `تعذر حفظ الصنف «${it.name}»: ${qe?.message ?? ""}`); }
+        resolved.push({ productId: pid, qtyMilli: qm, unitMinor: up });
       }
 
       if (autoPost && kind === "sales") {
-        const { error: pe } = await supabase.rpc("post_sales_invoice_pro", {
-          p_invoice: inv.id, p_paid_minor: tot.toString(), p_contact_id: null, p_due_date: null, p_key: `ocr-sale-${inv.id}`,
-        });
+        // Cash sale posted in one atomic, idempotent server call.
+        const tctx = await contextForBranch(supabase, { orgId, userId: uid }, br, curr);
+        const lines = resolved.map((r) => ({ productId: r.productId, name: "", qtyMilli: r.qtyMilli, unitMinor: r.unitMinor }));
+        const done = await recordTrade(supabase, tctx, "sales", lines, shopCartTotal(lines), null);
         setAiBusy(false);
-        if (pe) {
-          notify("err", `حُفظت كمسودة بيع لكن تعذر الترحيل الفوري: ${pe.message}`);
-        } else {
-          notify("ok", "تمت إضافة وترحيل الفاتورة كفاتورة بيع بنجاح بدقة BigInt 100% ✓");
-        }
+        notify("ok", done.replayed ? `الفاتورة ${done.number} سُجّلت من المحاولة السابقة ولم تتكرر ✓` : `تمت إضافة وترحيل فاتورة البيع ${done.number} ✓`);
       } else {
+        // Review flow: a numbered draft with its lines, posted later from the invoices screen.
+        const ocrNumber = await reserveInvoiceNumber(supabase, orgId, kind, pendingOcr.issue_date || todayISO());
+        const { data: inv, error: e1 } = await supabase.from("invoices").insert({
+          org_id: orgId, branch_id: br, kind,
+          number: ocrNumber,
+          party_name: pendingOcr.party_name || (kind === "sales" ? "زبون (مسح فاتورة)" : "مورد (مسح فاتورة)"),
+          currency: curr, issue_date: pendingOcr.issue_date || todayISO(),
+          status: "draft", total_minor: tot.toString(), created_by: uid,
+        }).select("id").single();
+        if (e1 || !inv) { setAiBusy(false); return notify("err", e1?.message ?? "تعذر إنشاء الفاتورة"); }
+        const { error: le } = await supabase.from("invoice_lines").insert(resolved.map((r) => ({
+          invoice_id: inv.id, org_id: orgId, product_id: r.productId,
+          qty_milli: r.qtyMilli.toString(), unit_minor: r.unitMinor.toString(), discount_bp: 0, tax_bp: 0,
+        })));
         setAiBusy(false);
-        notify("ok", kind === "sales" ? "تم حفظ الفاتورة كمسودة بيع بأصنافها — راجعها في تبويب «المبيعات» ✓" : "تم حفظ الفاتورة كمسودة شراء بأصنافها — راجعها في تبويب «المشتريات» ✓");
+        if (le) return notify("err", `حُفظت المسودة ${ocrNumber} دون أصنافها: ${le.message}`);
+        notify("ok", kind === "sales" ? `تم حفظ المسودة ${ocrNumber} بأصنافها — راجعها في «الفواتير التفصيلية» ✓` : `تم حفظ مسودة الشراء ${ocrNumber} بأصنافها — راجعها في «الفواتير التفصيلية» ✓`);
       }
       setPendingOcr(null);
       onReload();
@@ -414,7 +416,7 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
       setAiBusy(true);
       const op_ocr_exp = operationKey(`ocr-exp:${orgId}`, { br, curr, amt, date: pendingOcr.issue_date, party: pendingOcr.party_name, s: pendingOcr.summary_ar }, "ocr-exp", todayISO());
       const { error } = await supabase.rpc("post_smart_expense", {
-        p_org: orgId, p_branch: br, p_date: pendingOcr.issue_date || todayISO(),
+        p_org: orgId, p_branch: br, p_date: pendingOcr.issue_date || op_ocr_exp.date,
         p_currency: curr, p_amount_minor: amt.toString(),
         p_memo: `${pendingOcr.party_name ? pendingOcr.party_name + " — " : ""}${pendingOcr.summary_ar}`,
         p_key: op_ocr_exp.key,
@@ -468,29 +470,14 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
       const curr = saleCart[0].currency;
       const totalMinor = saleCart.reduce((s, it) => s + it.unit_minor * BigInt(it.qty), ZERO);
       setAiBusy(true);
-      const invNum = await reserveInvoiceNumber(supabase, orgId, "sales", todayISO());
-      const { data: inv, error: e1 } = await supabase.from("invoices").insert({
-        org_id: orgId, branch_id: br, kind: "sales", number: invNum,
-        party_name: saleParty.trim() || null, currency: curr,
-        issue_date: todayISO(), status: "draft", total_minor: totalMinor.toString(), created_by: uid,
-      }).select("id").single();
-      if (e1 || !inv) { setAiBusy(false); return notify("err", e1?.message ?? "تعذر إنشاء الفاتورة"); }
-
-      const { error: e2 } = await supabase.from("invoice_lines").insert(saleCart.map((it) => ({
-        invoice_id: inv.id, org_id: orgId, product_id: it.product_id,
-        qty_milli: (BigInt(it.qty) * BigInt(1000)).toString(),
-        unit_minor: it.unit_minor.toString(), discount_bp: 0, tax_bp: 0,
-      })));
-      if (e2) { setAiBusy(false); return notify("err", e2.message); }
-
-      const paidMinor = salePayMode === "credit" ? ZERO : totalMinor;
-      const { error: e3 } = await supabase.rpc("post_sales_invoice_pro", {
-        p_invoice: inv.id, p_paid_minor: paidMinor.toString(),
-        p_contact_id: null, p_due_date: null, p_key: `pos-bc-${inv.id}`,
-      });
+      if (salePayMode === "credit") { setAiBusy(false); return notify("err", "البيع الآجل يحتاج زبوناً مسجلاً: استخدم شاشة «المبيعات» واختر الزبون."); }
+      // One atomic, idempotent server call (number, invoice, lines, posting, cash).
+      const tctx = await contextForBranch(supabase, { orgId, userId: uid }, br, curr);
+      const done = await recordTrade(supabase, tctx, "sales", saleCart.map((it) => ({
+        productId: it.product_id, name: "", qtyMilli: BigInt(it.qty) * BigInt(1000), unitMinor: it.unit_minor,
+      })), totalMinor, null);
       setAiBusy(false);
-      if (e3) return notify("err", `تعذر ترحيل فاتورة البيع: ${e3.message}`);
-      notify("ok", `تم إصدار وترحيل فاتورة البيع ${invNum} عبر الباركود بدقة BigInt 100% ✓`);
+      notify("ok", done.replayed ? `الفاتورة ${done.number} سُجّلت من المحاولة السابقة ولم تتكرر ✓` : `تم إصدار وترحيل فاتورة البيع ${done.number} عبر الباركود ✓`);
       speakAr("تم إصدار فاتورة البيع بالباركود بنجاح");
       setSaleCart([]); setSaleParty(""); setSaleCode("");
       void loadProducts();
@@ -528,7 +515,7 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
         const amt = parseMinor(pendingCmd.amount ?? "0", d);
         const op_ai_exp = operationKey(`ai-exp:${orgId}`, { br, curr, amt, memo: pendingCmd.memo || pendingCmd.summary_ar }, "ai-exp", todayISO());
         const { error } = await supabase.rpc("post_smart_expense", {
-          p_org: orgId, p_branch: br, p_date: todayISO(), p_currency: curr,
+          p_org: orgId, p_branch: br, p_date: op_ai_exp.date, p_currency: curr,
           p_amount_minor: amt.toString(), p_memo: pendingCmd.memo || pendingCmd.summary_ar, p_key: op_ai_exp.key,
         });
         if (error) throw new Error(error.message);
@@ -538,7 +525,7 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
         const amt = parseMinor(pendingCmd.amount ?? "0", d);
         const op_ai_debt = operationKey(`ai-debt:${orgId}`, { br, curr, amt, party: pendingCmd.party_name, memo: pendingCmd.memo || pendingCmd.summary_ar }, "ai-debt", todayISO());
         const { error } = await supabase.rpc("post_smart_debt_in", {
-          p_org: orgId, p_branch: br, p_date: todayISO(), p_currency: curr,
+          p_org: orgId, p_branch: br, p_date: op_ai_debt.date, p_currency: curr,
           p_amount_minor: amt.toString(), p_party: pendingCmd.party_name || "دائن",
           p_memo: pendingCmd.memo || pendingCmd.summary_ar, p_key: op_ai_debt.key,
         });
@@ -556,7 +543,7 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
         const amt = parseMinor(pendingCmd.amount ?? "0", d);
         const op_ai_col = operationKey(`ai-col:${orgId}`, { br, contact: pendingCmd.contact_id, amt }, "ai-col", todayISO());
         const { error } = await supabase.rpc("post_debt_collection", {
-          p_org: orgId, p_branch: br, p_contact: pendingCmd.contact_id, p_date: todayISO(),
+          p_org: orgId, p_branch: br, p_contact: pendingCmd.contact_id, p_date: op_ai_col.date,
           p_amount_minor: amt.toString(), p_key: op_ai_col.key,
         });
         if (error) throw new Error(error.message);
@@ -578,23 +565,9 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
           if (qe || !qp) throw new Error(qe?.message ?? "تعذر إنشاء الصنف");
           pid = (qp as { id: string }).id;
         }
-        const aiNumber = await reserveInvoiceNumber(supabase, orgId, "sales", todayISO());
-        const { data: inv, error: e1 } = await supabase.from("invoices").insert({
-          org_id: orgId, branch_id: br, kind: "sales", number: aiNumber,
-          party_name: pendingCmd.party_name || null, currency: curr,
-          issue_date: todayISO(), status: "draft", total_minor: totalMinor.toString(), created_by: uid,
-        }).select("id").single();
-        if (e1 || !inv) throw new Error(e1?.message ?? "تعذر إنشاء الفاتورة");
-        await supabase.from("invoice_lines").insert({
-          invoice_id: inv.id, org_id: orgId, product_id: pid,
-          qty_milli: qtyMilli.toString(), unit_minor: unitMinor.toString(), discount_bp: 0, tax_bp: 0,
-        });
         const paidMinor = pendingCmd.payment_mode === "credit" ? ZERO : (pendingCmd.payment_mode === "partial" ? parseMinor(pendingCmd.paid_amount || "0", d) : totalMinor);
-        const { error: e3 } = await supabase.rpc("post_sales_invoice_pro", {
-          p_invoice: inv.id, p_paid_minor: paidMinor.toString(),
-          p_contact_id: pendingCmd.contact_id || null, p_due_date: null, p_key: `ai-sale-${inv.id}`,
-        });
-        if (e3) throw new Error(e3.message);
+        const tctx = await contextForBranch(supabase, { orgId, userId: uid }, br, curr);
+        await recordTrade(supabase, tctx, "sales", [{ productId: pid, name: "", qtyMilli, unitMinor }], paidMinor, pendingCmd.contact_id || null);
       }
       setAiBusy(false);
       notify("ok", `تم التنفيذ بنجاح بدقة BigInt 100%: ${pendingCmd.summary_ar} ✓`);

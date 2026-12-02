@@ -41,11 +41,11 @@ Production database: **not modified**. Migration 0052 is ready and tested; apply
 | Check | Command | Result |
 |-------|---------|--------|
 | Migrations on a clean database | 51 files applied in order on PostgreSQL 16 + Supabase auth shim | all applied |
-| pgTAP (all) | `supabase test db` equivalent (16 files) | 16/16 files, 451 assertions pass |
-| New pgTAP 016 | `016_atomic_trade_idempotency.test.sql` | 47/47: server numbers, replay without new invoice/entry/stock, key reuse refused, instalments, atomic rollback, branch/cash box/product/contact scope, cashier/viewer/foreign owner refused, RLS on requests, dashboard totals |
+| pgTAP (all) | `supabase test db` equivalent (16 files) | 16/16 files, 454 assertions pass |
+| New pgTAP 016 | `016_atomic_trade_idempotency.test.sql` | 50/50: numbering past 999,999, key length, server numbers, replay without new invoice/entry/stock, key reuse refused, instalments, atomic rollback, branch/cash box/product/contact scope, cashier/viewer/foreign owner refused, RLS on requests, dashboard totals |
 | Concurrency (real parallel sessions) | `DB_URL=… bash scripts/trade_concurrency_probe.sh` | same key ×8 ⇒ 1 created + 7 replays; 30 parallel sales ⇒ 31 invoices, numbers S2026-000001…000031 without gaps, stock exact, 0 unbalanced entries |
 | Tenant isolation probe | `bash scripts/isolation_probe.sh` | 0 failures |
-| Web unit tests | `node --test web/tests/*.test.ts` | 118/118 (new: op-key/retry 7, company/branch 3, dashboard server path 2) |
+| Web unit tests | `node --test web/tests/*.test.ts` | 120/120 (new: op-key/retry/refusal/replay 9, company/branch 3, dashboard server path 2) |
 | Core tests | `npm test` | 18/18 |
 | Types | `tsc --noEmit` (root and web) | clean |
 | RPC contract | `node scripts/check_rpc_contract.mjs` | every frontend RPC has a SQL definition |
@@ -54,12 +54,26 @@ Production database: **not modified**. Migration 0052 is ready and tested; apply
 
 The "lost response" test is reproduced at the database level (same key and data after the first commit) and in the client tests (network error, then retry: same key and date, one RPC call per attempt, no client-side writes).
 
+## 3b. Independent review and fixes
+
+A separate reviewer (who did not write the code) audited the diff and probed the local database. No critical findings; server-side tenant scope, roles, grants, atomicity and concurrency were confirmed. Findings and fixes:
+
+| Severity | Finding | Fix |
+|----------|---------|-----|
+| High | A pending key lived 7 days per shared scope: a later, genuine identical sale could be answered with the earlier result | Keys are scoped per user, live 15 minutes (prompt retries only), replays are shown as "already recorded as #N, not duplicated" (server `replayed` flag; `reused` for other operations), and on start the app checks unconfirmed trades with `get_operation_result` and reports the ones that committed |
+| Medium | After a server refusal the key and its date were kept | Keys are kept only for transport failures; any refusal clears them (refusals never commit) |
+| Medium | Numbers wrapped after 999,999 (`lpad` truncation) | 7+ digits after 999,999; pgTAP covers it |
+| Medium | Barcode POS, AI quick sale and OCR auto-post still used the old multi-call flow (POS also never sent a cash box, so it always failed) | All three now use `record_shop_trade` through the same keyed client path; credit POS sales point to the sales screen (a registered customer is required) |
+| Low | Some voice operations sent today's date on retry | They send the key's original date |
+| Low | Keys of 146–150 characters always failed downstream | Keys are limited to 140 characters up front |
+| Low | Scope checks ran before the replay lookup | The stored result is looked up first; new trades are still fully validated |
+
 ## 4. Not done in this phase (and why)
 
 - **Production**: migration 0052 not applied — requires explicit approval and a fresh backup. The web change must be deployed **after** 0052 is live, otherwise selling shows "database needs update 0052".
 - Staging (validation project) application of 0052 and of 0050/0051 verification: to be run with the `apply-migrations` workflow (`target=validation`).
 - Returns/credit notes, bank reconciliation, FIFO, landed costs, dated exchange rates with realized/unrealized differences and revaluation, configurable taxes and e-invoicing, offline outbox, full RLS matrix per role and table, Android device tests, a real restore drill: phases 2–9.
-- The advanced invoice screen still saves drafts in several calls (drafts are an explicit feature there); duplicates are prevented by the unique number and deterministic posting key.
+- The advanced invoice screen and the OCR review flow still save drafts in several calls (drafts are an explicit review feature there); duplicates are prevented by the unique number and the deterministic posting key, and every draft is visible and postable.
 
 ## 5. Score (rubric of the execution order)
 
@@ -69,7 +83,7 @@ The "lost response" test is reproduced at the database level (same key and data 
 | Operation integrity & dedup | 20 | 9 | 17 | atomic trade, server keys + fingerprints, stable client keys, concurrency probe; offline outbox missing |
 | Security & isolation | 15 | 11 | 12 | new RPCs tenant/role/branch checked and tested; full per-table role matrix not yet |
 | Data, migrations, backup | 10 | 5 | 6 | clean-DB migration run + pgTAP; staging/prod application and restore drill pending |
-| Code, tests, build, CI | 10 | 7 | 8 | +17 tests, concurrency probe in CI, deploy gated on CI |
+| Code, tests, build, CI | 10 | 7 | 8 | +22 tests, concurrency probe in CI, independent review, deploy gated on CI |
 | Inventory, currencies, taxes | 10 | 4 | 4 | unchanged in this phase |
 | UX, performance, devices | 5 | 4 | 4 | company/branch choice added; device tests pending |
 | Operations, subscriptions, deploy | 5 | 2 | 3 | deploy policy decided (after CI), Node unified |

@@ -227,6 +227,18 @@ select throws_ok($$select public.reserve_invoice_number('a5200000-0000-0000-0000
 select public.test_as('c5200000-0000-0000-0000-000000000004');
 select throws_ok($$select public.reserve_invoice_number('a5200000-0000-0000-0000-000000000001', 'sales', '2026-05-01')$$, '42501', null, 'numbers are tenant-scoped');
 
+-- 10b. Past 999,999 numbers keep growing (7 digits) instead of wrapping.
+reset role;
+update invoice_number_counters set last_value = 999999 where org_id = 'a5200000-0000-0000-0000-000000000001' and kind = 'sales' and year = 2026;
+select public.test_as('c5200000-0000-0000-0000-000000000001');
+select is(public.reserve_invoice_number('a5200000-0000-0000-0000-000000000001', 'sales', '2026-06-01'), 'S2026-1000000', 'numbering does not wrap after 999999');
+select is(public.reserve_invoice_number('a5200000-0000-0000-0000-000000000001', 'sales', '2026-06-01'), 'S2026-1000001', 'and keeps increasing');
+select throws_ok($$select public.record_shop_trade(
+  'a5200000-0000-0000-0000-000000000001', 'e5200000-0000-0000-0000-000000000001', 'sales', null, 'USD',
+  '[{"product_id":"f5200000-0000-0000-0000-000000000001","qty_milli":"1000","unit_minor":"1000"}]',
+  '1000', 'f5210000-0000-0000-0000-000000000001', repeat('k', 141), '2026-03-06')$$,
+  '22023', null, 'keys longer than 140 characters are refused up front');
+
 -- 11. Internal helpers are not callable from the API.
 select public.test_as('c5200000-0000-0000-0000-000000000001');
 select throws_ok($$select public.next_invoice_number('a5200000-0000-0000-0000-000000000001', 'sales', current_date)$$,

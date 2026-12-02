@@ -8,7 +8,7 @@ import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { localizeErrorText } from "@/lib/rpc-errors";
 import { withBasePath } from "@/lib/base-path";
 import type { Receipt } from "@/lib/share";
-import { createShop, loadContext, loadReceipt, loadToday, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
+import { createShop, loadContext, loadReceipt, loadToday, reconcilePendingTrades, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { parseMinor } from "@/lib/money";
 import { canManage, CodesSheet, StaffSheet, SubscriptionSheet, subscriptionLine } from "./ShopAdmin";
 import { InventoryScreen } from "./ShopInventory";
@@ -152,13 +152,20 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     setTodayBusy(false);
   }, [ctx, notify]);
   useEffect(() => { if (phase === "ready") void loadTodayFigures(); }, [phase, loadTodayFigures, todayKey]);
+  const changed = useCallback(() => setTodayKey((k) => k + 1), []);
+  // Sales/purchases sent before a restart or a dropped connection: tell the user which committed.
+  useEffect(() => {
+    if (phase !== "ready" || !ctx?.orgId) return;
+    void reconcilePendingTrades(supabase, ctx).then((nums) => {
+      if (nums.length) { notify("ok", tr(`عمليات سُجّلت رغم انقطاع الاتصال: ${nums.join("، ")}`, `Recorded despite the lost connection: ${nums.join(", ")}`)); changed(); }
+    }).catch(() => { /* offline: try next time */ });
+  }, [phase, ctx, notify, tr, changed]);
 
   const openReceipt = useCallback(async (id: string, fresh = false) => {
     if (!ctx) return;
     try { setReceipt({ data: await loadReceipt(supabase, ctx, id), fresh }); }
     catch (e) { notify("err", e instanceof Error ? e.message : tr("تعذر فتح الإيصال", "Could not open the receipt")); }
   }, [ctx, notify, tr]);
-  const changed = useCallback(() => setTodayKey((k) => k + 1), []);
 
   const fullAccess = !!ctx && ["owner", "admin", "accountant"].includes(ctx.role);
   const manager = !!ctx && canManage(ctx);
