@@ -231,13 +231,13 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
   }, [fullAccess, platformOwner, ctx]);
   const [scanPending, setScanPending] = useState(false);
+  const consumeScan = useCallback(() => setScanPending(false), []);
   const scanSell = useCallback(() => {
     if (ctx) recordUse(ctx.orgId, ctx.userId, "scan");
     setScanPending(true);
     setTab("sell");
     window.scrollTo({ top: 0 });
   }, [ctx]);
-  useEffect(() => { if (scanPending && tab === "sell") { const id = setTimeout(() => setScanPending(false), 0); return () => clearTimeout(id); } }, [scanPending, tab]);
   const [invoiceKind, setInvoiceKind] = useState<"sales" | "purchases">("sales");
   const openPro = useCallback((section: string) => {
     const map: Record<string, Tab> = { cash: "cash", reports: "reports", branches: "branches", settings: "company", home: "accounting" };
@@ -425,7 +425,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {tab === "home" && <Dashboard shortcuts={shortcuts} learned={learned} ctx={ctx} notify={notify} today={today} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
                 fullAccess={fullAccess} go={go} openReceipt={(id) => void openReceipt(id)} openPro={fullAccess ? openPro : null} userName={userName} reloadKey={todayKey} />}
               {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} />}
-              {tab === "sell" && <TradeScreen autoScan={scanPending} ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
+              {tab === "sell" && <TradeScreen autoScan={scanPending} onAutoScanned={consumeScan} ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
               {tab === "buy" && <TradeScreen ctx={ctx} notify={notify} kind="purchase" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
               {tab === "expense" && <ExpenseScreen ctx={ctx} notify={notify} onDone={changed} />}
               {tab === "debts" && <DebtsScreen ctx={ctx} notify={notify} onDone={changed} onStatement={(b) => setStatement({ id: b.contactId, name: b.name, phone: b.phone, side: b.side })} />}
