@@ -64,3 +64,38 @@ test("inventory and purchases are one section; a carton purchase is sent as exac
   ]);
   expect(trade.args.p_paid_minor).toBe("1000");
 });
+
+test("Back closes the open sheet, then returns to the dashboard instead of leaving the app", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await expect(page.locator("h1", { hasText: "بقالة سما" })).toBeVisible();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
+  await expect(page.getByRole("tab", { name: "شراء بضاعة" })).toBeVisible();
+  await page.getByText("مياه معدنية 500 مل").first().click(); // opens the item sheet
+  await expect(page.getByRole("dialog", { name: "تعديل صنف" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("dialog", { name: "تعديل صنف" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "شراء بضاعة" })).toBeVisible(); // still in the section
+  await page.goBack();
+  await expect(page.locator("h1", { hasText: "بقالة سما" })).toBeVisible(); // dashboard, app still open
+  expect(page.url()).toContain("127.0.0.1");
+});
+
+test("errors and confirmations show at the top, on screen, above any sheet", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
+  await page.getByRole("button", { name: "صنف جديد" }).click();
+  await page.getByPlaceholder("اسم الصنف").fill("شاي");
+  await page.getByRole("textbox", { name: /الكمية الموجودة/ }).fill("5").catch(async () => {
+    await page.getByText("الكمية الموجودة الآن").locator("..").locator("input").fill("5");
+  });
+  await page.getByRole("button", { name: "حفظ" }).click(); // no cost price -> refused
+  const alert = page.locator(".sama-toast");
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText("لم تتم العملية");
+  const box = await alert.boundingBox();
+  expect(box && box.y >= 0 && box.y < 120).toBeTruthy();
+});

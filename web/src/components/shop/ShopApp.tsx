@@ -2,8 +2,9 @@
 // Sama Business — Premium Edition. One responsive app for web and the Android (Capacitor) build:
 // navy sidebar on wide screens, bottom navigation with a prominent "add" button on phones.
 // All money operations still go through the same tested functions in lib/shop.ts.
+import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { KeyRound, LogOut, Settings as SettingsIcon, Sparkles } from "lucide-react";
+import { AlertTriangle, CheckCircle2, KeyRound, LogOut, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { localizeErrorText } from "@/lib/rpc-errors";
 import { withBasePath } from "@/lib/base-path";
@@ -159,7 +160,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [phase, setPhase] = useState<"loading" | "login" | "recovery" | "setup" | "chooseOrg" | "chooseBranch" | "ready">("loading");
   const [ctx, setCtx] = useState<ShopContext | null>(null);
   const [tab, setTab] = useState<Tab>("home");
-  const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string; at: number } | null>(null);
   const [todayKey, setTodayKey] = useState(0);
   const [today, setToday] = useState<TodayFigures | null>(null);
   const [todayBusy, setTodayBusy] = useState(false);
@@ -177,9 +178,11 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   useEffect(() => { if (readStore("sama-sidebar") === "collapsed") setCollapsed(true); }, []);
 
   const notify: Notify = useCallback((type, text) => {
-    setMsg({ type, text: type === "err" ? localizeErrorText(text) : text });
+    setMsg({ type, text: type === "err" ? localizeErrorText(text) : text, at: Date.now() });
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setMsg(null), type === "ok" ? 3000 : 9000);
+    // Success: short and quiet. Error: stays long enough to read, a short vibration draws the eye.
+    if (type === "err") { try { navigator.vibrate?.([40, 60, 40]); } catch { /* optional */ } }
+    timer.current = setTimeout(() => setMsg(null), type === "ok" ? 3200 : 10000);
   }, []);
 
   // Bumped by sign-out and by switching shop or branch: an older check still running is ignored.
@@ -336,6 +339,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
   }, [fullAccess, platformOwner, ctx]);
   // Scan & sell opens the camera where the seller is; the item shows in a half-screen sheet.
+  // Back from any section returns to the dashboard; only Back on the dashboard leaves the app.
+  useBackLayer(phase === "ready" && tab !== "home", () => setTab("home"));
   const [scanRequest, setScanRequest] = useState(0);
   const [pendingCode, setPendingCode] = useState<string | null>(null);
   // On the sale screen the scan adds to the invoice being built there instead.
@@ -399,10 +404,22 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     return <Shell><p className="pt-20 text-center text-[var(--p-red)]">{tr("التطبيق غير مربوط بقاعدة البيانات.", "The app is not connected to its database.")}</p></Shell>;
   }
 
+  // Always on top of every screen and sheet, below the phone's status bar (safe area), so it is
+  // never hidden behind the clock or at the bottom of a long page.
   const toast = msg && (
-    <div role="status" onClick={() => setMsg(null)}
-      className={`fixed inset-x-3 top-3 z-[70] mx-auto max-w-xl rounded-2xl px-4 py-3 text-[15px] font-semibold text-white shadow-lg ${msg.type === "ok" ? "bg-[var(--p-green)]" : "bg-[var(--p-red)]"}`}>
-      {msg.text}
+    <div key={msg.at} role={msg.type === "err" ? "alert" : "status"} aria-live={msg.type === "err" ? "assertive" : "polite"} onClick={() => setMsg(null)}
+      className="sama-toast fixed inset-x-3 z-[100] mx-auto flex max-w-xl items-start gap-3 rounded-2xl border bg-[var(--p-surface,#fff)] px-4 py-3 shadow-2xl"
+      style={{ top: "max(env(safe-area-inset-top), 12px)", borderColor: msg.type === "ok" ? "var(--p-green, #18B879)" : "var(--p-red, #E5484D)" }}>
+      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full text-white" style={{ background: msg.type === "ok" ? "var(--p-green, #18B879)" : "var(--p-red, #E5484D)" }}>
+        {msg.type === "ok" ? <CheckCircle2 className="h-5 w-5" /> : <AlertTriangle className="h-5 w-5" />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13px] font-bold" style={{ color: msg.type === "ok" ? "var(--p-green, #18B879)" : "var(--p-red, #E5484D)" }}>
+          {msg.type === "ok" ? tr("تمت العملية", "Done") : tr("لم تتم العملية", "Not done")}
+        </span>
+        <span className="block text-[15px] font-semibold leading-6 text-[var(--p-ink,#0F172A)]">{msg.text}</span>
+      </span>
+      <X className="mt-1 h-4 w-4 shrink-0 text-[var(--p-muted)]" aria-hidden />
     </div>
   );
 

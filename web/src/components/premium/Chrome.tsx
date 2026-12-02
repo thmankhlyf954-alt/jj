@@ -1,6 +1,7 @@
 "use client";
 // Premium chrome: navy sidebar (desktop), top bar, notifications, profile menu,
 // bottom navigation with the prominent "add" button (phones), and the add / more sheets.
+import { useBackLayer } from "@/lib/use-back-layer";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bell, ChevronsLeft, ChevronsRight, Home, LogOut, Menu, Moon, ScanLine, Search, Sun, X } from "lucide-react";
 import { Icon3D, SamaLogo, type Icon3DName, type Icon3DTone } from "./Icon3D";
@@ -219,6 +220,7 @@ export function BottomNav({ active, onHome, onSearch, onAdd, onNotes, onMore, no
 /* ---------------- Sheets ---------------- */
 export function PSheet({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const tr = useTr();
+  useBackLayer(true, onClose); // the phone's Back button closes the sheet
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
