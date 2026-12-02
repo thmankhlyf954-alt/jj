@@ -454,7 +454,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       </div>
 
       <BottomNav active={tab === "home" ? "home" : sheet === "more" ? "more" : "other"} onHome={() => go("home")} onSearch={() => setSearchOpen(true)}
-        onAdd={() => setSheet("add")} onNotes={() => setSheet("notes")} onMore={() => setSheet("more")} noteCount={notes.length} />
+        onAdd={() => { recordUse(ctx.orgId, ctx.userId, "scan"); scanSell(); }} onNotes={() => setSheet("notes")} onMore={() => setSheet("more")} noteCount={notes.length} />
 
       <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} ctx={ctx} notify={notify} fullAccess={fullAccess}
         onNavigate={go} onOpenReceipt={(id) => void openReceipt(id)} />

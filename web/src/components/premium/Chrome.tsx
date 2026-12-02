@@ -2,7 +2,7 @@
 // Premium chrome: navy sidebar (desktop), top bar, notifications, profile menu,
 // bottom navigation with the prominent "add" button (phones), and the add / more sheets.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bell, ChevronsLeft, ChevronsRight, Home, LogOut, Menu, Moon, Plus, Search, Sun, X } from "lucide-react";
+import { Bell, ChevronsLeft, ChevronsRight, Home, LogOut, Menu, Moon, Plus, ScanLine, Search, Sun, X } from "lucide-react";
 import { Icon3D, SamaLogo, type Icon3DName, type Icon3DTone } from "./Icon3D";
 import { useLang, useTr } from "./i18n";
 import type { NavEntry } from "./nav";
@@ -120,7 +120,7 @@ export function Topbar({ title, subtitle, onSearch, notes, userName, orgName, em
     <header className="p-topbar">
       {/* Phone: logo + avatar menu */}
       <div className="flex flex-1 items-center justify-between gap-3 lg:hidden">
-        <SamaLogo size={34} withText textTone={dark ? "light" : "dark"} />
+        <SamaLogo size={38} withText oneLine textTone={dark ? "light" : "dark"} />
         <div className="flex items-center gap-2">
           <button type="button" className="p-icon-btn !h-11 !w-11" onClick={onTheme} aria-label={dark ? tr("الوضع الفاتح", "Light mode") : tr("الوضع الليلي", "Dark mode")}>
             {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
@@ -200,8 +200,8 @@ export function BottomNav({ active, onHome, onSearch, onAdd, onNotes, onMore, no
         <button type="button" className="p-bn-item" onClick={onHome} aria-current={active === "home" ? "page" : undefined}><Home className="h-[22px] w-[22px]" />{tr("الرئيسية", "Home")}</button>
         <button type="button" className="p-bn-item" onClick={onSearch}><Search className="h-[22px] w-[22px]" />{tr("البحث", "Search")}</button>
         <div className="flex flex-col items-center">
-          <button type="button" className="p-fab" onClick={onAdd} aria-label={tr("إضافة عملية", "Add transaction")}><Plus className="h-8 w-8" strokeWidth={2.6} /></button>
-          <span className="p-fab-label">{tr("إضافة عملية", "Add")}</span>
+          <button type="button" className="p-fab" onClick={onAdd} aria-label={tr("بيع بالكاميرا", "Scan & sell")}><ScanLine className="h-8 w-8" strokeWidth={2.4} /></button>
+          <span className="p-fab-label">{tr("بيع بالكاميرا", "Scan & sell")}</span>
         </div>
         <button type="button" className="p-bn-item" onClick={onNotes}>
           <span className="relative"><Bell className="h-[22px] w-[22px]" />{noteCount > 0 && <span className="p-badge !-top-2 !h-[18px] !min-w-[18px] !text-[10px]">{noteCount}</span>}</span>
