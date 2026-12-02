@@ -201,7 +201,7 @@ export function BottomNav({ active, onHome, onSearch, onAdd, onNotes, onMore, no
         <button type="button" className="p-bn-item" onClick={onSearch}><Search className="h-[22px] w-[22px]" />{tr("البحث", "Search")}</button>
         <div className="flex flex-col items-center">
           <button type="button" className="p-fab" onClick={onAdd} aria-label={tr("بيع بالكاميرا", "Scan & sell")}><ScanLine className="h-8 w-8" strokeWidth={2.4} /></button>
-          <span className="p-fab-label">{tr("بيع بالكاميرا", "Scan & sell")}</span>
+          <button type="button" className="p-fab-label" onClick={onAdd} tabIndex={-1} aria-hidden="true">{tr("بيع بالكاميرا", "Scan & sell")}</button>
         </div>
         <button type="button" className="p-bn-item" onClick={onNotes}>
           <span className="relative"><Bell className="h-[22px] w-[22px]" />{noteCount > 0 && <span className="p-badge !-top-2 !h-[18px] !min-w-[18px] !text-[10px]">{noteCount}</span>}</span>

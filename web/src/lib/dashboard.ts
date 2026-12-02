@@ -2,6 +2,7 @@
 // views and calls existing read-only database functions. Money stays bigint minor units throughout.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { listBalances, type ShopContext } from "./shop.ts";
+import { sharedRead } from "./read-memo.ts";
 
 export type Period = "7d" | "30d" | "12m";
 export type DashLang = "ar" | "en";
@@ -266,8 +267,8 @@ export async function loadDashboard(sb: SupabaseClient, ctx: ShopContext, period
     loadSeries(sb, ctx, range),
     sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: range.from, p_to: range.to }),
     sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: range.prevFrom, p_to: range.prevTo }),
-    sb.rpc("get_executive_dashboard", { p_org: ctx.orgId, p_stagnant_days: 30 }),
-    listBalances(sb, ctx),
+    sharedRead(`exec:${ctx.orgId}`, () => sb.rpc("get_executive_dashboard", { p_org: ctx.orgId, p_stagnant_days: 30 })),
+    sharedRead(`balances:${ctx.orgId}:${ctx.currency}`, () => listBalances(sb, ctx)),
   ]);
   if (dash.error) fail("تعذر تحميل الأرقام", dash.error.message);
 

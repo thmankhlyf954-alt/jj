@@ -169,7 +169,7 @@ export function ReturnSheet({ ctx, notify, invoiceId, onClose, onDone }: {
             {preview && preview.tax > 0n && (
               <div className="flex justify-between"><span style={{ color: MUTED }}>{tr("منها ضريبة", "Of which tax")}</span><span className="num" dir="ltr">{m(preview.tax)}</span></div>
             )}
-            <div className="flex justify-between text-base font-bold"><span>{tr("قيمة المرتجع", "Return value")}</span><span><span className="num" dir="ltr">{m(preview?.total ?? 0n)}</span> <span className="text-xs opacity-70">{ctx.currency}</span></span></div>
+            <div className="flex justify-between text-base font-bold"><span>{tr("قيمة المرتجع", "Return value")}</span><span><span className="num" dir="ltr">{m(preview?.total ?? 0n)}</span> <span className="cur-code text-sm font-bold opacity-90">{ctx.currency}</span></span></div>
             {split.credit > 0n && <div className="flex justify-between font-semibold" style={{ color: GOLD_TEXT }}><span>{tr("يُخصم من دين الزبون", "Off the customer's debt")}</span><span className="num" dir="ltr">{m(split.credit)}</span></div>}
             {split.refund > 0n && <div className="flex justify-between font-semibold" style={{ color: GREEN }}><span>{tr("يُرَدّ نقداً من الصندوق", "Cash back from the till")}</span><span className="num" dir="ltr">{m(split.refund)}</span></div>}
           </div>

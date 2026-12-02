@@ -28,7 +28,7 @@ function Amount({ ctx, value, className = "", sign }: { ctx: ShopContext; value:
   return (
     <span className={`whitespace-nowrap ${className}`}>
       <span className="num">{sign && value !== 0n ? (sign === "+" ? "+" : "−") : ""}{money(ctx, value < 0n && sign ? -value : value)}</span>
-      <span className="ms-1 text-[0.5em] font-semibold opacity-60">{ctx.currency}</span>
+      <span className="cur-code ms-1.5 text-[0.68em] font-bold opacity-90">{ctx.currency}</span>
     </span>
   );
 }
@@ -164,14 +164,14 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
             <h1 className="mt-1 line-clamp-2 text-[32px] font-extrabold leading-[1.15] tracking-tight">{ctx.orgName}</h1>
             <div className="mt-4 grid grid-cols-3 gap-2">
               {[
-                { ar: "مبيعات اليوم", en: "Sales today", v: today?.salesToday, sub: today ? tr(`${today.salesCount} فاتورة`, `${today.salesCount} invoices`) : "" },
-                { ar: "في الصندوق", en: "Cash", v: today?.cash, sub: ctx.currency },
-                { ar: "لي عند الناس", en: "Owed to me", v: today?.owedToMe, sub: ctx.currency },
+                { ar: "مبيعات اليوم", en: "Sales today", v: today?.salesToday, sub: today ? tr(`${today.salesCount} فاتورة`, `${today.salesCount} invoices`) : "", cur: false },
+                { ar: "في الصندوق", en: "Cash", v: today?.cash, sub: ctx.currency, cur: true },
+                { ar: "لي عند الناس", en: "Owed to me", v: today?.owedToMe, sub: ctx.currency, cur: true },
               ].map((k) => (
                 <div key={k.ar} className="min-w-0 rounded-2xl bg-white/12 px-2.5 py-2 ring-1 ring-white/15">
                   <div className="truncate text-[11px] text-white/75">{tr(k.ar, k.en)}</div>
                   <div className="num truncate text-[17px] font-extrabold" dir="ltr">{k.v === undefined || k.v === null ? (todayBusy ? "…" : "—") : formatMinor(k.v, ctx.decimals)}</div>
-                  <div className="truncate text-[10.5px] text-white/65">{k.sub}</div>
+                  <div className={k.cur ? "cur-code truncate text-[13px] font-bold text-white/90" : "truncate text-[10.5px] text-white/65"}>{k.sub}</div>
                 </div>
               ))}
             </div>

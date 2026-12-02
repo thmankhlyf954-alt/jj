@@ -11,8 +11,13 @@ import { useTr } from "@/components/premium/i18n";
 type Detector = { detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>> };
 type DetectorClass = { new (opts?: { formats: string[] }): Detector; getSupportedFormats?: () => Promise<string[]> };
 
-// Full HD: a small barcode keeps enough pixels to be read from a comfortable distance.
+// Full HD for the phone's built-in detector: a small barcode keeps enough pixels from a comfortable
+// distance. The bundled ZXing decoder runs on the main thread, so it reads a 720p picture instead:
+// at 1080p every attempt blocked the screen and made weaker phones freeze.
 const CAMERA = { video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false } as const;
+const CAMERA_ZXING = { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false } as const;
+/** Pause between two reads: fast enough to feel instant, light enough to keep the screen smooth. */
+const READ_EVERY_MS = 90;
 // Only the codes shops use: fewer formats to try means a faster answer on every frame.
 const FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "code_93", "itf", "codabar", "qr_code", "data_matrix"];
 
@@ -59,12 +64,12 @@ function WebCamera({ onCode, onClose, onError }: { onCode: (code: string) => voi
           const supported = await Native.getSupportedFormats?.().catch(() => [] as string[]) ?? [];
           const formats = FORMATS.filter((f) => supported.includes(f));
           const detector = formats.length ? new Native({ formats }) : new Native();
-          // Read every animation frame: answers as soon as a code is in view.
+          // About ten reads a second (not every frame): as quick to answer, far lighter on the phone.
           const tick = async () => {
             if (stop) return;
             const found = await detector.detect(el).catch(() => []);
             const code = found.find((f) => f.rawValue?.trim())?.rawValue;
-            if (code) done(code); else requestAnimationFrame(() => void tick());
+            if (code) done(code); else window.setTimeout(() => requestAnimationFrame(() => void tick()), READ_EVERY_MS);
           };
           void tick();
           return;
@@ -76,8 +81,8 @@ function WebCamera({ onCode, onClose, onError }: { onCode: (code: string) => voi
             BarcodeFormat.CODE_128, BarcodeFormat.CODE_39, BarcodeFormat.ITF, BarcodeFormat.QR_CODE]],
           [DecodeHintType.TRY_HARDER, true],
         ]);
-        const reader = new BrowserMultiFormatReader(hints as never, { delayBetweenScanAttempts: 40, delayBetweenScanSuccess: 300 });
-        const controls = await reader.decodeFromConstraints(CAMERA, el, (result) => { if (result) done(result.getText()); });
+        const reader = new BrowserMultiFormatReader(hints as never, { delayBetweenScanAttempts: 150, delayBetweenScanSuccess: 300 });
+        const controls = await reader.decodeFromConstraints(CAMERA_ZXING, el, (result) => { if (result) done(result.getText()); });
         zxingStop = () => controls.stop();
         if (stop) { zxingStop(); return; }
         const src = el.srcObject instanceof MediaStream ? el.srcObject : null;

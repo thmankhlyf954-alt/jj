@@ -195,11 +195,11 @@ export function DualPrice({ ctx, minor, className = "", subClassName = "", inlin
   return (
     <span className={`whitespace-nowrap ${className}`}>
       <span className="num" dir="ltr">{formatMinor(minor, ctx.decimals)}</span>
-      {code && <span className="ms-1 text-[0.55em] font-medium opacity-70">{ctx.currency}</span>}
+      {code && <span className="cur-code ms-1.5 text-[0.72em] font-bold opacity-90">{ctx.currency}</span>}
       {dual.other && conv !== null && (
         <span className={`${inline ? "ms-2 inline" : "block"} text-xs font-medium text-[var(--p-muted)] ${subClassName}`}>
           <span className="num" dir="ltr">{formatMinor(conv, dual.otherDecimals)}</span>
-          <span className="ms-1 text-[0.85em]">{dual.other}</span>
+          <span className="cur-code ms-1 text-[1.1em] font-bold">{dual.other}</span>
         </span>
       )}
     </span>

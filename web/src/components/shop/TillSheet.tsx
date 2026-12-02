@@ -93,7 +93,7 @@ export function TillSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; 
             </p>
             {done.difference !== 0n && (
               <p className="text-2xl font-bold" style={{ color: done.difference < 0n ? RED : GREEN }}>
-                <span className="num" dir="ltr">{m(done.difference < 0n ? -done.difference : done.difference)}</span> <span className="text-sm opacity-70">{ctx.currency}</span>
+                <span className="num" dir="ltr">{m(done.difference < 0n ? -done.difference : done.difference)}</span> <span className="cur-code text-base font-bold opacity-90">{ctx.currency}</span>
               </p>
             )}
             <p className="text-sm" style={{ color: MUTED }}>{tr("بدأت وردية جديدة برصيد", "A new shift starts with")} <span className="num" dir="ltr">{m(done.counted)}</span> {ctx.currency}</p>
@@ -122,7 +122,7 @@ export function TillSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; 
             {!shift.groups.length && <p className="py-1 text-xs" style={{ color: MUTED }}>{tr("لا حركات نقدية في هذه الوردية.", "No cash movements this shift.")}</p>}
             <div className="mt-2 flex items-baseline justify-between border-t pt-2" style={{ borderColor: LINE }}>
               <span className="font-bold">{tr("المفروض في الصندوق", "Expected in the drawer")}</span>
-              <span className="text-xl font-bold"><span className="num" dir="ltr">{m(shift.expected)}</span> <span className="text-xs opacity-70">{ctx.currency}</span></span>
+              <span className="text-xl font-bold"><span className="num" dir="ltr">{m(shift.expected)}</span> <span className="cur-code text-sm font-bold opacity-90">{ctx.currency}</span></span>
             </div>
             <p className="mt-1 text-xs" style={{ color: MUTED }}>{tr("فواتير البيع في الوردية", "Sales this shift")}: <span className="num" dir="ltr">{shift.salesCount}</span></p>
             {totals && !totals.reconciles && <p className="mt-1 text-xs" style={{ color: RED }}>{tr("تحذير: الملخص لا يطابق الرصيد؛ حدّث الشاشة.", "Warning: the summary doesn't match the balance; refresh.")}</p>}

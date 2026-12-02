@@ -42,7 +42,7 @@ function Money({ ctx, value, className = "", style }: { ctx: ShopContext; value:
   return (
     <span className={`whitespace-nowrap ${className}`} style={style}>
       <span className="num" dir="ltr">{formatMinor(value, ctx.decimals)}</span>
-      <span className="ms-1 text-[0.6em] font-medium opacity-70">{ctx.currency}</span>
+      <span className="cur-code ms-1.5 text-[0.72em] font-bold opacity-90">{ctx.currency}</span>
     </span>
   );
 }
