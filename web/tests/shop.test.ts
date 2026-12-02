@@ -76,3 +76,16 @@ test("cartons are refused in a sale, for a new item, or as a fraction, before an
   ], 2000n, null), /عدداً صحيحاً/);
   assert.equal(calls.length, 0);
 });
+
+import { sessionRefused } from "../src/lib/shop.ts";
+
+test("only a refusal from the server signs out; a weak connection never does", () => {
+  assert.equal(sessionRefused({ name: "AuthSessionMissingError", status: 400 }), true);
+  assert.equal(sessionRefused({ name: "AuthApiError", status: 401 }), true);
+  assert.equal(sessionRefused({ name: "AuthApiError", status: 403 }), true);
+  assert.equal(sessionRefused({ name: "AuthRetryableFetchError", status: 0 }), false);
+  assert.equal(sessionRefused({ name: "AuthRetryableFetchError", status: 502 }), false);
+  assert.equal(sessionRefused({ name: "AuthApiError", status: 500 }), false);
+  assert.equal(sessionRefused({ name: "AuthApiError", status: 429 }), false);
+  assert.equal(sessionRefused({ name: "AuthUnknownError" }), false);
+});

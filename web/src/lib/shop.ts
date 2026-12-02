@@ -132,11 +132,22 @@ export async function contextForBranch(
   };
 }
 
+/** True when the server refused the sign-in itself (missing, expired beyond refresh, or revoked). */
+export function sessionRefused(e: { name?: string; status?: number }): boolean {
+  if (e.name === "AuthSessionMissingError") return true;
+  if (e.name === "AuthRetryableFetchError") return false;
+  const st = e.status ?? 0;
+  return st === 401 || st === 403 || (e.name === "AuthApiError" && st >= 400 && st < 500 && st !== 408 && st !== 429);
+}
+
 /** Loads the signed-in user's first organization with its branch, cashbox and currency. */
 export async function loadContext(
   sb: SupabaseClient, preferredOrgId?: string | null, preferredBranch?: (orgId: string) => string | null,
 ): Promise<ShopContext | null> {
-  const { data: u } = await sb.auth.getUser();
+  const { data: u, error: authError } = await sb.auth.getUser();
+  // Only a sign-in the server really refused means "signed out". A failed connection, a time-out
+  // or a server error is not a refusal: it is thrown, so an app already open keeps working.
+  if (authError && !sessionRefused(authError)) fail("تعذر الاتصال بالخادم", authError.message);
   const user = u.user;
   if (!user) return null;
   const { data: all, error } = await sb.from("memberships").select("org_id, role, organizations(name, base_currency, default_currency)")
