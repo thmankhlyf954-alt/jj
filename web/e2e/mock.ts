@@ -1,0 +1,67 @@
+// A fake Supabase for the browser tests: a signed-in owner of one shop with three items.
+import type { Page, Route } from "@playwright/test";
+
+export const ORG = "11111111-1111-1111-1111-111111111111";
+export const USER = "22222222-2222-2222-2222-222222222222";
+const BR = "33333333-3333-3333-3333-333333333333";
+const CB = "44444444-4444-4444-4444-444444444444";
+
+export const PRODUCTS = [
+  { id: "p1", org_id: ORG, sku: "6281001", name: "مياه معدنية 500 مل", price_minor: "75", cost_minor: "42", track_stock: true, currency: "USD", category: "مشروبات", unit: "unit", min_qty_milli: "24000", list_currency: null, list_price_minor: null, pack_size: 24, is_active: true },
+  { id: "p2", org_id: ORG, sku: "6281002", name: "صابون غار حلبي", price_minor: "150", cost_minor: "90", track_stock: true, currency: "USD", category: "منظفات", unit: "unit", min_qty_milli: null, list_currency: null, list_price_minor: null, pack_size: null, is_active: true },
+];
+
+export type Calls = Array<{ fn: string; args: Record<string, unknown> }>;
+
+function table(name: string, single: boolean): unknown {
+  const t: Record<string, unknown> = {
+    memberships: [{ org_id: ORG, role: "owner", organizations: { name: "بقالة سما", base_currency: "USD", default_currency: "USD" } }],
+    currencies: single ? { decimals: 2 } : [{ code: "USD", decimals: 2 }],
+    branches: [{ id: BR, name: "الرئيسي" }],
+    cashboxes: [{ id: CB, branch_id: BR, currency: "USD" }],
+    subscriptions: single ? { plan_code: "shop", period_end: "2099-01-01T00:00:00Z" } : [],
+    v_products_safe: PRODUCTS,
+    v_stock_on_hand: [{ product_id: "p1", qty_milli: "77000", branch_id: BR }],
+    v_stock_value_by_branch: [{ product_id: "p1", qty_milli: "77000", branch_id: BR, value_minor: "3500" }],
+    v_contacts_safe: [{ id: "s1", name: "مستودع الشام", kind: "supplier", phone: null, currency: "USD" }],
+  };
+  return t[name] ?? (single ? null : []);
+}
+
+/** Routes every Supabase request; returns the list of RPC calls made by the app. */
+export async function mockBackend(page: Page): Promise<Calls> {
+  const calls: Calls = [];
+  await page.route("https://mock.supabase.co/**", async (route: Route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname.startsWith("/auth/v1/user")) return route.fulfill({ json: { id: USER, email: "owner@sama.test", aud: "authenticated", role: "authenticated" } });
+    if (url.pathname.startsWith("/auth/v1/")) return route.fulfill({ json: {} });
+    if (url.pathname.startsWith("/rest/v1/rpc/")) {
+      const fn = url.pathname.split("/").pop() ?? "";
+      calls.push({ fn, args: JSON.parse(req.postData() || "{}") });
+      if (fn === "record_shop_trade") return route.fulfill({ json: { invoice_id: `inv-${calls.length}`, number: "S2026-000009", replayed: false } });
+      return route.fulfill({ json: null });
+    }
+    const single = (req.headers()["accept"] ?? "").includes("vnd.pgrst.object");
+    return route.fulfill({ json: table(url.pathname.split("/").pop() ?? "", single) });
+  });
+  const session = {
+    access_token: "x.eyJzdWIiOiIyMjIyMjIyMi0yMjIyLTIyMjItMjIyMi0yMjIyMjIyMjIyMjIiLCJleHAiOjQxMDI0NDQ4MDB9.x",
+    refresh_token: "r", expires_at: 4102444800, expires_in: 999999, token_type: "bearer", user: { id: USER, email: "owner@sama.test" },
+  };
+  await page.addInitScript((s) => {
+    if (!localStorage.getItem("sb-mock-auth-token")) localStorage.setItem("sb-mock-auth-token", JSON.stringify(s));
+  }, session);
+  return calls;
+}
+
+/** A camera that reads `code` (BarcodeDetector stand-in; the real camera is the phone's). */
+export async function fakeScanner(page: Page, code: string) {
+  await page.context().grantPermissions(["camera"]);
+  await page.addInitScript((c) => {
+    (window as unknown as { BarcodeDetector: unknown }).BarcodeDetector = class {
+      static async getSupportedFormats() { return ["ean_13"]; }
+      async detect() { await new Promise((r) => setTimeout(r, 200)); return [{ rawValue: c }]; }
+    };
+  }, code);
+}

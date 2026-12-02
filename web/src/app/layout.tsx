@@ -18,9 +18,13 @@ export const metadata: Metadata = {
   description: "نظام محاسبي وتجاري سحابي متعدد الشركات والعملات",
   manifest: withBasePath("/manifest.webmanifest", basePath),
   icons: {
-    icon: withBasePath("/icons/sama-icon.svg", basePath),
-    shortcut: withBasePath("/icons/sama-icon.svg", basePath),
-    apple: withBasePath("/icons/sama-icon.svg", basePath),
+    icon: [
+      { url: withBasePath("/icons/sama-icon.svg", basePath), type: "image/svg+xml" },
+      { url: withBasePath("/icons/sama-192.png", basePath), sizes: "192x192", type: "image/png" },
+    ],
+    shortcut: withBasePath("/icons/sama-192.png", basePath),
+    // iOS ignores SVG touch icons: a 180×180 PNG.
+    apple: { url: withBasePath("/icons/apple-touch-icon.png", basePath), sizes: "180x180" },
   },
   applicationName: "Sama Business",
   appleWebApp: { capable: true, title: "Sama Business", statusBarStyle: "default" },

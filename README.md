@@ -57,7 +57,9 @@ npm run dev
 - لا تعلن النسخة جاهزة للإنتاج قبل اجتياز بوابات خارطة التنفيذ في `docs/EXECUTION_ROADMAP.md`.
 
 راجع:
-- `docs/UPDATE_NOTES_2026-11-30.md` — سجل التغييرات والتحقق.
-- `docs/DATA_RECOVERY_AUDIT_2026-11-30.md` — فحص البيانات المؤرشفة وخطة الاستعادة.
-- `docs/ANDROID_APP_BUILD.md` — بناء APK وحدود الإصدار.
+- `docs/ARCHITECTURE.md` — البنية والقرارات وسجل التدقيق.
 - `docs/INVENTORY_COSTING_POLICY_AR.md` — سياسة تكلفة المخزون.
+- `docs/ENVIRONMENT.md` — البيئات والأسرار والنشر.
+- `docs/RECOVERY.md` — النسخ الاحتياطي والاستعادة والطوارئ.
+- `docs/ANDROID_APP_BUILD.md` — بناء APK والتوقيع والتحديث.
+- `docs/archive/` — مستندات تاريخية للرجوع فقط.
