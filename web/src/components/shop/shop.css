@@ -130,3 +130,8 @@
   .sama .print-area { position: absolute; inset: 0 auto auto 0; width: 72mm; box-shadow: none !important; }
   .sama .print-area::after { display: none; }
 }
+
+/* Phones: solid bottom bar instead of a live blur (smoother scrolling on weaker devices). */
+@media (hover: none) {
+  .sama .nav { backdrop-filter: none; }
+}

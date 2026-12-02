@@ -34,7 +34,7 @@ function Money({ ctx, value, className = "" }: { ctx: ShopContext; value: bigint
   return (
     <span className={`whitespace-nowrap ${className}`}>
       <span className="num">{fmt(ctx, value)}</span>
-      <span className="ms-1 text-[0.55em] font-medium opacity-70">{ctx.currency}</span>
+      <span className="cur-code ms-1.5 text-[0.72em] font-bold opacity-90">{ctx.currency}</span>
     </span>
   );
 }
@@ -213,12 +213,15 @@ type DraftLine = {
   alt?: { qty: string; price: string; cur?: FxCur };
 };
 
-export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, onAutoScanned }: Base & {
+export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, onAutoScanned, initialCode, onInitialCode }: Base & {
   kind: "sales" | "purchase"; onDone: () => void; openReceipt: (id: string, fresh?: boolean) => void;
   /** Open the camera scanner once, as soon as the screen mounts. */
   autoScan?: boolean;
   /** Called when the requested automatic scan has started (the request is consumed). */
   onAutoScanned?: () => void;
+  /** A barcode already read elsewhere (scan & sell) that is not a saved item yet. */
+  initialCode?: string | null;
+  onInitialCode?: () => void;
 }) {
   const tr = useTr();
   const dual = useDual(ctx);
@@ -284,13 +287,16 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     }]);
     setQuery("");
   };
+  const quietNext = useRef(false);
   const onCode = (code: string) => {
+    // A code handed over from scan & sell was already explained in its sheet: no pop-up again.
+    const quiet = quietNext.current; quietNext.current = false;
     const found = products.find((p) => p.sku === code);
     if (found) { add(found); notify("ok", tr(`أُضيف ${found.name}`, `Added ${found.name}`)); return; }
     if (lines.some((l) => l.barcode === code)) return;
     setLines((ls) => [...ls, { key: seq.current++, productId: null, name: "", qty: "1", price: "", barcode: code }]);
     setCheckout(true);
-    notify("ok", tr("صنف جديد. اكتب اسمه وسعره مرة واحدة، وفي المرة القادمة يُعرف وحده.", "New item. Enter its name and price once; next time it will be recognised automatically."));
+    if (!quiet) notify("ok", tr("صنف جديد. اكتب اسمه وسعره مرة واحدة، وفي المرة القادمة يُعرف وحده.", "New item. Enter its name and price once; next time it will be recognised automatically."));
   };
   // The native scanner resolves later: use the latest onCode so the item list loaded meanwhile is seen.
   const onCodeRef = useRef(onCode);
@@ -316,6 +322,12 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     setPhotoHint(false);
     if (loadedRef.current) onCodeRef.current(code); else pendingCode.current = code;
   }
+  useEffect(() => {
+    if (!initialCode) return;
+    onInitialCode?.();
+    quietNext.current = true;
+    if (loadedRef.current) onCodeRef.current(initialCode); else pendingCode.current = initialCode;
+  }, [initialCode, onInitialCode]);
   const startScanRef = useRef(startScan);
   useEffect(() => { startScanRef.current = startScan; });
   useEffect(() => {

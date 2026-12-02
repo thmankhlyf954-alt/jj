@@ -8,6 +8,7 @@ import { resolveBranchSelection } from "./branch-selection.ts";
 import { localizeErrorText } from "./rpc-errors.ts";
 import { parseCashShift, type CashShift } from "./till.ts";
 import { cartonLines } from "./pack.ts";
+import { sharedRead } from "./read-memo.ts";
 import { flushOutbox, makeOfflineSale, outboxKey, readOutbox, writeOutbox, type OutboxSale, type SendResult } from "./outbox.ts";
 import { parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
 import { parseReturnContext, previewReturn, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
@@ -433,8 +434,8 @@ export async function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<T
   const [sales, dash, balances, stock, products, summary] = await Promise.all([
     sb.from("v_invoices_safe").select("id, total_minor").eq("org_id", ctx.orgId).eq("kind", "sales").eq("status", "posted")
       .eq("currency", ctx.currency).eq("issue_date", day),
-    sb.rpc("get_executive_dashboard", { p_org: ctx.orgId, p_stagnant_days: 30 }),
-    listBalances(sb, ctx),
+    sharedRead(`exec:${ctx.orgId}`, () => sb.rpc("get_executive_dashboard", { p_org: ctx.orgId, p_stagnant_days: 30 })),
+    sharedRead(`balances:${ctx.orgId}:${ctx.currency}`, () => listBalances(sb, ctx)),
     sb.from("v_stock_on_hand").select("product_id, qty_milli").eq("org_id", ctx.orgId),
     sb.from("v_products_safe").select("id, name, track_stock").eq("org_id", ctx.orgId).eq("is_active", true),
     sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: day, p_to: day }),

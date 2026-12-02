@@ -368,3 +368,11 @@ html[data-theme="dark"] .premium select.field option { background: var(--p-surfa
 @media (min-width: 1280px) {
   .premium .p-content .mx-auto.max-w-3xl .grid.grid-cols-3 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+/* Phones and tablets: no live blur behind the sticky bars and sheets. Re-blurring the page on every
+   scroll frame is one of the heaviest things a phone's web view can do and made the app stutter. */
+@media (hover: none) {
+  .premium .p-topbar { background: var(--p-bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .premium .p-sheet-backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .premium .p-auth-hero .p-glass { backdrop-filter: none; }
+}

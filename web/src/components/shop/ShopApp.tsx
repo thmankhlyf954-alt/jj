@@ -12,6 +12,7 @@ import { createShop, loadContext, loadReceipt, loadToday, reconcilePendingTrades
 import { parseMinor } from "@/lib/money";
 import { canManage, CodesSheet, StaffSheet, SubscriptionSheet, subscriptionLine } from "./ShopAdmin";
 import { InventoryScreen } from "./ShopInventory";
+import { ScanSell } from "./ScanSell";
 import { ContactsScreen } from "./ContactsScreen";
 import { StatementSheet } from "./StatementSheet";
 import { ReturnSheet, canReturn } from "./ReturnSheet";
@@ -230,14 +231,19 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     setTab(t);
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
   }, [fullAccess, platformOwner, ctx]);
-  const [scanPending, setScanPending] = useState(false);
-  const consumeScan = useCallback(() => setScanPending(false), []);
+  // Scan & sell opens the camera where the seller is; the item shows in a half-screen sheet.
+  const [scanRequest, setScanRequest] = useState(0);
+  const [pendingCode, setPendingCode] = useState<string | null>(null);
   const scanSell = useCallback(() => {
     if (ctx) recordUse(ctx.orgId, ctx.userId, "scan");
-    setScanPending(true);
+    setScanRequest((n) => n + 1);
+  }, [ctx]);
+  const sellUnknown = useCallback((code: string) => {
+    setPendingCode(code);
     setTab("sell");
     window.scrollTo({ top: 0 });
-  }, [ctx]);
+  }, []);
+  const consumeCode = useCallback(() => setPendingCode(null), []);
   const [invoiceKind, setInvoiceKind] = useState<"sales" | "purchases">("sales");
   const openPro = useCallback((section: string) => {
     const map: Record<string, Tab> = { cash: "cash", reports: "reports", branches: "branches", settings: "company", home: "accounting" };
@@ -370,7 +376,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
           <div className="px-3 py-1 text-[12px] font-bold text-[var(--p-muted)]">{tr("تبديل الشركة", "Switch company")}</div>
           {ctx.orgs!.map((o) => (
             <MenuButton key={o.id} icon={<Sparkles className={`h-5 w-5 ${o.id === ctx.orgId ? "text-[var(--p-royal)]" : "text-[var(--p-muted)]"}`} />} onClick={() => { close(); if (o.id !== ctx.orgId) switchOrg(o.id); }}>
-              <span className="min-w-0 flex-1 truncate">{o.name} <span className="num text-xs text-[var(--p-muted)]">{o.currency}</span></span>
+              <span className="min-w-0 flex-1 truncate">{o.name} <span className="num text-sm font-bold text-[var(--p-muted)]">{o.currency}</span></span>
               {o.id === ctx.orgId && <span className="text-xs text-[var(--p-royal)]">✓</span>}
             </MenuButton>
           ))}
@@ -425,7 +431,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {tab === "home" && <Dashboard shortcuts={shortcuts} learned={learned} ctx={ctx} notify={notify} today={today} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
                 fullAccess={fullAccess} go={go} openReceipt={(id) => void openReceipt(id)} openPro={fullAccess ? openPro : null} userName={userName} reloadKey={todayKey} />}
               {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} />}
-              {tab === "sell" && <TradeScreen autoScan={scanPending} onAutoScanned={consumeScan} ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
+              {tab === "sell" && <TradeScreen initialCode={pendingCode} onInitialCode={consumeCode} ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
               {tab === "buy" && <TradeScreen ctx={ctx} notify={notify} kind="purchase" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
               {tab === "expense" && <ExpenseScreen ctx={ctx} notify={notify} onDone={changed} />}
               {tab === "debts" && <DebtsScreen ctx={ctx} notify={notify} onDone={changed} onStatement={(b) => setStatement({ id: b.contactId, name: b.name, phone: b.phone, side: b.side })} />}
@@ -456,6 +462,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       <BottomNav active={tab === "home" ? "home" : sheet === "more" ? "more" : "other"} onHome={() => go("home")} onSearch={() => setSearchOpen(true)}
         onAdd={() => { recordUse(ctx.orgId, ctx.userId, "scan"); scanSell(); }} onNotes={() => setSheet("notes")} onMore={() => setSheet("more")} noteCount={notes.length} />
 
+      <ScanSell ctx={ctx} request={scanRequest} notify={notify} onDone={changed} openReceipt={(id) => void openReceipt(id)} onUnknown={sellUnknown} />
       <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} ctx={ctx} notify={notify} fullAccess={fullAccess}
         onNavigate={go} onOpenReceipt={(id) => void openReceipt(id)} />
       {sheet === "add" && <AddSheet actions={actions} onClose={() => setSheet(null)} />}
