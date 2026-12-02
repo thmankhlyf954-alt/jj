@@ -23,3 +23,10 @@ backup-*/
 
 # The on-device image model (web/public/models/) is committed: built once by
 # scripts/build_image_model.py from the original MobileNetV2 weights, checked by SHA256SUMS.
+
+# TypeScript incremental build cache (machine-specific)
+*.tsbuildinfo
+
+# Playwright output
+web/test-results/
+web/playwright-report/

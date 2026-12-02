@@ -114,6 +114,14 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Use the Sama launcher icons
+        # Replaces Capacitor's default icon with the committed set (web/android-res, all densities,
+        # adaptive foreground + background colour).
+        working-directory: web
+        run: |
+          cp -r android-res/. android/app/src/main/res/
+          ls android/app/src/main/res/mipmap-xxxhdpi
+
       - name: Declare camera and microphone use
         working-directory: web
         run: |

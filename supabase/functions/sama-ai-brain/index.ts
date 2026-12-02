@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { bearerToken, cleanJson, geminiText, parseRequest, quotaAllowed } from "./helpers.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -11,9 +12,6 @@ const jsonRes = (body: unknown, status = 200) =>
     status,
     headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" },
   });
-
-const cleanJson = (s: string) =>
-  s.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
 
 async function callGeminiSafe(apiKey: string, payload: Record<string, unknown>) {
   const custom = Deno.env.get("GEMINI_MODEL")?.trim();
@@ -43,12 +41,7 @@ async function callGeminiSafe(apiKey: string, payload: Record<string, unknown>) 
       if (res.status >= 500 || res.status === 429) continue;
       throw new Error(lastErr);
     }
-    const parts = (data?.candidates?.[0]?.content?.parts ?? []) as Array<{ text?: string; thought?: boolean }>;
-    const text = parts
-      .filter((p) => !p.thought && typeof p.text === "string")
-      .map((p) => p.text ?? "")
-      .join("")
-      .trim();
+    const text = geminiText(data);
     if (!text) throw new Error("Empty Gemini response");
     return { text, model };
   }
@@ -60,8 +53,7 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return jsonRes({ error: "Method not allowed" }, 405);
 
   try {
-    const authHeader = req.headers.get("Authorization") ?? "";
-    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    const token = bearerToken(req.headers.get("Authorization"));
     if (!token) return jsonRes({ error: "Missing Authorization token" }, 401);
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
@@ -72,11 +64,9 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json().catch(() => null);
-    const orgId = String(body?.org_id ?? "").trim();
-    const mode = String(body?.mode ?? "").trim();
-    if (!orgId || !["command", "ocr", "cfo"].includes(mode)) {
-      return jsonRes({ error: "Invalid org_id or mode" }, 400);
-    }
+    const parsed = parseRequest(body);
+    if (!parsed) return jsonRes({ error: "Invalid org_id or mode" }, 400);
+    const { orgId, mode } = parsed;
 
     const sb = createClient(supabaseUrl, supabaseAnon, {
       global: { headers: { Authorization: `Bearer ${token}` } },
@@ -94,8 +84,7 @@ Deno.serve(async (req) => {
       p_mode: mode,
       p_model: Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite",
     });
-    if (qRes.error || !qRes.data || typeof qRes.data !== "object" ||
-        Array.isArray(qRes.data) || (qRes.data as Record<string, unknown>).allowed !== true) {
+    if (qRes.error || !quotaAllowed(qRes.data)) {
       return jsonRes({
         error: qRes.error ? `Quota check failed: ${qRes.error.message}` : "AI quota exceeded or quota response invalid",
       }, qRes.error ? 503 : 429);

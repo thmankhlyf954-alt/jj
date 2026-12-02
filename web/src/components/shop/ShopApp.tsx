@@ -11,6 +11,7 @@ import type { Receipt } from "@/lib/share";
 import { clearDeviceCaches, readSavedContext, readSavedToday, sameContext, saveContext, saveToday } from "@/lib/fast-start";
 import { isNetworkError } from "@/lib/op-key";
 import { checkForUpdate, type UpdateInfo } from "@/lib/app-update";
+import { installErrorReporting } from "@/lib/error-report";
 import { isNative, openExternal } from "@/lib/native-share";
 import { createShop, loadContext, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { parseMinor } from "@/lib/money";
@@ -243,6 +244,14 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     return () => sub.subscription.unsubscribe();
   }, [refresh]);
 
+  // Production error log (0062): unexpected errors of a signed-in session, once each.
+  useEffect(() => {
+    if (phase !== "ready" || !ctx?.orgId) return;
+    const org = ctx.orgId;
+    return installErrorReporting((r) => supabase.rpc("log_client_error", {
+      p_message: r.message, p_stack: r.stack, p_path: r.path, p_build: r.build, p_org: org,
+    }), process.env.NEXT_PUBLIC_APP_BUILD || null);
+  }, [phase, ctx?.orgId]);
   // Android app: a newer signed release on the download page (checked at most every 12 hours).
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   useEffect(() => {

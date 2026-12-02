@@ -4,5 +4,10 @@
   "webDir": "out",
   "server": {
     "androidScheme": "https"
+  },
+  "backgroundColor": "#F7F9FC",
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
   }
 }
