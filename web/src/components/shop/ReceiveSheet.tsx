@@ -1,0 +1,146 @@
+"use client";
+// استلام بضاعة سريع: شراء صنف واحد من شاشة المخزون، بالقطعة أو بالكرتونة.
+// يمر بنفس دالة الشراء المختبرة (record_shop_trade): قيد متوازن، تكلفة دقيقة، ومنع التكرار.
+import { useEffect, useMemo, useState } from "react";
+import { supabase } from "@/lib/supabase";
+import { formatMinor, parseMinor } from "@/lib/money";
+import { qtyText } from "@/lib/share";
+import { cartonLines, isPack } from "@/lib/pack";
+import { addContact, cartTotal, listContacts, recordTrade, type ShopContact, type ShopContext, type StockItem } from "@/lib/shop";
+import { Sheet, type Notify } from "./ShopScreens";
+import { cartonsText, unitText } from "./ShopBits";
+import { useLang, useTr } from "@/components/premium/i18n";
+import { DualPrice, FxHint, useDual } from "@/components/premium/fx";
+
+const BUYERS = ["owner", "admin", "accountant"];
+export const canReceive = (ctx: ShopContext, item: StockItem) => BUYERS.includes(ctx.role) && item.track_stock;
+
+export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }: {
+  ctx: ShopContext; notify: Notify; item: StockItem; onClose: () => void; onDone: () => void;
+  openReceipt?: (id: string) => void;
+}) {
+  const tr = useTr();
+  const lang = useLang();
+  const dual = useDual(ctx);
+  const pack = isPack(item.pack_size) ? item.pack_size : null;
+  const pieceCost = BigInt(item.cost_minor);
+  const priceFor = (byCarton: boolean) => {
+    const v = byCarton && pack ? pieceCost * BigInt(pack) : pieceCost;
+    return v > 0n ? formatMinor(v, ctx.decimals).replace(/,/g, "") : "";
+  };
+  const [byCarton, setByCarton] = useState(!!pack);
+  const [qty, setQty] = useState("1");
+  const [price, setPrice] = useState(priceFor(!!pack));
+  const [credit, setCredit] = useState(false);
+  const [people, setPeople] = useState<ShopContact[]>([]);
+  const [personId, setPersonId] = useState("");
+  const [newPerson, setNewPerson] = useState("");
+  const [paidNow, setPaidNow] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    listContacts(supabase, ctx, "supplier").then(setPeople).catch(() => setPeople([]));
+  }, [ctx]);
+
+  const pieceName = unitText(item.unit, lang);
+  const calc = useMemo(() => {
+    try {
+      const qtyMilli = parseMinor(qty || "0", 3);
+      const unitMinor = parseMinor(price || "0", ctx.decimals);
+      if (qtyMilli <= 0n || unitMinor <= 0n) return { qtyMilli, unitMinor, total: 0n, pieces: 0n, err: "" };
+      if (byCarton && pack) {
+        cartonLines(qtyMilli, pack, unitMinor); // same checks as the purchase itself
+        return { qtyMilli, unitMinor, total: (qtyMilli / 1000n) * unitMinor, pieces: (qtyMilli / 1000n) * BigInt(pack) * 1000n, err: "" };
+      }
+      return { qtyMilli, unitMinor, total: cartTotal([{ productId: item.id, name: item.name, qtyMilli, unitMinor }]), pieces: qtyMilli, err: "" };
+    } catch (e) {
+      return { qtyMilli: 0n, unitMinor: 0n, total: 0n, pieces: 0n, err: e instanceof Error ? e.message : tr("حدث خطأ", "Something went wrong") };
+    }
+  }, [qty, price, byCarton, pack, ctx.decimals, item.id, item.name, tr]);
+
+  function switchUnit(toCarton: boolean) {
+    if (toCarton === byCarton || !pack) return;
+    // Keep what was typed meaningful: a piece price becomes the carton price and back.
+    try {
+      const v = parseMinor(price || "0", ctx.decimals);
+      if (v > 0n) {
+        const next = toCarton ? v * BigInt(pack) : (v * 2n + BigInt(pack)) / (2n * BigInt(pack));
+        setPrice(formatMinor(next, ctx.decimals).replace(/,/g, ""));
+      }
+    } catch { /* leave the field as typed */ }
+    setByCarton(toCarton);
+  }
+
+  async function save() {
+    if (calc.err) return notify("err", calc.err);
+    setBusy(true);
+    try {
+      let contactId: string | null = credit ? personId || null : null;
+      if (credit && !contactId && newPerson.trim()) contactId = await addContact(supabase, ctx, newPerson, "supplier", "");
+      const paid = credit ? parseMinor(paidNow || "0", ctx.decimals) : calc.total;
+      const done = await recordTrade(supabase, ctx, "purchase", [{
+        productId: item.id, name: item.name, qtyMilli: calc.qtyMilli, unitMinor: calc.unitMinor, pack: byCarton ? pack : null,
+      }], paid, contactId);
+      notify("ok", done.replayed
+        ? tr(`سُجّل هذا الاستلام من المحاولة السابقة برقم ${done.number} ولم يتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
+        : tr(`استُلم ${qtyText(calc.pieces)} ${pieceName} من ${item.name}`, `Received ${qtyText(calc.pieces)} ${pieceName} of ${item.name}`));
+      onDone();
+      if (!done.replayed) openReceipt?.(done.invoiceId);
+    } catch (e) { notify("err", e instanceof Error ? e.message : tr("حدث خطأ", "Something went wrong")); }
+    setBusy(false);
+  }
+
+  const after = item.qtyMilli + calc.pieces;
+  return (
+    <Sheet title={tr(`استلام بضاعة: ${item.name}`, `Receive stock: ${item.name}`)} onClose={onClose}>
+      <div className="space-y-3">
+        {pack && (
+          <div className="seg" role="group" aria-label={tr("الاستلام بـ", "Receive by")}>
+            <button aria-pressed={byCarton} onClick={() => switchUnit(true)}>{tr(`كرتونة (${pack} ${pieceName})`, `Carton (${pack} ${pieceName})`)}</button>
+            <button aria-pressed={!byCarton} onClick={() => switchUnit(false)}>{pieceName}</button>
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">{byCarton ? tr("عدد الكراتين", "Cartons") : tr("الكمية", "Quantity")}</span>
+            <input className="field num" inputMode={byCarton ? "numeric" : "decimal"} value={qty} onChange={(e) => setQty(e.target.value)} placeholder="1" /></label>
+          <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">{byCarton ? tr("سعر شراء الكرتونة", "Cost per carton") : tr(`سعر شراء ${pieceName}`, `Cost per ${pieceName}`)}</span>
+            <input className={`field num ${price ? "" : "!border-[var(--primary)]"}`} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0" />
+            <FxHint ctx={ctx} dual={dual} text={price} cur="shop" /></label>
+        </div>
+
+        <div className="tile space-y-1 p-3 text-sm">
+          {byCarton && pack && calc.pieces > 0n && (
+            <div className="flex justify-between gap-2"><span className="text-[var(--muted)]">{tr("يدخل المخزون", "Adds to stock")}</span>
+              <span className="num font-semibold">{cartonsText(calc.qtyMilli / 1000n, lang)} = {qtyText(calc.pieces)} {pieceName}</span></div>
+          )}
+          <div className="flex justify-between gap-2"><span className="text-[var(--muted)]">{tr("الكمية بعد الاستلام", "Quantity after")}</span>
+            <span className="num font-semibold">{qtyText(after)} {pieceName}</span></div>
+          {calc.err && <p className="text-[var(--pome)]">{calc.err}</p>}
+        </div>
+
+        <div className="flex items-baseline justify-between px-1">
+          <span className="font-semibold">{tr("المجموع", "Total")}</span>
+          <DualPrice ctx={ctx} minor={calc.total} className="text-end text-2xl font-bold" subClassName="!text-sm" />
+        </div>
+
+        <div className="seg">
+          <button aria-pressed={!credit} onClick={() => setCredit(false)}>{tr("دفعت المبلغ كاملاً", "Paid in full")}</button>
+          <button aria-pressed={credit} onClick={() => setCredit(true)}>{tr("دَين للمورد", "On supplier credit")}</button>
+        </div>
+        {credit && (
+          <div className="space-y-2">
+            <select className="field" value={personId} onChange={(e) => setPersonId(e.target.value)} aria-label={tr("المورد", "Supplier")}>
+              <option value="">{tr("اختر المورد، أو أضف اسماً جديداً تحت", "Choose a supplier, or add a new name below")}</option>
+              {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            {!personId && <input className="field" value={newPerson} onChange={(e) => setNewPerson(e.target.value)} placeholder={tr("اسم مورد جديد", "New supplier name")} />}
+            <input className="field num" inputMode="decimal" value={paidNow} onChange={(e) => setPaidNow(e.target.value)} placeholder={tr("دفعت له الآن (اختياري)", "Paid now (optional)")} />
+          </div>
+        )}
+        <button onClick={() => void save()} disabled={busy || calc.total <= 0n || !!calc.err} className="btn btn-primary w-full !min-h-12 text-base">
+          {busy ? tr("جارِ الحفظ…", "Saving…") : tr("استلام وتحديث المخزون", "Receive and update stock")}
+        </button>
+      </div>
+    </Sheet>
+  );
+}

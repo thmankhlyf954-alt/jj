@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Camera, PackagePlus } from "lucide-react";
+import { Camera, PackagePlus, Truck } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { qtyText } from "@/lib/share";
@@ -11,7 +11,9 @@ import {
   type ShopContext, type StockItem,
 } from "@/lib/shop";
 import { Sheet, type Notify } from "./ShopScreens";
-import { CategoryChips, matchCategory, unitText } from "./ShopBits";
+import { CategoryChips, matchCategory, packText, unitText } from "./ShopBits";
+import { ReceiveSheet, canReceive } from "./ReceiveSheet";
+import { parsePackSize } from "@/lib/pack";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { DualPrice, FxBadge, FxCurToggle, FxHint, useDual, type FxCur } from "@/components/premium/fx";
 
@@ -25,6 +27,7 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<StockItem | "new" | null>(null);
   const [newBarcode, setNewBarcode] = useState("");
+  const [receiving, setReceiving] = useState<StockItem | null>(null);
 
   const load = useCallback(async () => {
     try { setItems(await listInventory(supabase, ctx)); } catch (e) { notify("err", errText(e, tr)); }
@@ -70,8 +73,8 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
       {shown.length ? (
         <ul className="tile divide-y divide-[var(--line)]">
           {shown.map((i) => (
-            <li key={i.id}>
-              <button onClick={() => setEditing(i)} className="flex w-full items-center gap-3 px-4 py-3 text-start">
+            <li key={i.id} className="flex items-center">
+              <button onClick={() => setEditing(i)} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">{i.name}</span>
                   <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-[var(--muted)]">
@@ -91,9 +94,16 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
                   <span className={`text-end ${low(i) ? "text-[var(--pome)]" : ""}`}>
                     <span className="num block text-lg font-bold leading-6">{qtyText(i.qtyMilli)}</span>
                     <span className="text-xs">{unitText(i.unit, lang)}</span>
+                    {packText(i.qtyMilli, i.pack_size, lang) && <span dir={lang === "en" ? "ltr" : "rtl"} className="block text-[11px] text-[var(--muted)]">{packText(i.qtyMilli, i.pack_size, lang)}</span>}
                   </span>
                 ) : <span className="text-xs text-[var(--muted)]">{tr("بلا عدّ", "Not counted")}</span>}
               </button>
+              {canReceive(ctx, i) && (
+                <button onClick={() => setReceiving(i)} className="me-2 grid h-11 w-11 shrink-0 place-items-center rounded-xl text-[var(--p-royal,#1D4ED8)] hover:bg-[var(--line)]"
+                  aria-label={tr(`استلام بضاعة: ${i.name}`, `Receive stock: ${i.name}`)} title={tr("استلام بضاعة", "Receive stock")}>
+                  <Truck className="h-5 w-5" />
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -108,14 +118,20 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
 
       {editing && (
         <ProductSheet ctx={ctx} notify={notify} item={editing === "new" ? null : editing} barcode={newBarcode} cats={cats} nameOf={(id) => items.find((i) => i.id === id)?.name}
-          onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); onDone(); }} />
+          onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); onDone(); }}
+          onReceive={(it) => { setEditing(null); setReceiving(it); }} />
+      )}
+      {receiving && (
+        <ReceiveSheet ctx={ctx} notify={notify} item={receiving} onClose={() => setReceiving(null)}
+          onDone={() => { setReceiving(null); void load(); onDone(); }} />
       )}
     </div>
   );
 }
 
-function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSaved }: {
+function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSaved, onReceive }: {
   ctx: ShopContext; notify: Notify; item: StockItem | null; barcode: string; cats: string[]; nameOf: (id: string) => string | undefined; onClose: () => void; onSaved: () => void;
+  onReceive: (item: StockItem) => void;
 }) {
   const tr = useTr();
   const lang = useLang();
@@ -129,6 +145,7 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
   const [track, setTrack] = useState(item ? item.track_stock : true);
   const [qty, setQty] = useState(item?.track_stock ? qtyText(item.qtyMilli) : "");
   const [minQty, setMinQty] = useState(item?.min_qty_milli ? qtyText(BigInt(item.min_qty_milli)) : "");
+  const [packSize, setPackSize] = useState(item?.pack_size ? String(item.pack_size) : "");
   const [busy, setBusy] = useState(false);
   const dual = useDual(ctx);
   const [priceCur, setPriceCur] = useState<FxCur>("shop");
@@ -156,9 +173,11 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
       if (qtyMilli !== null && qtyMilli > 0n && costMinor <= 0n && (!item || qtyMilli > item.qtyMilli)) {
         throw new Error(tr("اكتب سعر الشراء حتى تُحسب قيمة البضاعة وربحك بدقة.", "Enter the cost price so your stock value and profit are calculated accurately."));
       }
+      const pack = parsePackSize(packSize);
       const id = await saveProduct(supabase, ctx, {
         id: item?.id ?? null, name, sku, category, unit, priceMinor, costMinor, trackStock: track,
         minQtyMilli: track && minQty.trim() ? parseMinor(minQty, 3) : null, listUsdMinor,
+        packSize: pack === (item?.pack_size ?? null) ? undefined : pack,
       });
       if (track && qtyMilli !== null) {
         const wasTracked = item?.track_stock ?? false;
@@ -197,6 +216,11 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
           <div className="mb-1 text-sm text-[var(--muted)]">{tr("الوحدة", "Unit")}</div>
           <div className="seg">{UNITS.map((u) => <button key={u.id} aria-pressed={unit === u.id} onClick={() => setUnit(u.id)}>{lang === "en" ? unitText(u.id, lang) : u.name /* Arabic keeps the lib label */}</button>)}</div>
         </div>
+        <label className="block">
+          <span className="mb-1 block text-sm text-[var(--muted)]">{tr(`كم ${unitText(unit === "carton" ? "unit" : unit, lang)} في الكرتونة؟ (اختياري)`, `${unitText(unit === "carton" ? "unit" : unit, lang)} per carton (optional)`)}</span>
+          <input className="field num" inputMode="numeric" value={packSize} onChange={(e) => setPackSize(e.target.value)} placeholder={tr("مثلاً 24", "e.g. 24")} />
+          {packSize.trim() && <span className="mt-1 block text-xs text-[var(--muted)]">{tr("تشتري بالكرتونة ويُعدّ المخزون ويُباع بالقطعة. الأسعار هنا للقطعة الواحدة.", "Buy by the carton; stock is counted and sold by the piece. Prices here are per piece.")}</span>}
+        </label>
         <div className="grid grid-cols-2 gap-2">
           {pinUsd && canPinUsd ? (
             <div>
@@ -258,6 +282,11 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
             </div>
           )}
         </div>
+        {item && canReceive(ctx, item) && (
+          <button onClick={() => onReceive(item)} className="btn btn-soft w-full">
+            <Truck className="h-5 w-5" /> {tr("استلام بضاعة لهذا الصنف", "Receive stock for this item")}
+          </button>
+        )}
         {item ? <ItemPhotos ctx={ctx} notify={notify} productId={item.id} nameOf={nameOf} />
           : <p className="text-xs text-[var(--muted)]">{tr("للتعرّف على القطعة بالصورة: احفظ الصنف، ثم افتحه واضغط «صوّر القطعة».", "To recognise this item by photo: save it, then open it and tap “Photograph”.")}</p>}
         <button onClick={() => void save()} disabled={busy || !name.trim()} className="btn btn-primary w-full !min-h-12 text-base">{busy ? tr("جارِ الحفظ…", "Saving…") : tr("حفظ", "Save")}</button>

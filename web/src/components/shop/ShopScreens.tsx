@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
+import { isPack } from "@/lib/pack";
 import { useBarcodeScan } from "./BarcodeCamera";
 import { useImageMatch } from "./ImageMatch";
 import { CategoryChips, dateText, matchCategory } from "./ShopBits";
@@ -204,7 +205,11 @@ export function TodayScreen({ ctx, notify, openReceipt, go, quick }: Base & { op
 }
 
 /* ================= بيع / شراء ================= */
-type DraftLine = { key: number; productId: string | null; name: string; qty: string; price: string; barcode?: string; cur?: FxCur };
+type DraftLine = {
+  key: number; productId: string | null; name: string; qty: string; price: string; barcode?: string; cur?: FxCur;
+  /** Pieces per carton of the item (purchases), and whether this line is bought by the carton. */
+  pack?: number | null; byPack?: boolean;
+};
 
 export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, onAutoScanned }: Base & {
   kind: "sales" | "purchase"; onDone: () => void; openReceipt: (id: string, fresh?: boolean) => void;
@@ -258,7 +263,12 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   );
   const exact = products.some((p) => p.name.trim().toLowerCase() === q);
   const priceOf = (p: ShopProduct) => BigInt(sales ? p.price_minor : p.cost_minor);
-  const priceText = (p: ShopProduct) => (priceOf(p) > 0n ? fmt(ctx, priceOf(p)).replace(/,/g, "") : "");
+  // A purchase of an item with a carton size starts by the carton, at the carton price.
+  const buysByPack = (p: ShopProduct) => !sales && isPack(p.pack_size);
+  const priceText = (p: ShopProduct) => {
+    const v = buysByPack(p) ? priceOf(p) * BigInt(p.pack_size!) : priceOf(p);
+    return v > 0n ? fmt(ctx, v).replace(/,/g, "") : "";
+  };
   const inCart = (id: string) => lines.find((l) => l.productId === id);
 
   const add = (p: ShopProduct | null) => {
@@ -266,7 +276,10 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     if (!name) return;
     const existing = p ? inCart(p.id) : undefined;
     if (existing) setLines((ls) => ls.map((l) => (l.key === existing.key ? { ...l, qty: qtyText(parseMinor(l.qty || "0", 3) + 1000n) } : l)));
-    else setLines((ls) => [...ls, { key: seq.current++, productId: p?.id ?? null, name, qty: "1", price: p ? priceText(p) : "" }]);
+    else setLines((ls) => [...ls, {
+      key: seq.current++, productId: p?.id ?? null, name, qty: "1", price: p ? priceText(p) : "",
+      pack: p && buysByPack(p) ? p.pack_size : null, byPack: !!p && buysByPack(p),
+    }]);
     setQuery("");
   };
   const onCode = (code: string) => {
@@ -311,6 +324,24 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     void startScanRef.current();
   }, [autoScan, onAutoScanned]);
   const edit = (key: number, patch: Partial<DraftLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  // Switching carton/piece converts the typed price (× or ÷ the carton size) and keeps the count.
+  const togglePack = (l: DraftLine, toPack: boolean) => {
+    if (!l.pack || !!l.byPack === toPack) return;
+    const pack = BigInt(l.pack);
+    let price = l.price;
+    try {
+      const d = l.cur === "other" ? dual.otherDecimals : ctx.decimals;
+      const v = parseMinor(l.price || "0", d);
+      if (v > 0n) price = formatMinor(toPack ? v * pack : (v * 2n + pack) / (2n * pack), d).replace(/,/g, "");
+    } catch { /* keep the price as typed */ }
+    edit(l.key, { byPack: toPack, price });
+  };
+  const packPiecesText = (l: DraftLine) => {
+    try {
+      const q = parseMinor(l.qty || "0", 3);
+      return q > 0n && l.pack ? tr(`${qtyText(q * BigInt(l.pack))} قطعة`, `${qtyText(q * BigInt(l.pack))} pcs`) : "";
+    } catch { return ""; }
+  };
   const step = (key: number, d: bigint) => setLines((ls) => ls.map((l) => {
     if (l.key !== key) return l;
     let v = 0n;
@@ -324,7 +355,10 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   let parseError = "";
   try {
     // Prices typed in the other currency are converted exactly into shop-currency minor units.
-    cart = lines.map((l) => ({ productId: l.productId, name: l.name, barcode: l.barcode ?? null, qtyMilli: parseMinor(l.qty || "0", 3), unitMinor: dual.toShopMinor(l.price || "0", l.cur ?? "shop") }));
+    cart = lines.map((l) => ({
+      productId: l.productId, name: l.name, barcode: l.barcode ?? null, qtyMilli: parseMinor(l.qty || "0", 3),
+      unitMinor: dual.toShopMinor(l.price || "0", l.cur ?? "shop"), pack: l.byPack && l.pack ? l.pack : null,
+    }));
     total = cartTotal(cart);
   } catch (e) { parseError = errText(e, tr); }
   const count = lines.length;
@@ -447,6 +481,15 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                   <FxCurToggle ctx={ctx} dual={dual} cur={l.cur ?? "shop"} onCur={(c) => edit(l.key, { cur: c, price: dual.convertText(l.price, l.cur ?? "shop", c) })} />
                 </div>
                 <FxHint ctx={ctx} dual={dual} text={l.price} cur={l.cur ?? "shop"} className="text-end" />
+                {!sales && l.pack && (
+                  <div className="mt-2 flex items-center gap-2">
+                    <div className="seg flex-1" role="group" aria-label={tr("الشراء بـ", "Buy by")}>
+                      <button aria-pressed={!!l.byPack} onClick={() => togglePack(l, true)}>{tr(`كرتونة (${l.pack})`, `Carton (${l.pack})`)}</button>
+                      <button aria-pressed={!l.byPack} onClick={() => togglePack(l, false)}>{tr("قطعة", "Piece")}</button>
+                    </div>
+                    {l.byPack && <span className="num shrink-0 text-xs text-[var(--muted)]">{packPiecesText(l)}</span>}
+                  </div>
+                )}
               </div>
             ))}
           </div>

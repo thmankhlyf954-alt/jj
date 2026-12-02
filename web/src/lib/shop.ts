@@ -7,6 +7,7 @@ import { operationKey, settleOperation, isNetworkError, pendingOperations } from
 import { resolveBranchSelection } from "./branch-selection.ts";
 import { localizeErrorText } from "./rpc-errors.ts";
 import { parseCashShift, type CashShift } from "./till.ts";
+import { cartonLines } from "./pack.ts";
 import { flushOutbox, makeOfflineSale, outboxKey, readOutbox, writeOutbox, type OutboxSale, type SendResult } from "./outbox.ts";
 import { parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
 import { parseReturnContext, previewReturn, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
@@ -38,9 +39,15 @@ export type ShopProduct = {
   category: string | null; unit: string; min_qty_milli: string | null;
   /** Dollar-listed item (0057): price_minor follows list_price_minor × today's rate on the server. */
   list_currency?: string | null; list_price_minor?: string | null;
+  /** Pieces in one carton (0060); stock, cost and prices stay per piece. */
+  pack_size?: number | null;
 };
 export type ShopContact = { id: string; name: string; kind: "customer" | "supplier" | "both"; phone: string | null; currency: string };
-export type CartLine = { productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; barcode?: string | null };
+export type CartLine = {
+  productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; barcode?: string | null;
+  /** Bought by the carton: qtyMilli counts cartons and unitMinor is the carton price (purchases only). */
+  pack?: number | null;
+};
 export type Balance = { contactId: string; name: string; phone: string | null; side: "receivable" | "payable"; amount: bigint };
 
 export function todayISO(now = new Date()): string {
@@ -178,11 +185,11 @@ const PRODUCT_COLS = "id, sku, name, price_minor, cost_minor, track_stock, curre
 export async function listProducts(sb: SupabaseClient, ctx: ShopContext): Promise<ShopProduct[]> {
   const query = (cols: string) => sb.from("v_products_safe").select(cols)
     .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).order("name");
-  let { data, error } = await query(`${PRODUCT_COLS}, list_currency, list_price_minor`);
-  // A database without 0057 has no list-price columns: the items still load without them.
-  if (error && /list_currency|list_price_minor|42703/.test(`${error.message} ${(error as { code?: string }).code ?? ""}`)) {
-    ({ data, error } = await query(PRODUCT_COLS));
-  }
+  const missing = (e: { message: string; code?: string } | null, re: RegExp) => !!e && re.test(`${e.message} ${e.code ?? ""}`);
+  let { data, error } = await query(`${PRODUCT_COLS}, list_currency, list_price_minor, pack_size`);
+  // A database without 0060 has no carton size, and one without 0057 no list prices: items still load.
+  if (missing(error, /pack_size|42703/)) ({ data, error } = await query(`${PRODUCT_COLS}, list_currency, list_price_minor`));
+  if (missing(error, /list_currency|list_price_minor|42703/)) ({ data, error } = await query(PRODUCT_COLS));
   if (error) fail("تعذر تحميل الأصناف", error.message);
   return (data ?? []) as unknown as ShopProduct[];
 }
@@ -224,6 +231,8 @@ export async function recordTrade(
   if (paidMinor < total && !contactId) fail(kind === "sales" ? "اختر الزبون الذي عليه الباقي" : "اختر المورد الذي له الباقي");
   if (paidMinor > 0n && !ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
   if (!ctx.branchId) fail("لا يوجد فرع للمحل");
+  if (active.some((l) => l.pack && (kind !== "purchase" || !l.productId))) fail("الشراء بالكرتونة لصنف محفوظ فقط");
+  for (const l of active) if (l.pack) cartonLines(l.qtyMilli, l.pack, l.unitMinor); // validate before any write
 
   const resolved: Array<{ productId: string; line: CartLine }> = [];
   if (active.some((l) => !l.productId && !l.name.trim())) fail("اكتب اسم كل صنف جديد");
@@ -256,7 +265,11 @@ export async function recordTrade(
   // One atomic server call: numbered on the server, posted in the same transaction, and
   // replayed (not duplicated) when retried with the same key after a lost response.
   const cashbox = paidMinor > 0n ? ctx.cashboxId : null;
-  const wire = resolved.map(({ productId, line }) => ({ product_id: productId, qty_milli: line.qtyMilli.toString(), unit_minor: line.unitMinor.toString() }));
+  // Cartons become pieces here, at an exact piece price, so stock and cost stay per piece.
+  const wire = resolved.flatMap(({ productId, line }) => (line.pack
+    ? cartonLines(line.qtyMilli, line.pack, line.unitMinor)
+    : [{ qtyMilli: line.qtyMilli, unitMinor: line.unitMinor }]
+  ).map((p) => ({ product_id: productId, qty_milli: p.qtyMilli.toString(), unit_minor: p.unitMinor.toString() })));
   const payload = { org: ctx.orgId, branch: ctx.branchId, kind, contact: contactId, currency: ctx.currency, lines: wire, paid: paidMinor, cashbox };
   const { data } = await keyed(ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => sb.rpc("record_shop_trade", {
     p_org: ctx.orgId, p_branch: ctx.branchId, p_kind: kind, p_contact: contactId, p_currency: ctx.currency,
@@ -689,6 +702,8 @@ export type ProductInput = {
   priceMinor: bigint; costMinor: bigint; trackStock: boolean; minQtyMilli: bigint | null;
   /** Dollar list price in cents: a value pins the item to the dollar, null unpins it, undefined leaves it. */
   listUsdMinor?: bigint | null;
+  /** Pieces per carton: a number sets it, null clears it, undefined leaves it. */
+  packSize?: number | null;
 };
 
 export async function saveProduct(sb: SupabaseClient, ctx: ShopContext, p: ProductInput): Promise<string> {
@@ -706,6 +721,10 @@ export async function saveProduct(sb: SupabaseClient, ctx: ShopContext, p: Produ
       p_price_minor: p.listUsdMinor === null ? null : p.listUsdMinor.toString(),
     });
     if (r.error) fail("حُفظ الصنف لكن لم يُثبَّت سعره بالدولار", r.error.message);
+  }
+  if (p.packSize !== undefined) {
+    const r = await sb.rpc("set_product_pack", { p_org: ctx.orgId, p_product: data, p_pack: p.packSize === null ? null : String(p.packSize) });
+    if (r.error) fail("حُفظ الصنف لكن لم يُحفظ عدد القطع في الكرتونة", r.error.message);
   }
   return data;
 }
