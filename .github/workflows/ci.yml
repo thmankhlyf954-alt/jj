@@ -63,6 +63,8 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: https://mock.supabase.co
           NEXT_PUBLIC_SUPABASE_ANON_KEY: mock-anon-key
+          # Root paths, as in the Android app (on GitHub Actions the Pages build adds /jj).
+          SAMA_BUILD_TARGET: capacitor
       - run: npx playwright test
         working-directory: web
         env:
