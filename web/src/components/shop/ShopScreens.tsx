@@ -308,7 +308,9 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan }
       if (credit && !contactId && newPerson.trim()) contactId = await addContact(supabase, ctx, newPerson, sales ? "customer" : "supplier", newPhone);
       const paid = credit ? parseMinor(paidNow || "0", ctx.decimals) : total;
       const done = await recordTrade(supabase, ctx, kind, cart, paid, credit ? contactId : null);
-      notify("ok", sales ? tr("تم البيع", "Sale recorded") : tr("تم الشراء", "Purchase recorded"));
+      notify("ok", done.replayed
+        ? tr(`هذه العملية سُجّلت من المحاولة السابقة برقم ${done.number} ولم تتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
+        : sales ? tr("تم البيع", "Sale recorded") : tr("تم الشراء", "Purchase recorded"));
       setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPaidNow(""); setCheckout(false);
       void load();
       onDone();
@@ -450,9 +452,10 @@ export function ExpenseScreen({ ctx, notify, onDone }: Base & { onDone: () => vo
     setBusy(true);
     try {
       const v = parseMinor(amount || "0", ctx.decimals);
-      await recordExpense(supabase, ctx, v, what, note);
+      const exp = await recordExpense(supabase, ctx, v, what, note);
       const whatEn = EXPENSES.find((x) => x.label === what)?.en ?? what;
-      notify("ok", tr(`تم تسجيل المصروف: ${what} ${fmt(ctx, v)} ${ctx.currency}`, `Expense recorded: ${whatEn} ${fmt(ctx, v)} ${ctx.currency}`));
+      if (exp.replayed) notify("ok", tr("هذا المصروف سُجّل من المحاولة السابقة ولم يتكرر.", "This expense was recorded by the previous attempt; not duplicated."));
+      else notify("ok", tr(`تم تسجيل المصروف: ${what} ${fmt(ctx, v)} ${ctx.currency}`, `Expense recorded: ${whatEn} ${fmt(ctx, v)} ${ctx.currency}`));
       setAmount(""); setNote("");
       onDone();
     } catch (e) { notify("err", errText(e, tr)); }
@@ -504,8 +507,9 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
     setBusy(true);
     try {
       const v = parseMinor(amount || "0", ctx.decimals);
-      await settleBalance(supabase, ctx, b, v);
-      notify("ok", b.side === "receivable" ? tr(`تم القبض من ${b.name}`, `Received from ${b.name}`) : tr(`تم الدفع إلى ${b.name}`, `Paid to ${b.name}`));
+      const paid = await settleBalance(supabase, ctx, b, v);
+      if (paid.replayed) notify("ok", tr("هذه الدفعة سُجّلت من المحاولة السابقة ولم تتكرر.", "This payment was recorded by the previous attempt; not duplicated."));
+      else notify("ok", b.side === "receivable" ? tr(`تم القبض من ${b.name}`, `Received from ${b.name}`) : tr(`تم الدفع إلى ${b.name}`, `Paid to ${b.name}`));
       setOpen(null); setAmount("");
       await load();
       onDone();

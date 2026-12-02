@@ -3,13 +3,12 @@ name: Deploy Sama Business to GitHub Pages
 on:
   # Manual deployment stays available for release control.
   workflow_dispatch:
-  # Publish the web app whenever it changes on main.
-  # Database/schema-only changes do not trigger this workflow.
-  push:
-    branches:
-      - main
-    paths:
-      - "web/**"
+  # Publish only after the full CI (unit, type, build, pgTAP, isolation and concurrency probes)
+  # has passed on main. A red CI never reaches users.
+  workflow_run:
+    workflows: ["ci"]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
@@ -22,15 +21,19 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Deploy exactly the commit that passed CI.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version-file: ".nvmrc"
           cache: "npm"
           cache-dependency-path: "web/package-lock.json"
 

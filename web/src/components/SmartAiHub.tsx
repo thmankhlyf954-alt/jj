@@ -1,4 +1,6 @@
 "use client";
+import { contextForBranch, recordTrade } from "@/lib/shop";
+import { operationKey, settleOperation } from "@/lib/op-key";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, Send, ShieldCheck, Sparkles, TrendingUp, Users, Wand2, Zap } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -110,20 +112,24 @@ export function SmartAiHub({ mode, orgId, role, branches, accounts, currencies, 
           if (parsed.action === "expense") {
             if (!br) throw new Error("اضغط التهيئة الذكية أولاً لإنشاء الفرع");
             const amt = parseMinor(parsed.amount ?? "0", d);
+            const op = operationKey(`cmd-exp:${orgId}`, { br, curr, amt, memo: parsed.memo || parsed.summary_ar }, "cmd-exp", todayISO());
             const { error } = await supabase.rpc("post_smart_expense", {
-              p_org: orgId, p_branch: br, p_date: todayISO(), p_currency: curr,
-              p_amount_minor: amt.toString(), p_memo: parsed.memo || parsed.summary_ar, p_key: `cmd-exp-${Date.now()}`,
+              p_org: orgId, p_branch: br, p_date: op.date, p_currency: curr,
+              p_amount_minor: amt.toString(), p_memo: parsed.memo || parsed.summary_ar, p_key: op.key,
             });
             if (error) throw new Error(error.message);
+            settleOperation(`cmd-exp:${orgId}`);
           } else if (parsed.action === "debt_in") {
             if (!br) throw new Error("اضغط التهيئة الذكية أولاً لإنشاء الفرع");
             const amt = parseMinor(parsed.amount ?? "0", d);
+            const op = operationKey(`cmd-debt:${orgId}`, { br, curr, amt, party: parsed.party_name, memo: parsed.memo || parsed.summary_ar }, "cmd-debt", todayISO());
             const { error } = await supabase.rpc("post_smart_debt_in", {
-              p_org: orgId, p_branch: br, p_date: todayISO(), p_currency: curr,
+              p_org: orgId, p_branch: br, p_date: op.date, p_currency: curr,
               p_amount_minor: amt.toString(), p_party: parsed.party_name || "دائن",
-              p_memo: parsed.memo || parsed.summary_ar, p_key: `cmd-debt-${Date.now()}`,
+              p_memo: parsed.memo || parsed.summary_ar, p_key: op.key,
             });
             if (error) throw new Error(error.message);
+            settleOperation(`cmd-debt:${orgId}`);
           } else if (parsed.action === "add_product") {
             const price = parseMinor(parsed.amount ?? "0", d);
             const { error } = await supabase.rpc("upsert_quick_product", {
@@ -134,11 +140,13 @@ export function SmartAiHub({ mode, orgId, role, branches, accounts, currencies, 
           } else if (parsed.action === "debt_collect") {
             if (!br || !parsed.contact_id) throw new Error("لم يتم العثور على العميل — نفّذ التحصيل من تبويب الديون");
             const amt = parseMinor(parsed.amount ?? "0", d);
+            const op = operationKey(`cmd-col:${orgId}`, { br, contact: parsed.contact_id, amt }, "cmd-col", todayISO());
             const { error } = await supabase.rpc("post_debt_collection", {
-              p_org: orgId, p_branch: br, p_contact: parsed.contact_id, p_date: todayISO(),
-              p_amount_minor: amt.toString(), p_key: `cmd-col-${Date.now()}`,
+              p_org: orgId, p_branch: br, p_contact: parsed.contact_id, p_date: op.date,
+              p_amount_minor: amt.toString(), p_key: op.key,
             });
             if (error) throw new Error(error.message);
+            settleOperation(`cmd-col:${orgId}`);
           } else if (parsed.action === "quick_sale") {
             if (!br) throw new Error("اضغط التهيئة الذكية أولاً لإنشاء الفرع");
             const { data: uData } = await supabase.auth.getUser();
@@ -156,23 +164,9 @@ export function SmartAiHub({ mode, orgId, role, branches, accounts, currencies, 
               if (qe || !qp) throw new Error(qe?.message ?? "تعذر إنشاء الصنف");
               pid = (qp as { id: string }).id;
             }
-            const { data: inv, error: e1 } = await supabase.from("invoices").insert({
-              org_id: orgId, branch_id: br, kind: "sales", number: `AI-${Date.now().toString().slice(-6)}`,
-              party_name: parsed.party_name || null, currency: curr, issue_date: todayISO(),
-              status: "draft", total_minor: totalMinor.toString(), created_by: uid,
-            }).select("id").single();
-            if (e1 || !inv) throw new Error(e1?.message ?? "تعذر إنشاء الفاتورة");
-            const { error: e2 } = await supabase.from("invoice_lines").insert({
-              invoice_id: inv.id, org_id: orgId, product_id: pid,
-              qty_milli: qtyMilli.toString(), unit_minor: unitMinor.toString(), discount_bp: 0, tax_bp: 0,
-            });
-            if (e2) throw new Error(e2.message);
             const paidMinor = parsed.payment_mode === "credit" ? ZERO : (parsed.payment_mode === "partial" ? parseMinor(parsed.paid_amount || "0", d) : totalMinor);
-            const { error: e3 } = await supabase.rpc("post_sales_invoice_pro", {
-              p_invoice: inv.id, p_paid_minor: paidMinor.toString(),
-              p_contact_id: parsed.contact_id || null, p_due_date: null, p_key: `cmd-sale-${inv.id}`,
-            });
-            if (e3) throw new Error(e3.message);
+            const tctx = await contextForBranch(supabase, { orgId, userId: uid }, br, curr);
+            await recordTrade(supabase, tctx, "sales", [{ productId: pid, name: "", qtyMilli, unitMinor }], paidMinor, parsed.contact_id || null);
           }
           setBusy(false);
           setCmd("");

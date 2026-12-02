@@ -1,5 +1,6 @@
 "use client";
 
+import { operationKey, settleOperation } from "@/lib/op-key";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Clock, CreditCard, FileText, MessageCircle, Plus, RefreshCw, Users, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -147,6 +148,7 @@ export function DebtsProPanel({ orgId, role, branches, currencies, notify, askCo
 
       setBusy(true);
       const side = kind === "supplier" ? "payable" : "receivable";
+      const op = operationKey(`pro-contact:${orgId}`, { orgId, name: name.trim(), kind, curr, phone: phone.trim(), creditLimitMinor, openingMinor, side, due, selectedBranchId }, "pro-contact", todayISO());
       const { error } = await supabase.rpc("create_contact", {
         p_org: orgId,
         p_name: name.trim(),
@@ -160,10 +162,11 @@ export function DebtsProPanel({ orgId, role, branches, currencies, notify, askCo
         p_opening_side: side,
         p_opening_due_date: due || null,
         p_branch: selectedBranchId,
-        p_key: crypto.randomUUID(),
+        p_key: op.key,
       });
       setBusy(false);
       if (error) return notify("err", `تعذر إنشاء الطرف: ${error.message}`);
+      settleOperation(`pro-contact:${orgId}`);
       setName(""); setPhone(""); setBal("0"); setLimit("0"); setDue("");
       notify("ok", "تم إنشاء الطرف. رصيد البداية، إن وجد، سُجّل بقيد محاسبي وحركة طرفية.");
       await loadDebts();
@@ -191,6 +194,8 @@ export function DebtsProPanel({ orgId, role, branches, currencies, notify, askCo
       const action = contact.account_side === "receivable" ? "قبض من العميل" : "دفع للمورد";
       askConfirm(action, `${formatMinor(amount, decimals)} ${contact.currency} — ${contact.name}. سيتم ترحيل القيد وتخصيص المبلغ لأقدم المستحقات المفتوحة.`, async () => {
         setBusy(true);
+        const scope = `pro-pay:${orgId}:${contact.id}:${contact.account_side}`;
+        const op = operationKey(scope, { contact: contact.id, side: contact.account_side, branchId, cashbox: cashbox.id, currency: contact.currency, amount }, "pro-pay", todayISO());
         const { error } = await supabase.rpc("post_contact_payment", {
           p_contact: contact.id,
           p_side: contact.account_side,
@@ -198,11 +203,12 @@ export function DebtsProPanel({ orgId, role, branches, currencies, notify, askCo
           p_cashbox: cashbox.id,
           p_currency: contact.currency,
           p_amount_minor: amount.toString(),
-          p_date: todayISO(),
-          p_key: crypto.randomUUID(),
+          p_date: op.date,
+          p_key: op.key,
         });
         setBusy(false);
         if (error) return notify("err", `تعذر ترحيل الحركة: ${error.message}`);
+        settleOperation(scope);
         setPayAmounts((prev) => ({ ...prev, [contact.id + ":" + contact.account_side + ":" + contact.currency]: "" }));
         notify("ok", "تم ترحيل الحركة وتخصيصها وتحديث دفتر الأستاذ.");
         await loadDebts();

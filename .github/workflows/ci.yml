@@ -57,3 +57,7 @@ jobs:
         env:
           DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: bash scripts/isolation_probe.sh
+      - name: Trade concurrency probe (idempotency, numbering, stock, balance)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: bash scripts/trade_concurrency_probe.sh
