@@ -7,7 +7,7 @@ import { qtyText } from "@/lib/share";
 import { useBarcodeScan } from "./BarcodeCamera";
 import { ItemPhotos } from "./ImageMatch";
 import {
-  categoriesOf, listInventory, recordOpeningStock, recordStockCount, saveProduct, UNITS,
+  averageCost, categoriesOf, listInventory, recordOpeningStock, recordStockCount, saveProduct, UNITS,
   type ShopContext, type StockItem,
 } from "@/lib/shop";
 import { Sheet, type Notify } from "./ShopScreens";
@@ -39,7 +39,10 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
   const q = query.trim().toLowerCase();
   const shown = items.filter((i) => matchCategory(i.category, cat) && (!q || i.name.toLowerCase().includes(q) || i.sku === query.trim()));
   const low = (i: StockItem) => i.track_stock && i.qtyMilli <= BigInt(i.min_qty_milli ?? "0") && (i.min_qty_milli !== null || i.qtyMilli <= 0n);
-  const value = items.reduce((t, i) => (i.track_stock && i.qtyMilli > 0n ? t + (i.qtyMilli * BigInt(i.cost_minor)) / 1000n : t), 0n);
+  // The value of what is on the shelf from the purchases actually recorded (same as the dashboard);
+  // only on a database without that figure, the quantity × the card's purchase price.
+  const value = items.reduce((t, i) => (!i.track_stock || i.qtyMilli <= 0n ? t
+    : t + (i.valueMinor ?? (i.qtyMilli * BigInt(i.cost_minor)) / 1000n)), 0n);
   const lowCount = items.filter(low).length;
 
   const listScan = useBarcodeScan((m) => notify("err", m));
@@ -85,7 +88,11 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
                         $<span className="num" dir="ltr">{formatMinor(BigInt(i.list_price_minor), 2)}</span>
                       </span>
                     )}
-                    {BigInt(i.cost_minor) > 0n && (
+                    {averageCost(i) !== null && averageCost(i)! > 0n ? (
+                      <span title={tr("متوسط تكلفة القطعة من فواتير الشراء المسجّلة", "Average cost per unit from the recorded purchases")}>
+                        {tr("متوسط الشراء", "Avg cost")} <DualPrice ctx={ctx} minor={averageCost(i)!} code={false} inline subClassName="!text-[11px]" />
+                      </span>
+                    ) : BigInt(i.cost_minor) > 0n && (
                       <span>{tr("شراء", "Cost")} <DualPrice ctx={ctx} minor={BigInt(i.cost_minor)} code={false} inline subClassName="!text-[11px]" /></span>
                     )}
                   </span>
@@ -170,7 +177,7 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
       const priceMinor = listUsdMinor ? dual.toShopMinor(usdPrice, "other") : dual.toShopMinor(price || "0", priceCur);
       const costMinor = dual.toShopMinor(cost || "0", costCur);
       const qtyMilli = track && qty.trim() ? parseMinor(qty, 3) : null;
-      if (qtyMilli !== null && qtyMilli > 0n && costMinor <= 0n && (!item || qtyMilli > item.qtyMilli)) {
+      if (qtyMilli !== null && qtyMilli > 0n && costMinor <= 0n && (!item || qtyMilli > item.qtyMilli) && !(item && averageCost(item))) {
         throw new Error(tr("اكتب سعر الشراء حتى تُحسب قيمة البضاعة وربحك بدقة.", "Enter the cost price so your stock value and profit are calculated accurately."));
       }
       // An item counted in cartons has no pieces-per-carton: its stock is already cartons.
@@ -186,7 +193,8 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
           // First quantity of a new or newly tracked item: stock already owned, not profit.
           await recordOpeningStock(supabase, ctx, id, qtyMilli, costMinor);
         } else {
-          await recordStockCount(supabase, ctx, item, qtyMilli, costMinor);
+          // A surplus found in a count is valued at the actual average cost when it is known.
+          await recordStockCount(supabase, ctx, item, qtyMilli, averageCost(item) || costMinor);
         }
       }
       notify("ok", item ? tr(`حُفظ ${name.trim()}`, `Saved ${name.trim()}`) : tr(`أُضيف ${name.trim()}`, `Added ${name.trim()}`));
@@ -254,6 +262,13 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
             <FxHint ctx={ctx} dual={dual} text={cost} cur={costCur} />
           </div>
         </div>
+        {item && averageCost(item) !== null && averageCost(item)! > 0n && (
+          <p className="-mt-1 text-xs leading-5 text-[var(--muted)]">
+            {tr("متوسط الشراء الفعلي من الفواتير: ", "Actual average cost from purchases: ")}
+            <DualPrice ctx={ctx} minor={averageCost(item)!} code={false} inline className="font-semibold text-[var(--ink)]" subClassName="!text-[11px]" />
+            {tr(". سعر الشراء أعلاه يُقترح عند الشراء القادم ولا يغيّر قيمة المخزون.", ". The cost price above is suggested for the next purchase and does not change the stock value.")}
+          </p>
+        )}
         {(canPinUsd || wasPinned) && (
           <label className="tile flex items-center justify-between gap-3 p-3">
             <span>

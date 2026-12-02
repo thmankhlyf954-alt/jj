@@ -89,3 +89,22 @@ test("only a refusal from the server signs out; a weak connection never does", (
   assert.equal(sessionRefused({ name: "AuthApiError", status: 429 }), false);
   assert.equal(sessionRefused({ name: "AuthUnknownError" }), false);
 });
+
+import { averageCost, stockByProduct } from "../src/lib/shop.ts";
+
+test("stock and its value are summed for the shop's branch, legacy rows included", () => {
+  const rows = [
+    { product_id: "p1", branch_id: "b1", qty_milli: "16000", value_minor: "8800" },
+    { product_id: "p1", branch_id: "b2", qty_milli: "3000", value_minor: "2100" },
+    { product_id: "p1", branch_id: null, qty_milli: "1000", value_minor: "500" },
+    { product_id: "p2", branch_id: "b1", qty_milli: "2000", value_minor: null },
+  ];
+  const by = stockByProduct(rows, "b1");
+  assert.deepEqual(by.get("p1"), { qty: 17000n, value: 9300n });
+  assert.deepEqual(by.get("p2"), { qty: 2000n, value: null });
+  assert.equal(averageCost({ qtyMilli: 16000n, valueMinor: 8800n }), 550n);
+  assert.equal(averageCost({ qtyMilli: 3000n, valueMinor: 1000n }), 333n); // 333.33 -> 333
+  assert.equal(averageCost({ qtyMilli: 3000n, valueMinor: 1001n }), 334n); // 333.67 -> 334
+  assert.equal(averageCost({ qtyMilli: 0n, valueMinor: 0n }), null);
+  assert.equal(averageCost({ qtyMilli: 5n, valueMinor: null }), null);
+});
