@@ -10,6 +10,8 @@ import { withBasePath } from "@/lib/base-path";
 import type { Receipt } from "@/lib/share";
 import { clearDeviceCaches, readSavedContext, readSavedToday, sameContext, saveContext, saveToday } from "@/lib/fast-start";
 import { isNetworkError } from "@/lib/op-key";
+import { checkForUpdate, type UpdateInfo } from "@/lib/app-update";
+import { isNative, openExternal } from "@/lib/native-share";
 import { createShop, loadContext, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { parseMinor } from "@/lib/money";
 import { canManage, CodesSheet, StaffSheet, SubscriptionSheet, subscriptionLine } from "./ShopAdmin";
@@ -241,6 +243,14 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     return () => sub.subscription.unsubscribe();
   }, [refresh]);
 
+  // Android app: a newer signed release on the download page (checked at most every 12 hours).
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  useEffect(() => {
+    if (phase !== "ready" || !isNative()) return;
+    let live = true;
+    void checkForUpdate().then((u) => { if (live) setUpdate(u); });
+    return () => { live = false; };
+  }, [phase]);
   const todayFor = useRef("");
   const loadTodayFigures = useCallback(async () => {
     if (!ctx?.orgId) return;
@@ -496,6 +506,16 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             profileMenu={profileMenu} onMobileMenu={() => setSheet("more")} />
 
           <main className="p-content">
+            {update && (
+              <div className="mb-4 flex items-center gap-3 rounded-2xl border border-[var(--p-royal)] bg-[var(--p-royal-soft,#EAF1FF)] p-3">
+                <span className="min-w-0 flex-1 text-[14px] leading-6">
+                  <b>{tr("نسخة أحدث من التطبيق متاحة", "A newer version of the app is available")}</b>
+                  <span className="num mx-1.5" dir="ltr">1.0.{update.latest}</span>
+                  <span className="block text-[12.5px] text-[var(--p-muted)]">{tr("نزّلها وثبّتها فوق الحالية؛ بياناتك محفوظة على الخادم.", "Download and install it over this one; your data stays on the server.")}</span>
+                </span>
+                <button className="btn btn-primary shrink-0" onClick={() => openExternal(update.url)}>{tr("تحديث", "Update")}</button>
+              </div>
+            )}
             {outbox.length > 0 && (
               <OutboxBar ctx={ctx} items={outbox} open={outboxOpen} onToggle={() => setOutboxOpen((v) => !v)} onSync={() => void sync()}
                 onChange={(next) => { writeOutbox(outboxKey(ctx.orgId, ctx.userId), next); refreshOutbox(); if (next.some((x) => x.status === "pending")) void sync(); }} />

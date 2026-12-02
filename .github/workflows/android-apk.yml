@@ -31,11 +31,30 @@ permissions:
 
 jobs:
   build-debug-apk:
-    name: Build installable Android debug APK
+    name: Build installable Android APK
     runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.mode.outputs.release }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      # Every merge into main produces the signed release (same permanent key every time), so a
+      # phone can install each new version over the old one and the app can offer the update.
+      # Debug builds (a new throw-away key per run, which Android refuses as an update) are only
+      # for manual test runs and for the validation backend.
+      - name: Choose debug or signed release
+        id: mode
+        env:
+          HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+        run: |
+          release=false
+          if [ "${{ inputs.release }}" = "true" ]; then release=true; fi
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            if [ "$HAS_KEY" = "true" ]; then release=true; else echo "::warning::لا يوجد مفتاح التوقيع الدائم: تُبنى نسخة Debug لا تصلح للتحديث فوق القديمة"; fi
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Signed release: $release"
 
       - name: Set up Java
         uses: actions/setup-java@v6
@@ -68,6 +87,8 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ inputs.backend != 'validation' && (secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || vars.NEXT_PUBLIC_SUPABASE_ANON_KEY) || '' }}
           NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.backend == 'validation' && 'sb_publishable_MuyjJJB2veeGSEiYXIsDnQ_QkRgcUuZ' || secrets.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
           SAMA_BUILD_TARGET: capacitor
+          # The app compares this with the latest published release to offer an update.
+          NEXT_PUBLIC_APP_BUILD: ${{ steps.mode.outputs.release == 'true' && github.run_number || '' }}
           EXPECTED_REF: ${{ inputs.backend == 'validation' && 'webcgpwpesoqsngnnwwa' || 'vdgftdcjraavemwocswk' }}
         run: |
           ref=$(printf '%s' "$NEXT_PUBLIC_SUPABASE_URL" | sed -E 's#^https://([a-z0-9]+)\.supabase\.co/?$#\1#')
@@ -120,14 +141,14 @@ jobs:
           grep -nE "versionCode|versionName" app/build.gradle
 
       - name: Assemble debug APK
-        if: ${{ !inputs.release }}
+        if: ${{ steps.mode.outputs.release != 'true' }}
         working-directory: web/android
         run: |
           chmod +x ./gradlew
           ./gradlew --no-daemon --stacktrace assembleDebug
 
       - name: Upload APK artifact
-        if: ${{ !inputs.release }}
+        if: ${{ steps.mode.outputs.release != 'true' }}
         uses: actions/upload-artifact@v5
         with:
           name: sama-business-android-debug-${{ inputs.backend || 'production' }}
@@ -138,14 +159,14 @@ jobs:
       # Every release is signed with the same permanent key, so customers can install updates
       # over the old version without deleting the app.
       - name: Assemble and sign release APK
-        if: ${{ inputs.release }}
+        if: ${{ steps.mode.outputs.release == 'true' }}
         working-directory: web/android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
-          [ "${{ inputs.backend }}" = "production" ] || { echo "::error::نسخة التوزيع تُبنى على production فقط"; exit 1; }
+          [ "${{ inputs.backend || 'production' }}" = "production" ] || { echo "::error::نسخة التوزيع تُبنى على production فقط"; exit 1; }
           [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] || { echo "::error::أضف السرين ANDROID_KEYSTORE_BASE64 و ANDROID_KEYSTORE_PASSWORD"; exit 1; }
           chmod +x ./gradlew
           ./gradlew --no-daemon --stacktrace assembleRelease
@@ -161,7 +182,7 @@ jobs:
           "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/out/sama.apk" | grep -E "SHA-256|DN"
 
       - name: Upload release APK
-        if: ${{ inputs.release }}
+        if: ${{ steps.mode.outputs.release == 'true' }}
         uses: actions/upload-artifact@v5
         with:
           name: sama-release
@@ -172,7 +193,7 @@ jobs:
   publish:
     name: Publish on the download page
     needs: build-debug-apk
-    if: ${{ inputs.release }}
+    if: ${{ needs.build-debug-apk.outputs.release == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
