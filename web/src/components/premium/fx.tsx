@@ -70,6 +70,20 @@ function loadDecimals(): Promise<DecimalsMap> {
   return decimalsLoad;
 }
 
+/* ---------- مزامنة السعر مع الخادم (جدول exchange_rates المؤرخ، الترحيل 0054) ---------- */
+const serverChecked = new Set<string>();
+
+type ServerRate = { quote: string; rate: string; rate_date: string; source: string };
+
+/** يجلب أحدث سعر نافذ لكل عملة مقابل الدولار؛ يعيد null إن لم تتوفر الدالة أو تعذر الاتصال. */
+async function fetchServerRates(orgId: string): Promise<ServerRate[] | null> {
+  try {
+    const { data, error } = await supabase.rpc("get_exchange_rates", { p_org: orgId, p_base: "USD", p_date: null });
+    if (error || !Array.isArray(data)) return null;
+    return (data as ServerRate[]).filter((r) => r && typeof r.quote === "string" && typeof r.rate === "string");
+  } catch { return null; }
+}
+
 /** سعر الصرف المحفوظ لهذه المنظمة، مع حفظه وحذفه، وخانات العملات العشرية. */
 export function useFx(orgId: string) {
   const key = fxStorageKey(orgId || "_");
@@ -81,11 +95,37 @@ export function useFx(orgId: string) {
     void loadDecimals().then((m) => { if (live) setDecimals(m); });
     return () => { live = false; };
   }, []);
-  const setFx = useCallback((next: FxSetting) => {
+  // السعر المشترك على الخادم هو المرجع لكل أجهزة المنظمة؛ النسخة المحلية للعمل السريع ودون اتصال.
+  useEffect(() => {
+    if (!orgId || serverChecked.has(orgId)) return;
+    serverChecked.add(orgId);
+    void fetchServerRates(orgId).then((rates) => {
+      if (!rates || !rates.length) return;
+      const current = parseFxSetting(readRaw(key));
+      const pick = rates.find((r) => r.quote === current?.local) ?? rates.find((r) => r.quote === FX_DEFAULT_LOCAL) ?? rates[0];
+      try {
+        const rate = normalizeRate(pick.rate);
+        if (!current || current.local !== pick.quote || normalizeRate(current.rate) !== rate) {
+          writeRaw(key, JSON.stringify({ local: pick.quote, rate }));
+        }
+      } catch { /* a malformed server value is ignored */ }
+    });
+  }, [orgId, key]);
+
+  /** يحفظ السعر على الجهاز فوراً ثم على الخادم ليصل لكل الأجهزة؛ يعيد «local» إن بقي على هذا الجهاز فقط. */
+  const setFx = useCallback(async (next: FxSetting): Promise<"shared" | "local"> => {
     const local = next.local.toUpperCase();
     if (local === "USD") throw new Error("اختر عملة محلية غير الدولار");
-    writeRaw(key, JSON.stringify({ local, rate: normalizeRate(next.rate) }));
-  }, [key]);
+    const rate = normalizeRate(next.rate);
+    writeRaw(key, JSON.stringify({ local, rate }));
+    if (!orgId) return "local";
+    try {
+      const d = new Date();
+      const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const { error } = await supabase.rpc("set_exchange_rate", { p_org: orgId, p_base: "USD", p_quote: local, p_rate: rate, p_date: today, p_source: "manual" });
+      return error ? "local" : "shared";
+    } catch { return "local"; }
+  }, [key, orgId]);
   const clearFx = useCallback(() => writeRaw(key, null), [key]);
   return { fx, setFx, clearFx, decimals };
 }
@@ -279,12 +319,16 @@ export function FxEditor({ ctx, onClose }: { ctx: ShopContext; onClose: () => vo
   }
   const mismatch = shop !== "USD" && shop !== local;
 
-  function save() {
-    setErr("");
+  const [saving, setSaving] = useState(false);
+  const [savedLocalOnly, setSavedLocalOnly] = useState(false);
+  async function save() {
+    setErr(""); setSaving(true);
     try {
-      setFx({ local, rate });
-      onClose();
+      const where = await setFx({ local, rate });
+      if (where === "shared") onClose();
+      else setSavedLocalOnly(true);
     } catch (e) { setErr(e instanceof Error ? e.message : tr("حدث خطأ", "Something went wrong")); }
+    setSaving(false);
   }
 
   return (
@@ -329,7 +373,15 @@ export function FxEditor({ ctx, onClose }: { ctx: ShopContext; onClose: () => vo
           </div>
         ) : null}
         {err && <p className="text-[13px] text-[var(--pome)]">{err}</p>}
-        <button type="button" onClick={save} disabled={!parsedOk} className="btn btn-primary w-full !min-h-12 text-base">{tr("حفظ سعر الصرف", "Save exchange rate")}</button>
+        {savedLocalOnly && (
+          <p className="rounded-xl bg-[var(--warn-soft)] px-3 py-2 text-[13px] leading-6">
+            {tr("حُفظ السعر على هذا الجهاز فقط: لا تملك صلاحية تغيير سعر الشركة، أو لا يوجد اتصال. سيُستخدم السعر المشترك عند توفره.",
+              "Saved on this device only: you may not change the company rate, or you are offline. The shared rate is used when available.")}
+          </p>
+        )}
+        <button type="button" onClick={() => void save()} disabled={!parsedOk || saving} className="btn btn-primary w-full !min-h-12 text-base">
+          {saving ? "…" : tr("حفظ سعر الصرف لكل الأجهزة", "Save rate for all devices")}
+        </button>
         {fx && (
           <button type="button" onClick={() => { clearFx(); onClose(); }} className="btn btn-soft w-full text-[var(--pome)]">{tr("إزالة سعر الصرف", "Remove exchange rate")}</button>
         )}

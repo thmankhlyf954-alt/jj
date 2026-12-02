@@ -14,6 +14,7 @@ import { canManage, CodesSheet, StaffSheet, SubscriptionSheet, subscriptionLine 
 import { InventoryScreen } from "./ShopInventory";
 import { ContactsScreen } from "./ContactsScreen";
 import { StatementSheet } from "./StatementSheet";
+import { ReturnSheet, canReturn } from "./ReturnSheet";
 import { FxEditor } from "@/components/premium/fx";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } from "./ShopScreens";
 import { dateText, planName } from "./ShopBits";
@@ -112,6 +113,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [receipt, setReceipt] = useState<{ data: Receipt; fresh: boolean } | null>(null);
   const [statement, setStatement] = useState<{ id: string; name: string; phone: string | null; side: "receivable" | "payable" } | null>(null);
   const [fxOpen, setFxOpen] = useState(false);
+  const [returning, setReturning] = useState<string | null>(null);
+  const [statementVersion, setStatementVersion] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => { if (readStore("sama-sidebar") === "collapsed") setCollapsed(true); }, []);
@@ -416,9 +419,13 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       {sheet === "subscription" && <SubscriptionSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} onChanged={() => void refresh()} />}
       {sheet === "staff" && <StaffSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} />}
       {sheet === "codes" && <CodesSheet notify={notify} onClose={() => setSheet(null)} />}
-      {statement && <StatementSheet ctx={ctx} notify={notify} contact={statement} onClose={() => setStatement(null)} />}
+      {statement && <StatementSheet ctx={ctx} notify={notify} contact={statement} onClose={() => setStatement(null)} version={statementVersion}
+        onReturn={canReturn(ctx) && statement.side === "receivable" ? setReturning : undefined} />}
       {fxOpen && <FxEditor ctx={ctx} onClose={() => setFxOpen(false)} />}
-      {receipt && <ReceiptView ctx={ctx} notify={notify} receipt={receipt.data} fresh={receipt.fresh} onClose={() => setReceipt(null)} />}
+      {receipt && <ReceiptView ctx={ctx} notify={notify} receipt={receipt.data} fresh={receipt.fresh} onClose={() => setReceipt(null)}
+        onReturn={canReturn(ctx) ? () => setReturning(receipt.data.id) : undefined} />}
+      {returning && <ReturnSheet ctx={ctx} notify={notify} invoiceId={returning} onClose={() => setReturning(null)}
+        onDone={() => { setReturning(null); setReceipt(null); setStatementVersion((v) => v + 1); changed(); }} />}
     </Shell>
   );
 }

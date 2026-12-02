@@ -54,7 +54,7 @@ test("filters by period and by item name or number", () => {
 
 test("sums and remaining are exact bigint", () => {
   const list = [inv({ id: "a", date: "2026-01-01", total: 9_007_199_254_740_993n, paid: 1n }), inv({ id: "b", date: "2026-01-02", total: 250n, paid: 250n })];
-  assert.deepEqual(sumInvoices(list), { invoiced: 9_007_199_254_740_993n + 250n, paid: 251n, remaining: 9_007_199_254_740_992n });
+  assert.deepEqual(sumInvoices(list), { invoiced: 9_007_199_254_740_993n + 250n, paid: 251n, remaining: 9_007_199_254_740_992n, returned: 0n });
   assert.equal(invoiceRemaining(list[0]), 9_007_199_254_740_992n);
   assert.equal(movementLabel("receipt"), "دفعة مقبوضة");
   assert.equal(movementLabel("receipt", "en"), "Payment received");
@@ -137,7 +137,7 @@ test("supplier statement, filtered period, opening balance and payments", () => 
 });
 
 test("empty statement still reads cleanly", () => {
-  const text = statementText({ shop: "محل", contactName: "س", side: "receivable", currency: "USD", decimals: 2, invoices: [], totals: { invoiced: 0n, paid: 0n, balance: 0n, opening: 0n } });
+  const text = statementText({ shop: "محل", contactName: "س", side: "receivable", currency: "USD", decimals: 2, invoices: [], totals: { invoiced: 0n, paid: 0n, balance: 0n, opening: 0n, returned: 0n } });
   assert.match(text, /لا فواتير بيع/);
   assert.match(text, /الرصيد المتبقي عليكم: 0\.00 USD/);
 });
@@ -151,6 +151,8 @@ function fakeClient(opts: {
   lines: Array<Record<string, unknown>>;
   rpc: () => Result | Promise<Result>;
   invoiceError?: string;
+  returns?: Array<Record<string, unknown>>;
+  returnsError?: string;
 }) {
   const calls: Call[] = [];
   const rpcCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
@@ -166,6 +168,11 @@ function fakeClient(opts: {
       if (table === "invoice_lines") {
         const ids = new Set((call.filters.find((f) => f[0] === "in")?.[2] ?? []) as string[]);
         return { data: opts.lines.filter((l) => ids.has(l.invoice_id as string)).slice(s, e + 1), error: null };
+      }
+      if (table === "sales_returns") {
+        if (opts.returnsError) return { data: null, error: { message: opts.returnsError } };
+        const ids = new Set((call.filters.find((f) => f[0] === "in")?.[2] ?? []) as string[]);
+        return { data: (opts.returns ?? []).filter((r) => ids.has(r.invoice_id as string)).slice(s, e + 1), error: null };
       }
       return { data: null, error: { message: `unexpected table ${table}` } };
     };
@@ -212,7 +219,7 @@ test("loads invoices with their lines and exact sums; ledger gives balance and p
   assert.equal(s.invoices[0].lines[0].total, 750n);
   assert.equal(s.invoices[0].lines[1].total, 945n);
   assert.equal(s.invoices[0].date, "2026-12-01");
-  assert.deepEqual(s.totals, { invoiced: 1750n, paid: 1000n, balance: 2750n, opening: 2750n });
+  assert.deepEqual(s.totals, { invoiced: 1750n, paid: 1000n, balance: 2750n, opening: 2750n, returned: 0n });
   assert.equal(s.movements.length, 3);
   assert.equal(s.movementsFailed, false);
   assert.equal(s.truncated, false);
@@ -231,7 +238,7 @@ test("purchases for suppliers", async () => {
   assert.ok(calls[0].filters.some((x) => x[0] === "eq" && x[1] === "kind" && x[2] === "purchase"));
   assert.equal(rpcCalls[0].args.p_side, "payable");
   assert.equal(calls.filter((c) => c.table === "invoice_lines").length, 0);
-  assert.deepEqual(s.totals, { invoiced: 0n, paid: 0n, balance: 0n, opening: 0n });
+  assert.deepEqual(s.totals, { invoiced: 0n, paid: 0n, balance: 0n, opening: 0n, returned: 0n });
 });
 
 test("pages invoices by 1000 and requests lines in chunks of at most 100 ids", async () => {
@@ -251,7 +258,7 @@ test("pages invoices by 1000 and requests lines in chunks of at most 100 ids", a
   assert.equal(s.invoices.length, n);
   assert.ok(s.invoices.every((i) => i.lines.length === 1 && i.lines[0].total === 100n));
   // RPC failed: totals fall back to the invoices.
-  assert.deepEqual(s.totals, { invoiced: 234_500n, paid: 93_800n, balance: 140_700n, opening: 0n });
+  assert.deepEqual(s.totals, { invoiced: 234_500n, paid: 93_800n, balance: 140_700n, opening: 0n, returned: 0n });
   assert.equal(s.movementsFailed, true);
   assert.deepEqual(s.movements, []);
 });
@@ -291,4 +298,49 @@ test("invoice errors fail with an Arabic message", async () => {
   const { sb } = fakeClient({ invoices: [], lines: [], invoiceError: "permission denied", rpc: () => ({ data: [], error: null }) });
   await assert.rejects(loadStatement(sb, CTX, "c", "receivable"), /^Error: تعذر تحميل فواتير كشف الحساب: permission denied$/);
   await assert.rejects(loadStatement(sb, CTX, "", "receivable"), /اختر الزبون أو المورد/);
+});
+
+test("returns: credited part lowers what is still owed, refunds do not", async () => {
+  const { invoiceRemaining, invoiceReturned, sumInvoices, statementText } = await import("../src/lib/statement.ts");
+  const inv = {
+    id: "i1", number: "S2026-000001", kind: "sales" as const, date: "2026-04-05", createdAt: "2026-04-05T10:00:00Z",
+    total: 5000n, paid: 1500n, lines: [{ name: "Kettle", qtyMilli: 5000n, unitMinor: 1000n, discountBp: 0, taxBp: 0, total: 5000n }],
+    returns: [
+      { number: "R2026-000001", date: "2026-04-06", total: 2000n, refund: 0n, credit: 2000n },
+      { number: "R2026-000002", date: "2026-04-06", total: 3000n, refund: 1500n, credit: 1500n },
+    ],
+  };
+  assert.deepEqual(invoiceReturned(inv), { returned: 5000n, credited: 3500n });
+  assert.equal(invoiceRemaining(inv), 0n);
+  assert.equal(invoiceRemaining({ total: 5000n, paid: 1500n }), 3500n);
+  const sums = sumInvoices([inv]);
+  assert.equal(sums.returned, 5000n);
+  assert.equal(sums.remaining, 0n);
+  const text = statementText({ shop: "Shop", contactName: "Rana", side: "receivable", currency: "USD", decimals: 2, invoices: [inv],
+    totals: { invoiced: 5000n, paid: 1500n, balance: 0n, opening: 0n, returned: 5000n }, now: new Date(2026, 3, 7) });
+  assert.match(text, /مرتجع R2026-000001/);
+  assert.match(text, /إجمالي المرتجع: 50\.00 USD/);
+  assert.match(text, /الباقي: 0\.00 USD/);
+});
+
+test("statement loads each invoice's returns; a failed read is flagged, never fatal", async () => {
+  const rpc = (): Result => ({ data: [], error: null });
+  const ok = fakeClient({
+    invoices: [head(1, "5000", "1500")], lines: [line("inv-1", "Kettle", "5000", "1000")], rpc,
+    returns: [{ invoice_id: "inv-1", number: "R2026-000001", return_date: "2026-04-06", total_minor: "2000", refund_minor: "0", credit_minor: "2000" }],
+  });
+  const s1 = await loadStatement(ok.sb, CTX, "c-1", "receivable");
+  assert.equal(s1.invoices[0].returns?.length, 1);
+  assert.equal(invoiceRemaining(s1.invoices[0]), 1500n);
+  assert.equal(s1.totals.returned, 2000n);
+  assert.equal(s1.returnsFailed, false);
+
+  const bad = fakeClient({ invoices: [head(1, "5000", "1500")], lines: [], rpc, returnsError: "relation does not exist" });
+  const s2 = await loadStatement(bad.sb, CTX, "c-1", "receivable");
+  assert.equal(s2.returnsFailed, true);
+  assert.equal(s2.invoices.length, 1);
+
+  const sup = fakeClient({ invoices: [{ ...head(1, "100", "0"), kind: "purchase" }], lines: [], rpc });
+  await loadStatement(sup.sb, CTX, "c-1", "payable");
+  assert.equal(sup.calls.filter((c) => c.table === "sales_returns").length, 0, "suppliers have no sales returns");
 });

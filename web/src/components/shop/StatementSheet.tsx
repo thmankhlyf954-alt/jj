@@ -2,14 +2,14 @@
 // كشف حساب: every posted sale (customer) or purchase (supplier) of one contact, item by item,
 // with the ledger's payments and running balance. Printable (80 mm) and shareable as text.
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { FileText, Printer, Search, Share2 } from "lucide-react";
+import { FileText, Printer, RotateCcw, Search, Share2 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor } from "@/lib/money";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
 import { clock, dialCodeFor, normalizePhone, qtyText, whatsappLink } from "@/lib/share";
 import type { ShopContext } from "@/lib/shop";
 import {
-  filterInvoices, invoiceRemaining, loadStatement, movementLabel, parseIssueDate, statementText, sumInvoices,
+  filterInvoices, invoiceRemaining, invoiceReturned, loadStatement, movementLabel, parseIssueDate, statementText, sumInvoices,
   type Statement, type StatementPeriod,
 } from "@/lib/statement";
 import { useLang, useTr } from "@/components/premium/i18n";
@@ -62,7 +62,13 @@ function Skeleton() {
   );
 }
 
-export function StatementSheet({ ctx, notify, contact, onClose }: { ctx: ShopContext; notify: Notify; contact: StatementContact; onClose: () => void }) {
+export function StatementSheet({ ctx, notify, contact, onClose, onReturn, version = 0 }: {
+  ctx: ShopContext; notify: Notify; contact: StatementContact; onClose: () => void;
+  /** Opens the sales-return sheet for an invoice (customers only, roles that may return). */
+  onReturn?: (invoiceId: string) => void;
+  /** Bumped by the parent after a change (e.g. a return) to reload the statement. */
+  version?: number;
+}) {
   const tr = useTr();
   const lang = useLang();
   const [data, setData] = useState<Statement | null>(null);
@@ -86,7 +92,7 @@ export function StatementSheet({ ctx, notify, contact, onClose }: { ctx: ShopCon
         notifyRef.current("err", e instanceof Error ? e.message : tr("تعذر تحميل كشف الحساب", "Couldn't load the statement"));
       });
     return () => { live = false; };
-  }, [ctx, contact.id, contact.side, reload, tr]);
+  }, [ctx, contact.id, contact.side, reload, version, tr]);
 
   const shown = useMemo(() => (data ? filterInvoices(data.invoices, period, query) : []), [data, period, query]);
   const viewSums = useMemo(() => sumInvoices(shown), [shown]);
@@ -175,6 +181,16 @@ export function StatementSheet({ ctx, notify, contact, onClose }: { ctx: ShopCon
                 {tr("تعذر تحميل الدفعات اللاحقة؛ الأرقام محسوبة من الفواتير فقط.", "Later payments couldn't be loaded; figures are from the invoices only.")}
               </p>
             )}
+            {data.returnsFailed && (
+              <p className="stmt-noprint mt-2 rounded-lg px-3 py-2 text-xs leading-5" style={{ background: "var(--p-gold-soft, var(--warn-soft))", color: GOLD_TEXT }}>
+                {tr("تعذر تحميل المرتجعات؛ الرصيد النهائي صحيح من الدفتر.", "Returns couldn't be loaded; the final balance is still exact from the ledger.")}
+              </p>
+            )}
+            {(data.totals.returned ?? 0n) > 0n && (
+              <p className="mt-2 text-center text-xs" style={{ color: MUTED }}>
+                {tr("إجمالي المرتجع", "Total returned")} <Money ctx={ctx} value={data.totals.returned ?? 0n} className="font-semibold" />
+              </p>
+            )}
             {data.truncated && (
               <p className="stmt-noprint mt-2 text-xs" style={{ color: MUTED }}>{tr("تظهر أحدث الفواتير فقط.", "Only the most recent invoices are shown.")}</p>
             )}
@@ -214,7 +230,11 @@ export function StatementSheet({ ctx, notify, contact, onClose }: { ctx: ShopCon
                             {tr("باقي", "Due")} <span className="num" dir="ltr">{formatMinor(rest, ctx.decimals)}</span>
                           </span>
                         ) : (
-                          <span className="chip shrink-0 px-2.5 py-1 text-[11px] font-bold" style={{ background: "var(--p-green-soft, #E3F7EF)", color: GREEN }}>{tr("مدفوعة", "Paid")}</span>
+                          invoiceReturned(inv).returned >= inv.total ? (
+                            <span className="chip shrink-0 px-2.5 py-1 text-[11px] font-bold" style={{ background: "var(--p-red-soft, #FDE8EA)", color: RED }}>{tr("مُرجعة", "Returned")}</span>
+                          ) : (
+                            <span className="chip shrink-0 px-2.5 py-1 text-[11px] font-bold" style={{ background: "var(--p-green-soft, #E3F7EF)", color: GREEN }}>{tr("مدفوعة", "Paid")}</span>
+                          )
                         )}
                       </div>
                       <table className="mt-2 w-full text-[13px]">
@@ -245,8 +265,19 @@ export function StatementSheet({ ctx, notify, contact, onClose }: { ctx: ShopCon
                       <div className="mt-2 space-y-0.5 border-t pt-2 text-sm" style={{ borderColor: LINE }}>
                         <div className="flex justify-between font-bold"><span>{tr("المجموع", "Total")}</span><Money ctx={ctx} value={inv.total} /></div>
                         <div className="flex justify-between"><span style={{ color: MUTED }}>{tr("المدفوع عند الفاتورة", "Paid at invoice")}</span><Money ctx={ctx} value={inv.paid} style={{ color: GREEN }} /></div>
+                        {(inv.returns ?? []).map((r) => (
+                          <div key={r.number} className="flex justify-between" style={{ color: RED }}>
+                            <span>{tr("مرتجع", "Return")} <span className="num text-xs" dir="ltr">{r.number}</span> <span className="text-xs" style={{ color: MUTED }}>{dateText(parseIssueDate(r.date), lang)}</span></span>
+                            <span className="num" dir="ltr">−{formatMinor(r.total, ctx.decimals)}</span>
+                          </div>
+                        ))}
                         {rest > 0n && <div className="flex justify-between font-semibold"><span>{tr("الباقي", "Remaining")}</span><Money ctx={ctx} value={rest} style={{ color: sales ? GOLD_TEXT : RED }} /></div>}
                       </div>
+                      {onReturn && sales && (
+                        <button type="button" className="stmt-noprint btn btn-soft mt-2 w-full !min-h-9 text-sm" onClick={() => onReturn(inv.id)}>
+                          <RotateCcw className="h-4 w-4" />{tr("مرتجع من هذه الفاتورة", "Return items from this invoice")}
+                        </button>
+                      )}
                     </li>
                   );
                 })}

@@ -11,6 +11,7 @@ import { addContact, listBalances, listContacts, type ShopContact, type ShopCont
 import { useTr, type Tr } from "@/components/premium/i18n";
 import { Sheet, type Notify } from "./ShopScreens";
 import { StatementSheet, type StatementContact } from "./StatementSheet";
+import { ReturnSheet, canReturn } from "./ReturnSheet";
 
 type Side = "customers" | "suppliers";
 type SortKey = "name" | "balance";
@@ -102,6 +103,8 @@ export function ContactsScreen({ ctx, notify, onDone }: { ctx: ShopContext; noti
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
   const [statement, setStatement] = useState<StatementContact | null>(null);
+  const [returning, setReturning] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
   const req = useRef(0);
 
   const kind = side === "customers" ? "customer" : "supplier";
@@ -128,7 +131,7 @@ export function ContactsScreen({ ctx, notify, onDone }: { ctx: ShopContext; noti
       .then((rows) => { if (live) setBalances(new Map(rows.map((b) => [`${b.side}:${b.contactId}`, b.amount]))); })
       .catch((e) => { if (live) { setBalances(new Map()); notify("err", errText(e)); } });
     return () => { live = false; };
-  }, [ctx, notify, errText]);
+  }, [ctx, notify, errText, version]);
 
   const dial = dialCodeFor(ctx.currency);
   const rows: Row[] = useMemo(() => (contacts ?? []).map((c) => {
@@ -290,7 +293,10 @@ export function ContactsScreen({ ctx, notify, onDone }: { ctx: ShopContext; noti
         </>
       )}
 
-      {statement && <StatementSheet ctx={ctx} notify={notify} contact={statement} onClose={closeStatement} />}
+      {statement && <StatementSheet ctx={ctx} notify={notify} contact={statement} onClose={closeStatement} version={version}
+        onReturn={canReturn(ctx) && statement.side === "receivable" ? setReturning : undefined} />}
+      {returning && <ReturnSheet ctx={ctx} notify={notify} invoiceId={returning} onClose={() => setReturning(null)}
+        onDone={() => { setReturning(null); setVersion((v) => v + 1); onDone(); }} />}
 
       {adding && (
         <Sheet title={side === "customers" ? tr("عميل جديد", "New customer") : tr("مورد جديد", "New supplier")} onClose={closeSheet}>
