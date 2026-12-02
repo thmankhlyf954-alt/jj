@@ -30,7 +30,12 @@ export type ShopContext = {
   needsOrgChoice?: boolean;
 };
 
-export type ShopProduct = { id: string; sku: string; name: string; price_minor: string; cost_minor: string; track_stock: boolean; currency: string; category: string | null; unit: string; min_qty_milli: string | null };
+export type ShopProduct = {
+  id: string; sku: string; name: string; price_minor: string; cost_minor: string; track_stock: boolean; currency: string;
+  category: string | null; unit: string; min_qty_milli: string | null;
+  /** Dollar-listed item (0057): price_minor follows list_price_minor × today's rate on the server. */
+  list_currency?: string | null; list_price_minor?: string | null;
+};
 export type ShopContact = { id: string; name: string; kind: "customer" | "supplier" | "both"; phone: string | null; currency: string };
 export type CartLine = { productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; barcode?: string | null };
 export type Balance = { contactId: string; name: string; phone: string | null; side: "receivable" | "payable"; amount: bigint };
@@ -165,11 +170,18 @@ export async function createShop(sb: SupabaseClient, name: string, currency: str
   if (error) fail("تعذر إنشاء المحل", error.message);
 }
 
+const PRODUCT_COLS = "id, sku, name, price_minor, cost_minor, track_stock, currency, category, unit, min_qty_milli";
+
 export async function listProducts(sb: SupabaseClient, ctx: ShopContext): Promise<ShopProduct[]> {
-  const { data, error } = await sb.from("v_products_safe").select("id, sku, name, price_minor, cost_minor, track_stock, currency, category, unit, min_qty_milli")
+  const query = (cols: string) => sb.from("v_products_safe").select(cols)
     .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).order("name");
+  let { data, error } = await query(`${PRODUCT_COLS}, list_currency, list_price_minor`);
+  // A database without 0057 has no list-price columns: the items still load without them.
+  if (error && /list_currency|list_price_minor|42703/.test(`${error.message} ${(error as { code?: string }).code ?? ""}`)) {
+    ({ data, error } = await query(PRODUCT_COLS));
+  }
   if (error) fail("تعذر تحميل الأصناف", error.message);
-  return (data ?? []) as ShopProduct[];
+  return (data ?? []) as unknown as ShopProduct[];
 }
 
 export async function listContacts(sb: SupabaseClient, ctx: ShopContext, kind: "customer" | "supplier"): Promise<ShopContact[]> {
@@ -568,6 +580,8 @@ export function categoriesOf(items: Array<{ category: string | null }>): string[
 export type ProductInput = {
   id: string | null; name: string; sku: string; category: string; unit: string;
   priceMinor: bigint; costMinor: bigint; trackStock: boolean; minQtyMilli: bigint | null;
+  /** Dollar list price in cents: a value pins the item to the dollar, null unpins it, undefined leaves it. */
+  listUsdMinor?: bigint | null;
 };
 
 export async function saveProduct(sb: SupabaseClient, ctx: ShopContext, p: ProductInput): Promise<string> {
@@ -578,7 +592,36 @@ export async function saveProduct(sb: SupabaseClient, ctx: ShopContext, p: Produ
     p_track_stock: p.trackStock, p_min_qty_milli: p.minQtyMilli === null ? null : p.minQtyMilli.toString(),
   });
   if (error || typeof data !== "string") fail("لم يُحفظ الصنف", error?.message);
+  if (p.listUsdMinor !== undefined) {
+    if (p.listUsdMinor !== null && p.listUsdMinor < 0n) fail("سعر الدولار لا يكون سالباً");
+    const r = await sb.rpc("set_product_list_price", {
+      p_org: ctx.orgId, p_product: data, p_currency: p.listUsdMinor === null ? null : "USD",
+      p_price_minor: p.listUsdMinor === null ? null : p.listUsdMinor.toString(),
+    });
+    if (r.error) fail("حُفظ الصنف لكن لم يُثبَّت سعره بالدولار", r.error.message);
+  }
   return data;
+}
+
+/** Rounding step of lira prices derived from dollar prices (minor units of the shop currency). */
+export async function getListPriceStep(sb: SupabaseClient, ctx: ShopContext): Promise<bigint> {
+  const { data, error } = await sb.rpc("get_list_price_step", { p_org: ctx.orgId });
+  if (error || typeof data !== "string" || !/^[1-9]\d*$/.test(data)) return 1n;
+  return BigInt(data);
+}
+
+export async function setListPriceStep(sb: SupabaseClient, ctx: ShopContext, stepMinor: bigint): Promise<number> {
+  const { data, error } = await sb.rpc("set_list_price_step", { p_org: ctx.orgId, p_step_minor: stepMinor.toString() });
+  if (error) fail("لم يُحفظ التقريب", error.message);
+  return Number((data as { repriced?: number } | null)?.repriced ?? 0);
+}
+
+/** One tap: every item priced in the shop currency gets a dollar price at today's rate. */
+export async function listAllPricesInUsd(sb: SupabaseClient, ctx: ShopContext): Promise<{ listed: number; skipped: number }> {
+  const { data, error } = await sb.rpc("list_all_prices_in", { p_org: ctx.orgId, p_currency: "USD" });
+  if (error) fail("لم تُحوَّل الأسعار", error.message);
+  const r = (data ?? {}) as { listed?: number; skipped?: number };
+  return { listed: Number(r.listed ?? 0), skipped: Number(r.skipped ?? 0) };
 }
 
 /** Stock that was already on the shelf: added at its buying price, without counting as profit. */
