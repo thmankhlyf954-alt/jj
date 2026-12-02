@@ -8,13 +8,12 @@ import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { localizeErrorText } from "@/lib/rpc-errors";
 import { withBasePath } from "@/lib/base-path";
 import type { Receipt } from "@/lib/share";
-import { createShop, loadContext, loadReceipt, loadToday, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
+import { clearDeviceCaches, readSavedContext, readSavedToday, sameContext, saveContext, saveToday } from "@/lib/fast-start";
+import { isNetworkError } from "@/lib/op-key";
+import { createShop, loadContext, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { parseMinor } from "@/lib/money";
 import { canManage, CodesSheet, StaffSheet, SubscriptionSheet, subscriptionLine } from "./ShopAdmin";
-import { InventoryScreen } from "./ShopInventory";
 import { ScanSell } from "./ScanSell";
-import { ContactsScreen } from "./ContactsScreen";
-import { StatementSheet } from "./StatementSheet";
 import { ReturnSheet, canReturn } from "./ReturnSheet";
 import { OutboxBar } from "./OutboxBar";
 import { outboxKey, readOutbox, writeOutbox, type OutboxSale } from "@/lib/outbox";
@@ -24,7 +23,8 @@ import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } fro
 import { dateText, planName } from "./ShopBits";
 import { LangContext, LANG_KEY, daysText, dirFor, useTr, type Lang } from "@/components/premium/i18n";
 import { isProTab, tabAllowed, type Tab } from "@/components/premium/types";
-import { ProWorkspace, type ProSection } from "@/components/premium/pro/ProWorkspace";
+import type { ProSection } from "@/components/premium/pro/ProWorkspace";
+import type { ComponentType } from "react";
 import { entriesFor, type NavEntry } from "@/components/premium/nav";
 import { AddSheet, BottomNav, MenuButton, MoreSheet, NotificationsList, PSheet, Sidebar, Topbar, type Note, type QuickAction } from "@/components/premium/Chrome";
 import { Dashboard } from "@/components/premium/Dashboard";
@@ -50,10 +50,54 @@ const TITLES: Record<Tab, [string, string]> = {
   company: ["الشركة والعملات والإقفال", "Company, currencies & closing"], owner: ["لوحة مالك المنصة", "Platform owner"],
 };
 const ORG_KEY = "sama-org";
-const CTX_KEY = "sama-ctx";
+// Screens that are not needed to open the app or to sell load on first use, so the first
+// download on a weak connection is smaller. They are fetched quietly once the app is idle
+// (see warmUp below), so they still open without internet later.
+const loadPro = () => import("@/components/premium/pro/ProWorkspace");
+const loadInventory = () => import("./ShopInventory");
+const loadContacts = () => import("./ContactsScreen");
+const loadStatement = () => import("./StatementSheet");
+/**
+ * A screen loaded on first use. If its file cannot be fetched (no internet before it was ever
+ * kept), it shows a retry button instead of taking the whole app down, and retrying loads again.
+ */
+function lazyScreen<P extends object>(load: () => Promise<ComponentType<P>>, sheet = false) {
+  let kept: ComponentType<P> | null = null;
+  return function LazyScreen(props: P) {
+    const tr = useTr();
+    const [Screen, setScreen] = useState<ComponentType<P> | null>(() => kept);
+    const [failed, setFailed] = useState(false);
+    const attempt = useCallback(() => {
+      setFailed(false);
+      load().then((c) => { kept = c; setScreen(() => c); }).catch(() => setFailed(true));
+    }, []);
+    useEffect(() => { if (!kept) attempt(); }, [attempt]);
+    if (Screen) return <Screen {...props} />;
+    const body = failed ? (
+      <div className="flex flex-col items-center gap-3 text-center">
+        <p className="text-[var(--p-muted)]">{tr("هذه الشاشة تحتاج الإنترنت لتُفتح أول مرة.", "This screen needs the internet the first time it opens.")}</p>
+        <button className="btn btn-primary" onClick={attempt}>{tr("أعد المحاولة", "Try again")}</button>
+      </div>
+    ) : <span className="text-[var(--p-muted)]">…</span>;
+    return sheet
+      ? <div className="fixed inset-x-0 bottom-0 z-50 mx-auto max-w-xl rounded-t-3xl bg-[var(--p-surface,#fff)] p-6 shadow-lg">{body}</div>
+      : <div className="grid min-h-[40vh] place-items-center p-6">{body}</div>;
+  };
+}
+const ProWorkspace = lazyScreen(() => loadPro().then((m) => m.ProWorkspace));
+const InventoryScreen = lazyScreen(() => loadInventory().then((m) => m.InventoryScreen));
+const ContactsScreen = lazyScreen(() => loadContacts().then((m) => m.ContactsScreen));
+const StatementSheet = lazyScreen(() => loadStatement().then((m) => m.StatementSheet), true);
+function warmUp() {
+  const go = () => { for (const f of [loadInventory, loadContacts, loadStatement, loadPro]) void f().catch(() => undefined); };
+  const w = window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void };
+  if (w.requestIdleCallback) w.requestIdleCallback(go, { timeout: 8000 }); else window.setTimeout(go, 4000);
+}
+
+// CTX_KEY lives in fast-start.ts with the other device copies (all cleared on sign-out).
 /** Sign out and forget the shop context saved for offline use on this device. */
 function signOutClean() {
-  try { localStorage.removeItem(CTX_KEY); } catch { /* optional */ }
+  clearDeviceCaches();
   return supabase.auth.signOut();
 }
 const BRANCH_KEY = "sama-branch:";
@@ -135,28 +179,45 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     timer.current = setTimeout(() => setMsg(null), type === "ok" ? 3000 : 9000);
   }, []);
 
-  const refresh = useCallback(async () => {
+  // Bumped by sign-out and by switching shop or branch: an older check still running is ignored.
+  const generation = useRef(0);
+  // background: the app is already open from the saved copy; only a real change is applied.
+  const refresh = useCallback(async (background = false) => {
+    const gen = generation.current;
     try {
       const c = await loadContext(supabase, readStore(ORG_KEY), (org) => readStore(`${BRANCH_KEY}${org}`));
+      if (gen !== generation.current) return;
       if (!c) {
-        if (resumeOffline()) return;
+        // The server refused this sign-in (a failed connection throws instead): never keep the saved shop.
+        clearDeviceCaches();
+        void supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
         setPhase("login"); setCtx(null); return;
+      }
+      if (background && c.orgId && !c.needsOrgChoice && c.branchId) {
+        setCtx((cur) => (sameContext(cur, c) ? cur : c));
+        saveContext(c);
+        return;
       }
       setCtx(c);
       if (c.needsOrgChoice) setPhase("chooseOrg");
       else if (!c.orgId) setPhase("setup");
       else if (!c.branchId && (c.branches?.length ?? 0) > 1) setPhase("chooseBranch");
-      else { setPhase("ready"); try { localStorage.setItem(CTX_KEY, JSON.stringify(c)); } catch { /* optional */ } }
+      else { setPhase("ready"); saveContext(c); }
     } catch (e) {
-      if (resumeOffline()) return;
+      // Weak or no connection while already open from the saved copy: keep working.
+      if (background || gen !== generation.current) return;
+      const m = e instanceof Error ? e.message : "";
+      if (await resumeOffline(isNetworkError(m))) return;
       notify("err", e instanceof Error ? e.message : tr("تعذر التحميل", "Could not load")); setPhase("login");
     }
     // Opened without a connection: continue with the last shop context saved on this device.
-    function resumeOffline(): boolean {
-      if (typeof navigator === "undefined" || navigator.onLine !== false) return false;
+    // Only the saved shop of the user signed in on this device, never someone else's.
+    async function resumeOffline(weakNetwork = false): Promise<boolean> {
+      if (!weakNetwork && (typeof navigator === "undefined" || navigator.onLine !== false)) return false;
       try {
-        const saved = JSON.parse(localStorage.getItem(CTX_KEY) ?? "null") as ShopContext | null;
-        if (!saved?.orgId || !saved.userId) return false;
+        const { data } = await supabase.auth.getSession();
+        const saved = readSavedContext<ShopContext>(data.session?.user.id ?? "");
+        if (!saved || gen !== generation.current) return false;
         setCtx(saved); setPhase("ready");
         notify("ok", tr("لا يوجد اتصال: يمكنك البيع، وتُرسل المبيعات عند عودة الإنترنت.", "Offline: you can sell; sales are sent when the internet is back."));
         return true;
@@ -167,21 +228,45 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   useEffect(() => {
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
       if (event === "PASSWORD_RECOVERY") setPhase("recovery");
-      else if (event === "SIGNED_OUT") { setCtx(null); setPhase("login"); }
+      else if (event === "SIGNED_OUT") { generation.current++; clearDeviceCaches(); setCtx(null); setPhase("login"); }
     });
+    // getSession reads this device only (no network). With a saved shop for the same user the app
+    // opens at once and the server check runs behind it; otherwise it waits for the server.
     void supabase.auth.getSession().then(({ data }) => {
-      if (data.session) void refresh(); else setPhase("login");
+      if (!data.session) { setPhase("login"); return; }
+      const saved = readSavedContext<ShopContext>(data.session.user.id);
+      if (saved) { setCtx(saved); setPhase("ready"); void refresh(true); }
+      else void refresh();
     });
     return () => sub.subscription.unsubscribe();
   }, [refresh]);
 
+  const todayFor = useRef("");
   const loadTodayFigures = useCallback(async () => {
     if (!ctx?.orgId) return;
+    const day = todayISO();
+    // Last figures of today for this exact shop, branch, currency and day show at once; anything
+    // shown for another one (a switch, or after midnight) is replaced, never carried over.
+    const k = `${ctx.orgId}:${ctx.userId}:${ctx.branchId}:${ctx.currency}:${day}`;
+    if (todayFor.current !== k) {
+      todayFor.current = k;
+      setToday(readSavedToday<TodayFigures>(ctx.orgId, ctx.userId, ctx.branchId, ctx.currency, day));
+    }
     setTodayBusy(true);
-    try { setToday(await loadToday(supabase, ctx)); } catch (e) { notify("err", e instanceof Error ? e.message : String(e)); }
+    try {
+      const fresh = await loadToday(supabase, ctx);
+      if (todayFor.current !== k) return; // switched meanwhile
+      setToday(fresh);
+      saveToday(ctx.orgId, ctx.userId, ctx.branchId, ctx.currency, day, fresh);
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      // A weak connection is not an error to shout about: the saved figures stay on screen.
+      if (!isNetworkError(m)) notify("err", m);
+    }
     setTodayBusy(false);
   }, [ctx, notify]);
   useEffect(() => { if (phase === "ready") void loadTodayFigures(); }, [phase, loadTodayFigures, todayKey]);
+  useEffect(() => { if (phase === "ready") warmUp(); }, [phase]);
   const changed = useCallback(() => setTodayKey((k) => k + 1), []);
   // Sales/purchases sent before a restart or a dropped connection: tell the user which committed.
   useEffect(() => {
@@ -254,16 +339,18 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     go(map[section] ?? "accounting");
   }, [go]);
   const switchOrg = useCallback((id: string) => {
+    generation.current++;
     writeStore(ORG_KEY, id);
     setTab("home"); setToday(null); setPhase("loading");
     void refresh();
   }, [refresh]);
   const switchBranch = useCallback((orgId: string, branchId: string) => {
+    generation.current++;
     writeStore(`${BRANCH_KEY}${orgId}`, branchId);
     setTab("home"); setToday(null); setPhase("loading");
     void refresh();
   }, [refresh]);
-  const signOut = useCallback(() => { void signOutClean(); }, []);
+  const signOut = useCallback(() => { generation.current++; void signOutClean(); }, []);
 
   // Ctrl/⌘ + K opens the global search.
   useEffect(() => {
