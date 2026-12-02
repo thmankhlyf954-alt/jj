@@ -2,7 +2,7 @@
 // Customers & suppliers (العملاء والموردون): a directory of names with their outstanding balance.
 // Reads only through the existing, tested data functions (listContacts, listBalances, addContact).
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { Phone, Plus, Search, Truck, UserPlus, Users } from "lucide-react";
+import { FileText, Phone, Plus, Search, Truck, UserPlus, Users } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor } from "@/lib/money";
 import { openExternal } from "@/lib/native-share";
@@ -10,6 +10,7 @@ import { dialCodeFor, normalizePhone, whatsappLink } from "@/lib/share";
 import { addContact, listBalances, listContacts, type ShopContact, type ShopContext } from "@/lib/shop";
 import { useTr, type Tr } from "@/components/premium/i18n";
 import { Sheet, type Notify } from "./ShopScreens";
+import { StatementSheet, type StatementContact } from "./StatementSheet";
 
 type Side = "customers" | "suppliers";
 type SortKey = "name" | "balance";
@@ -60,8 +61,17 @@ function WhatsAppIcon() {
   );
 }
 
+function StatementButton({ row, tr, onOpen, wide }: { row: Row; tr: Tr; onOpen: (r: Row) => void; wide?: boolean }) {
+  return (
+    <button type="button" onClick={() => onOpen(row)} className={`btn btn-soft !min-h-9 ${wide ? "!px-3 text-sm" : "!px-2.5"}`}
+      aria-label={tr(`كشف حساب ${row.name}`, `Statement for ${row.name}`)} title={tr("كشف الحساب", "Statement")}>
+      <FileText className="h-4 w-4" />{wide && tr("كشف الحساب", "Statement")}
+    </button>
+  );
+}
+
 function Actions({ row, tr, greeting }: { row: Row; tr: Tr; greeting: string }) {
-  if (!row.tel && !row.wa) return <span className="text-xs text-[var(--muted)]">{tr("بلا هاتف", "No phone")}</span>;
+  if (!row.tel && !row.wa) return null;
   return (
     <span className="inline-flex gap-1.5">
       {row.tel && (
@@ -91,10 +101,12 @@ export function ContactsScreen({ ctx, notify, onDone }: { ctx: ShopContext; noti
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
+  const [statement, setStatement] = useState<StatementContact | null>(null);
   const req = useRef(0);
 
   const kind = side === "customers" ? "customer" : "supplier";
   const balanceSide = side === "customers" ? "receivable" : "payable";
+  const openStatement = useCallback((r: Row) => setStatement({ id: r.id, name: r.name, phone: r.phone, side: balanceSide }), [balanceSide]);
 
   const loadContacts = useCallback(async () => {
     const id = ++req.current;
@@ -138,6 +150,8 @@ export function ContactsScreen({ ctx, notify, onDone }: { ctx: ShopContext; noti
   const greeting = (n: string) => `مرحباً ${n}، معك ${ctx.orgName}.`;
   const amountColor = (v: bigint) => (v === 0n ? "var(--muted)" : side === "customers" ? GREEN : RED);
   const loading = contacts === null || balances === null;
+
+  const closeStatement = useCallback(() => setStatement(null), []);
 
   function closeSheet() { if (!busy) { setAdding(false); setName(""); setPhone(""); } }
 
@@ -232,7 +246,7 @@ export function ContactsScreen({ ctx, notify, onDone }: { ctx: ShopContext; noti
                     <td className="border-b border-[var(--line)] px-4 py-2.5">
                       <span className="flex items-center gap-3">
                         <Initial name={r.name} size={34} />
-                        <span className="min-w-0 truncate font-semibold">{r.name}</span>
+                        <button type="button" onClick={() => openStatement(r)} className="min-w-0 truncate text-start font-semibold hover:underline" title={tr("كشف الحساب", "Statement")}>{r.name}</button>
                         {r.kind === "both" && <span className="chip bg-[var(--page)] px-2 py-0.5 text-[11px] text-[var(--muted)]">{tr("عميل ومورد", "Both")}</span>}
                       </span>
                     </td>
@@ -243,7 +257,10 @@ export function ContactsScreen({ ctx, notify, onDone }: { ctx: ShopContext; noti
                       <Money ctx={ctx} value={r.balance} className="font-bold" style={{ color: amountColor(r.balance) }} />
                     </td>
                     <td className="border-b border-[var(--line)] px-4 py-2.5 text-end">
-                      <Actions row={r} tr={tr} greeting={greeting(r.name)} />
+                      <span className="inline-flex items-center gap-1.5">
+                        <StatementButton row={r} tr={tr} onOpen={openStatement} wide />
+                        <Actions row={r} tr={tr} greeting={greeting(r.name)} />
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -256,19 +273,24 @@ export function ContactsScreen({ ctx, notify, onDone }: { ctx: ShopContext; noti
             {shown.map((r) => (
               <li key={r.id} className="tile flex items-center gap-3 p-3">
                 <Initial name={r.name} />
-                <span className="min-w-0 flex-1">
+                <button type="button" onClick={() => openStatement(r)} className="min-w-0 flex-1 text-start" aria-label={tr(`كشف حساب ${r.name}`, `Statement for ${r.name}`)}>
                   <span className="block truncate font-semibold">{r.name}</span>
                   <span className="block text-xs text-[var(--muted)]">
                     {r.phone ? <span className="num" dir="ltr">{r.phone}</span> : tr("بلا هاتف", "No phone")}
                   </span>
                   <Money ctx={ctx} value={r.balance} className="mt-0.5 block text-[15px] font-bold" style={{ color: amountColor(r.balance) }} />
+                </button>
+                <span className="inline-flex shrink-0 gap-1.5">
+                  <StatementButton row={r} tr={tr} onOpen={openStatement} />
+                  <Actions row={r} tr={tr} greeting={greeting(r.name)} />
                 </span>
-                {(r.tel || r.wa) && <Actions row={r} tr={tr} greeting={greeting(r.name)} />}
               </li>
             ))}
           </ul>
         </>
       )}
+
+      {statement && <StatementSheet ctx={ctx} notify={notify} contact={statement} onClose={closeStatement} />}
 
       {adding && (
         <Sheet title={side === "customers" ? tr("عميل جديد", "New customer") : tr("مورد جديد", "New supplier")} onClose={closeSheet}>

@@ -13,6 +13,7 @@ import { ChartLegend, DonutChart, LineChart, compactNumber } from "./Charts";
 import { Icon3D, type Icon3DName, type Icon3DTone } from "./Icon3D";
 import { useLang, useTr } from "./i18n";
 import type { Tab } from "./types";
+import type { QuickAction } from "./Chrome";
 
 const COLORS = { sales: "#1769E0", purchases: "#18B879", expenses: "#F08A3C" };
 
@@ -86,10 +87,10 @@ const SECTIONS: Array<{ tab: Tab; ar: string; en: string; icon: Icon3DName; full
   { tab: "help", ar: "الدعم الفني", en: "Support", icon: "support" },
 ];
 
-export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullAccess, go, openReceipt, openPro, userName, reloadKey }: {
+export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullAccess, go, openReceipt, openPro, userName, reloadKey, shortcuts, learned }: {
   ctx: ShopContext; notify: Notify; today: TodayFigures | null; todayBusy: boolean; onRefreshToday: () => void;
   fullAccess: boolean; go: (t: Tab) => void; openReceipt: (id: string) => void; openPro: ((section: string) => void) | null;
-  userName: string; reloadKey: number;
+  userName: string; reloadKey: number; shortcuts: QuickAction[]; learned: boolean;
 }) {
   const tr = useTr();
   const lang = useLang();
@@ -161,6 +162,30 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
             </div>
           </div>
         </div>
+      </section>
+
+
+      {/* Smart shortcuts: ranked by this user's own habits */}
+      <section className="p-card p-rise p-4" aria-label={tr("اختصاراتك الذكية", "Your smart shortcuts")}>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="p-card-title"><Icon3D name="crown" size={24} />{tr("اختصاراتك الذكية", "Your smart shortcuts")}</div>
+          <span className="text-[12px] text-[var(--p-muted)]">{learned ? tr("مرتّبة حسب استخدامك", "Ranked by your use") : tr("تتعلّم من استخدامك", "Learns from your use")}</span>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          {shortcuts.map((a, i) => (
+            <button key={a.id} type="button" onClick={a.run}
+              className={`p-tile !min-h-[88px] !flex-row !justify-start !gap-3 !px-3 text-start ${i === 0 ? "!border-[var(--p-royal)] ring-1 ring-[var(--p-royal)]" : ""}`}>
+              <Icon3D name={a.icon} tile={a.tile} size={44} />
+              <span className="min-w-0">
+                <span className="block truncate text-[14.5px] font-bold">{tr(a.ar, a.en)}</span>
+                <span className="block truncate text-[11.5px] font-medium text-[var(--p-muted)]">{tr(a.hintAr, a.hintEn)}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="lg:hidden">
         <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
           {visibleSections.slice(0, 6).map((s, i) => (
             <button key={s.tab} type="button" className={`p-tile p-rise p-rise-${(i % 4) + 1}`} onClick={() => go(s.tab)}>

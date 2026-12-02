@@ -25,9 +25,9 @@ function Row({ icon, tile, title, hint, onClick, end }: { icon: Icon3DName; tile
     : <div className="p-row !px-3 !py-3">{inner}</div>;
 }
 
-export function SettingsScreen({ appearance, setAppearance, lang, setLang, planLine, onSubscription, onStaff, onCodes, onPro, onSignOut, email, orgName, currency }: {
+export function SettingsScreen({ appearance, setAppearance, lang, setLang, planLine, onSubscription, onStaff, onCodes, onPro, onFx, onSignOut, email, orgName, currency }: {
   appearance: Appearance; setAppearance: (a: Appearance) => void; lang: Lang; setLang: (l: Lang) => void;
-  planLine: string; onSubscription: () => void; onStaff: (() => void) | null; onCodes: (() => void) | null; onPro: (() => void) | null;
+  planLine: string; onSubscription: () => void; onStaff: (() => void) | null; onCodes: (() => void) | null; onPro: (() => void) | null; onFx: (() => void) | null;
   onSignOut: () => void; email: string; orgName: string; currency: string;
 }) {
   const tr = useTr();
@@ -60,6 +60,7 @@ export function SettingsScreen({ appearance, setAppearance, lang, setLang, planL
         <Row icon="subscription" tile="gold" title={tr("الاشتراك والتفعيل", "Subscription & activation")} hint={planLine} onClick={onSubscription} />
         {onStaff && <Row icon="employees" tile="blue" title={tr("الموظفون والصلاحيات", "Staff & roles")} hint={tr("أضف كاشير أو محاسب ببريده", "Add a cashier or accountant by email")} onClick={onStaff} />}
         {onCodes && <Row icon="crown" tile="purple" title={tr("إصدار أكواد للوكلاء", "Issue reseller codes")} hint={tr("لمالك المنصة فقط", "Platform owner only")} onClick={onCodes} />}
+        {onFx && <Row icon="revenue" tile="green" title={tr("سعر صرف الدولار", "Dollar exchange rate")} hint={tr("أدخل الأسعار بالدولار أو بالليرة واعرض السعرين", "Enter prices in USD or local currency and show both")} onClick={onFx} />}
         {onPro && <Row icon="settings" tile="navy" title={tr("الشركة والعملات والإقفال", "Company, currencies & closing")} hint={tr("العملات المفعلة، إقفال الفترة، فحص النظام", "Enabled currencies, period closing, system check")} onClick={onPro} />}
         <Row icon="logout" tile="red" title={tr("تسجيل الخروج", "Sign out")} onClick={onSignOut} />
       </section>

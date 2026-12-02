@@ -13,6 +13,8 @@ import { parseMinor } from "@/lib/money";
 import { canManage, CodesSheet, StaffSheet, SubscriptionSheet, subscriptionLine } from "./ShopAdmin";
 import { InventoryScreen } from "./ShopInventory";
 import { ContactsScreen } from "./ContactsScreen";
+import { StatementSheet } from "./StatementSheet";
+import { FxEditor } from "@/components/premium/fx";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } from "./ShopScreens";
 import { dateText, planName } from "./ShopBits";
 import { LangContext, LANG_KEY, daysText, dirFor, useTr, type Lang } from "@/components/premium/i18n";
@@ -23,6 +25,7 @@ import { AddSheet, BottomNav, MenuButton, MoreSheet, NotificationsList, PSheet, 
 import { Dashboard } from "@/components/premium/Dashboard";
 import { SearchPalette } from "@/components/premium/SearchPalette";
 import { HelpScreen, SettingsScreen, type Appearance } from "@/components/premium/SystemScreens";
+import { hasHabits, rankActions, recordUse, type ActionId } from "@/components/premium/usage";
 import { Icon3D, SamaLogo, type Icon3DName } from "@/components/premium/Icon3D";
 import "./shop.css";
 import "@/components/premium/premium.css";
@@ -106,6 +109,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [collapsed, setCollapsed] = useState(false);
   const [appearance, setAppearance, dark] = useAppearance();
   const [receipt, setReceipt] = useState<{ data: Receipt; fresh: boolean } | null>(null);
+  const [statement, setStatement] = useState<{ id: string; name: string; phone: string | null; side: "receivable" | "payable" } | null>(null);
+  const [fxOpen, setFxOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => { if (readStore("sama-sidebar") === "collapsed") setCollapsed(true); }, []);
@@ -156,9 +161,18 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const platformOwner = !!ctx?.isPlatformOwner;
   const go = useCallback((t: Tab) => {
     if (!tabAllowed(t, fullAccess, platformOwner)) return;
+    if (ctx && t !== "home" && t !== "settings" && t !== "help" && t !== "owner") recordUse(ctx.orgId, ctx.userId, t as ActionId);
     setTab(t);
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [fullAccess, platformOwner]);
+  }, [fullAccess, platformOwner, ctx]);
+  const [scanPending, setScanPending] = useState(false);
+  const scanSell = useCallback(() => {
+    if (ctx) recordUse(ctx.orgId, ctx.userId, "scan");
+    setScanPending(true);
+    setTab("sell");
+    window.scrollTo({ top: 0 });
+  }, [ctx]);
+  useEffect(() => { if (scanPending && tab === "sell") { const id = setTimeout(() => setScanPending(false), 0); return () => clearTimeout(id); } }, [scanPending, tab]);
   const [invoiceKind, setInvoiceKind] = useState<"sales" | "purchases">("sales");
   const openPro = useCallback((section: string) => {
     const map: Record<string, Tab> = { cash: "cash", reports: "reports", branches: "branches", settings: "company", home: "accounting" };
@@ -227,6 +241,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     else if (e.id === "staff") setSheet("staff");
   };
   const actions: QuickAction[] = ([
+    { id: "scan", ar: "بيع بالكاميرا", en: "Scan & sell", hintAr: "امسح الباركود وبِع فوراً", hintEn: "Scan a barcode and sell", icon: "scan", tile: "navy", run: scanSell },
     { id: "sell", ar: "بيع", en: "Sell", hintAr: "فاتورة مبيعات وإيصال", hintEn: "Sales invoice & receipt", icon: "sales", tile: "green", run: () => go("sell") },
     fullAccess && { id: "buy", ar: "شراء", en: "Buy", hintAr: "بضاعة من مورد", hintEn: "Stock from a supplier", icon: "purchases", tile: "blue", run: () => go("buy") },
     fullAccess && { id: "expense", ar: "مصروف", en: "Expense", hintAr: "إيجار، كهرباء، رواتب", hintEn: "Rent, utilities, wages", icon: "expenses", tile: "orange", run: () => go("expense") },
@@ -234,6 +249,16 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     fullAccess && { id: "stock", ar: "صنف أو جرد", en: "Item or count", hintAr: "إضافة صنف وتعديل الكمية", hintEn: "Add items, adjust stock", icon: "inventory", tile: "sky", run: () => go("stock") },
     fullAccess && { id: "contact", ar: "زبون أو مورد", en: "Customer or supplier", hintAr: "إضافة اسم وهاتف", hintEn: "Add a name and phone", icon: "customers", tile: "purple", run: () => go("contacts") },
   ] as Array<QuickAction | false>).filter((a): a is QuickAction => !!a);
+  const extra: QuickAction[] = fullAccess ? [
+    { id: "invoices", ar: "الفواتير التفصيلية", en: "Detailed invoices", hintAr: "ضرائب وخصومات وآجل", hintEn: "Tax, discounts, credit", icon: "invoice", tile: "blue", run: () => go("invoices") },
+    { id: "cash", ar: "الصناديق", en: "Cash boxes", hintAr: "أرصدة وتحويلات", hintEn: "Balances & transfers", icon: "cashbox", tile: "navy", run: () => go("cash") },
+    { id: "reports", ar: "التقارير", en: "Reports", hintAr: "ميزان وقوائم مالية", hintEn: "Trial balance & statements", icon: "reports", tile: "purple", run: () => go("reports") },
+    { id: "accounting", ar: "القيود", en: "Journal", hintAr: "قيد يومية وعكس", hintEn: "Entries & reversals", icon: "revenue", tile: "green", run: () => go("accounting") },
+  ] : [];
+  const catalog = new Map<string, QuickAction>([...actions, ...extra].map((a) => [a.id === "contact" ? "contacts" : a.id, a]));
+  const ranked = rankActions(ctx.orgId, ctx.userId, [...catalog.keys()] as ActionId[]);
+  const shortcuts = ranked.slice(0, 4).map((id) => catalog.get(id)!).filter(Boolean);
+  const learned = hasHabits(ctx.orgId, ctx.userId);
 
   const profileMenu = (close: () => void) => (
     <>
@@ -295,17 +320,17 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             )}
 
             <div className={screenWidth}>
-              {tab === "home" && <Dashboard ctx={ctx} notify={notify} today={today} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
+              {tab === "home" && <Dashboard shortcuts={shortcuts} learned={learned} ctx={ctx} notify={notify} today={today} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
                 fullAccess={fullAccess} go={go} openReceipt={(id) => void openReceipt(id)} openPro={fullAccess ? openPro : null} userName={userName} reloadKey={todayKey} />}
               {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} />}
-              {tab === "sell" && <TradeScreen ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
+              {tab === "sell" && <TradeScreen autoScan={scanPending} ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
               {tab === "buy" && <TradeScreen ctx={ctx} notify={notify} kind="purchase" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
               {tab === "expense" && <ExpenseScreen ctx={ctx} notify={notify} onDone={changed} />}
-              {tab === "debts" && <DebtsScreen ctx={ctx} notify={notify} onDone={changed} />}
+              {tab === "debts" && <DebtsScreen ctx={ctx} notify={notify} onDone={changed} onStatement={(b) => setStatement({ id: b.contactId, name: b.name, phone: b.phone, side: b.side })} />}
               {tab === "contacts" && <ContactsScreen ctx={ctx} notify={notify} onDone={changed} />}
               {tab === "settings" && <SettingsScreen appearance={appearance} setAppearance={setAppearance} lang={lang} setLang={setLang} planLine={planLine}
                 onSubscription={() => setSheet("subscription")} onStaff={manager ? () => setSheet("staff") : null} onCodes={ctx.isPlatformOwner ? () => setSheet("codes") : null}
-                onPro={fullAccess ? () => go("company") : null} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
+                onPro={fullAccess ? () => go("company") : null} onFx={fullAccess ? () => setFxOpen(true) : null} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
               {tab === "help" && <HelpScreen />}
               {tab === "invoices" && (
                 <div className="p-seg mb-4" role="group" aria-label={tr("نوع الفواتير", "Invoice type")}>
@@ -348,6 +373,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       {sheet === "subscription" && <SubscriptionSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} onChanged={() => void refresh()} />}
       {sheet === "staff" && <StaffSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} />}
       {sheet === "codes" && <CodesSheet notify={notify} onClose={() => setSheet(null)} />}
+      {statement && <StatementSheet ctx={ctx} notify={notify} contact={statement} onClose={() => setStatement(null)} />}
+      {fxOpen && <FxEditor ctx={ctx} onClose={() => setFxOpen(false)} />}
       {receipt && <ReceiptView ctx={ctx} notify={notify} receipt={receipt.data} fresh={receipt.fresh} onClose={() => setReceipt(null)} />}
     </Shell>
   );
