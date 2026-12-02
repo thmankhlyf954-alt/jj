@@ -49,6 +49,10 @@ Production database: **not modified**. Migration 0052 is ready and tested; apply
 | Core tests | `npm test` | 18/18 |
 | Types | `tsc --noEmit` (root and web) | clean |
 | RPC contract | `node scripts/check_rpc_contract.mjs` | every frontend RPC has a SQL definition |
+| CI on the pull request (real Supabase stack) | `ci` workflow: core, web, database | all green; pgTAP Files=16 Tests=454 PASS; isolation ISO_FAILS=0; concurrency probe PASS |
+| Staging (validation project, PostgreSQL 17) | `apply-migrations` target=validation | 0052 applied (`Done: 1 applied`); re-check: Applied 53, Pending 0 |
+| Staging smoke test (rolled back) | one transaction: fixture + `record_shop_trade` twice with the same key | S2026-000001, first `replayed=false`, second `replayed=true`, same invoice, 1 invoice, 2 journal entries, stock 10000→8000, 0 unbalanced; nothing left behind; anon cannot call it; numbering helper not exposed |
+| Production migration status (read-only dry run from `main`) | `apply-migrations` target=production dry_run | Applied 51, Pending 0: **0050 and 0051 are applied in production**; 0052 not applied (awaiting approval) |
 | Backup/restore script tests | `bash scripts/test_backup_restore_check.sh` | pass |
 | Web build | `next build` | success |
 
@@ -71,7 +75,6 @@ A separate reviewer (who did not write the code) audited the diff and probed the
 ## 4. Not done in this phase (and why)
 
 - **Production**: migration 0052 not applied — requires explicit approval and a fresh backup. The web change must be deployed **after** 0052 is live, otherwise selling shows "database needs update 0052".
-- Staging (validation project) application of 0052 and of 0050/0051 verification: to be run with the `apply-migrations` workflow (`target=validation`).
 - Returns/credit notes, bank reconciliation, FIFO, landed costs, dated exchange rates with realized/unrealized differences and revaluation, configurable taxes and e-invoicing, offline outbox, full RLS matrix per role and table, Android device tests, a real restore drill: phases 2–9.
 - The advanced invoice screen and the OCR review flow still save drafts in several calls (drafts are an explicit review feature there); duplicates are prevented by the unique number and the deterministic posting key, and every draft is visible and postable.
 
@@ -82,11 +85,11 @@ A separate reviewer (who did not write the code) audited the diff and probed the
 | Accounting & reports | 25 | 17 | 18 | double entry and posting already tested; dashboard now server-exact; returns/FX/tax reports missing |
 | Operation integrity & dedup | 20 | 9 | 17 | atomic trade, server keys + fingerprints, stable client keys, concurrency probe; offline outbox missing |
 | Security & isolation | 15 | 11 | 12 | new RPCs tenant/role/branch checked and tested; full per-table role matrix not yet |
-| Data, migrations, backup | 10 | 5 | 6 | clean-DB migration run + pgTAP; staging/prod application and restore drill pending |
+| Data, migrations, backup | 10 | 5 | 7 | clean-DB run + pgTAP; staging applied and smoke-tested; 0050/0051 verified in production; prod 0052 and restore drill pending |
 | Code, tests, build, CI | 10 | 7 | 8 | +22 tests, concurrency probe in CI, independent review, deploy gated on CI |
 | Inventory, currencies, taxes | 10 | 4 | 4 | unchanged in this phase |
 | UX, performance, devices | 5 | 4 | 4 | company/branch choice added; device tests pending |
 | Operations, subscriptions, deploy | 5 | 2 | 3 | deploy policy decided (after CI), Node unified |
-| **Total** | **100** | **59 → 5.9/10** | **72 → 7.2/10** | no points for untested features |
+| **Total** | **100** | **59 → 5.9/10** | **73 → 7.3/10** | no points for untested features |
 
 10/10 is not claimed: phases 2–9 and production verification remain.
