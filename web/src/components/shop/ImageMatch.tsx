@@ -130,7 +130,8 @@ export function useImageMatch({ ctx, notify, products, priceOf, onPick }: {
     setResult({ state: "working" });
     try {
       const saved = await loading;
-      prints.current = saved;
+      // Keep only a fresh, non-empty answer; otherwise ask again next time (back online, new photos).
+      prints.current = saved.offline || !saved.list.length ? null : saved;
       if (!saved.list.length) { setResult({ state: "none" }); return; }
       await model;
       const q = await embedPhoto(shots[0]);

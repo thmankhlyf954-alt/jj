@@ -58,7 +58,8 @@ function LiveCamera({ count, title, hint, onDone, onClose, onFail }: {
     (async () => {
       try {
         stream = await navigator.mediaDevices.getUserMedia(CAMERA);
-        if (stop || !video.current) return;
+        // Closed while the camera was starting: turn it off again.
+        if (stop || !video.current) { stream.getTracks().forEach((t) => t.stop()); return; }
         video.current.srcObject = stream;
         await video.current.play();
         if (!stop) setReady(true);

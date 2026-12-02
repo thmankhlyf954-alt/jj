@@ -34,7 +34,7 @@ create policy product_image_prints_read on public.product_image_prints for selec
 -- transaction. Repeating the same call leaves the same state, so a retry cannot duplicate.
 -- p_prints: [{"vec": "<base64 of int8 bytes>", "scale": 0.0123}, ...]
 create function public.save_product_image_prints(p_org uuid, p_product uuid, p_model text, p_prints jsonb)
-returns integer language plpgsql security definer set search_path = public, extensions as $$
+returns integer language plpgsql security definer set search_path = public, extensions, pg_temp as $$
 declare
   v_uid uuid := auth.uid();
   v_item jsonb;
@@ -57,7 +57,7 @@ begin
     raise exception 'between 1 and 5 photos per item' using errcode = '22023';
   end if;
   -- Lock the item row: two phones saving photos of one item at once end with one set, not a mix.
-  perform 1 from public.products where id = p_product and org_id = p_org for update;
+  perform 1 from public.products where id = p_product and org_id = p_org for no key update;
   if not found then raise exception 'product must belong to this organization' using errcode = '22023'; end if;
 
   delete from public.product_image_prints where org_id = p_org and product_id = p_product and model = p_model;
@@ -91,7 +91,7 @@ grant execute on function public.save_product_image_prints(uuid, uuid, text, jso
 
 -- ---------------------------------------------------------------- clear one item's prints
 create function public.clear_product_image_prints(p_org uuid, p_product uuid)
-returns integer language plpgsql security definer set search_path = public, extensions as $$
+returns integer language plpgsql security definer set search_path = public, extensions, pg_temp as $$
 declare v_count integer;
 begin
   if auth.uid() is null or not public.has_role(p_org, array['owner','admin','accountant']::public.member_role[]) then
@@ -108,7 +108,7 @@ grant execute on function public.clear_product_image_prints(uuid, uuid) to authe
 -- A short signature of the organization's prints for one model: the phone keeps its copy and
 -- downloads again only when the signature changes (a print added, replaced or removed).
 create function public.product_image_prints_signature(p_org uuid, p_model text)
-returns text language plpgsql stable security definer set search_path = public, extensions as $$
+returns text language plpgsql stable security definer set search_path = public, extensions, pg_temp as $$
 begin
   if auth.uid() is null or not public.has_role(p_org, array['owner','admin','accountant','cashier','viewer']::public.member_role[]) then
     raise exception 'forbidden' using errcode = '42501';
@@ -125,7 +125,7 @@ grant execute on function public.product_image_prints_signature(uuid, text) to a
 -- Every print of active items for one model, with the vector as base64 (smaller than hex).
 create function public.list_product_image_prints(p_org uuid, p_model text)
 returns table(id uuid, product_id uuid, vec text, scale real)
-language plpgsql stable security definer set search_path = public, extensions as $$
+language plpgsql stable security definer set search_path = public, extensions, pg_temp as $$
 begin
   if auth.uid() is null or not public.has_role(p_org, array['owner','admin','accountant','cashier','viewer']::public.member_role[]) then
     raise exception 'forbidden' using errcode = '42501';

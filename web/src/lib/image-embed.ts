@@ -23,10 +23,11 @@ async function loadModel(): Promise<Model> {
   const mobilenet = await import("@tensorflow-models/mobilenet");
   const local = withBasePath(`/models/${IMAGE_MODEL}/model.json`, process.env.NEXT_PUBLIC_BASE_PATH ?? "");
   try {
-    return (await mobilenet.load({ version: 2, alpha: 1.0, modelUrl: local })) as unknown as Model;
+    // With a modelUrl the library assumes pixels in [-1, 1]; this model expects [0, 1].
+    return (await mobilenet.load({ version: 2, alpha: 1.0, modelUrl: local, inputRange: [0, 1] })) as unknown as Model;
   } catch (e) {
     if (typeof navigator !== "undefined" && navigator.onLine === false) throw e;
-    return (await mobilenet.load({ version: 2, alpha: 1.0, modelUrl: REMOTE })) as unknown as Model;
+    return (await mobilenet.load({ version: 2, alpha: 1.0, modelUrl: REMOTE, inputRange: [0, 1] })) as unknown as Model;
   }
 }
 

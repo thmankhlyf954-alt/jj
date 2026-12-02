@@ -41,7 +41,20 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith(NEXT_STATIC_PREFIX) || url.pathname.startsWith(ICONS_PREFIX) || url.pathname.startsWith(MODELS_PREFIX)) {
+  // Model files never change under one name (a new model gets a new folder): cache first, no refetch.
+  if (url.pathname.startsWith(MODELS_PREFIX)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(request);
+      if (cached) return cached;
+      const response = await fetch(request);
+      if (response.ok) cache.put(request, response.clone());
+      return response;
+    })());
+    return;
+  }
+
+  if (url.pathname.startsWith(NEXT_STATIC_PREFIX) || url.pathname.startsWith(ICONS_PREFIX)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
       const cached = await cache.match(request);
