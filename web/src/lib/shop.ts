@@ -5,6 +5,7 @@ import { computeInvoice } from "./invoice.ts";
 import type { Receipt } from "./share.ts";
 import { operationKey, settleOperation, isNetworkError, pendingOperations } from "./op-key.ts";
 import { resolveBranchSelection } from "./branch-selection.ts";
+import { parseCashShift, type CashShift } from "./till.ts";
 import { parseReturnContext, previewReturn, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
 
 export type ShopContext = {
@@ -383,6 +384,33 @@ export async function recordSalesReturn(
     returnId: r.return_id, number: r.number, total: BigInt(r.total_minor ?? preview.total.toString()),
     refund: BigInt(r.refund_minor ?? refund.toString()), credit: BigInt(r.credit_minor ?? credit.toString()), replayed: r.replayed === true,
   };
+}
+
+/* ---------------- إغلاق الصندوق ---------------- */
+export async function loadCashShift(sb: SupabaseClient, ctx: ShopContext): Promise<CashShift> {
+  if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
+  const { data, error } = await sb.rpc("get_cash_shift", { p_org: ctx.orgId, p_cashbox: ctx.cashboxId });
+  if (error) fail("تعذر تحميل ملخص الوردية", error.message);
+  return parseCashShift(data);
+}
+
+/**
+ * Records what is physically in the drawer. The server compares it with the ledger, posts any
+ * shortage or overage, and replays the first result when retried with the same key.
+ */
+export async function recordCashCount(
+  sb: SupabaseClient, ctx: ShopContext, countedMinor: bigint, note: string,
+): Promise<{ expected: bigint; counted: bigint; difference: bigint; replayed: boolean }> {
+  if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
+  if (countedMinor < 0n) fail("المبلغ المعدود لا يكون سالباً");
+  const why = note.trim().slice(0, 300);
+  const payload = { org: ctx.orgId, cashbox: ctx.cashboxId, counted: countedMinor, why };
+  const { data } = await keyed(ctx, `till:${ctx.orgId}:${ctx.cashboxId}`, payload, "shop-till", (key) => sb.rpc("record_cash_count", {
+    p_org: ctx.orgId, p_cashbox: ctx.cashboxId, p_counted_minor: countedMinor.toString(), p_key: key, p_note: why || null,
+  }), "لم يُسجَّل إغلاق الصندوق");
+  const r = data as { expected_minor?: string; counted_minor?: string; difference_minor?: string; replayed?: boolean } | null;
+  if (!r?.expected_minor || r.counted_minor === undefined || r.difference_minor === undefined) fail("لم يُسجَّل إغلاق الصندوق");
+  return { expected: BigInt(r.expected_minor), counted: BigInt(r.counted_minor), difference: BigInt(r.difference_minor), replayed: r.replayed === true };
 }
 
 export type RecentItem = { id: string; number: string; kind: "sales" | "purchase"; createdAt: string; total: bigint; paid: bigint; party: string | null };

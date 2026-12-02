@@ -15,6 +15,7 @@ import { InventoryScreen } from "./ShopInventory";
 import { ContactsScreen } from "./ContactsScreen";
 import { StatementSheet } from "./StatementSheet";
 import { ReturnSheet, canReturn } from "./ReturnSheet";
+import { TillSheet, canCloseTill } from "./TillSheet";
 import { FxEditor } from "@/components/premium/fx";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } from "./ShopScreens";
 import { dateText, planName } from "./ShopBits";
@@ -106,7 +107,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [todayKey, setTodayKey] = useState(0);
   const [today, setToday] = useState<TodayFigures | null>(null);
   const [todayBusy, setTodayBusy] = useState(false);
-  const [sheet, setSheet] = useState<"subscription" | "staff" | "codes" | "add" | "more" | "notes" | null>(null);
+  const [sheet, setSheet] = useState<"subscription" | "staff" | "codes" | "add" | "more" | "notes" | "till" | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [appearance, setAppearance, dark] = useAppearance();
@@ -280,6 +281,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     { id: "sell", ar: "بيع", en: "Sell", hintAr: "فاتورة مبيعات وإيصال", hintEn: "Sales invoice & receipt", icon: "sales", tile: "green", run: () => go("sell") },
     fullAccess && { id: "buy", ar: "شراء", en: "Buy", hintAr: "بضاعة من مورد", hintEn: "Stock from a supplier", icon: "purchases", tile: "blue", run: () => go("buy") },
     fullAccess && { id: "expense", ar: "مصروف", en: "Expense", hintAr: "إيجار، كهرباء، رواتب", hintEn: "Rent, utilities, wages", icon: "expenses", tile: "orange", run: () => go("expense") },
+    canCloseTill(ctx) && { id: "till", ar: "إغلاق الصندوق", en: "Close the till", hintAr: "عدّ النقد ومطابقته", hintEn: "Count and match the cash", icon: "cashbox", tile: "navy", run: () => { recordUse(ctx.orgId, ctx.userId, "till"); setSheet("till"); } },
     { id: "debts", ar: "قبض أو دفع دَين", en: "Settle a debt", hintAr: "من زبون أو لمورد", hintEn: "From a customer or to a supplier", icon: "debts", tile: "gold", run: () => go("debts") },
     fullAccess && { id: "stock", ar: "صنف أو جرد", en: "Item or count", hintAr: "إضافة صنف وتعديل الكمية", hintEn: "Add items, adjust stock", icon: "inventory", tile: "sky", run: () => go("stock") },
     fullAccess && { id: "contact", ar: "زبون أو مورد", en: "Customer or supplier", hintAr: "إضافة اسم وهاتف", hintEn: "Add a name and phone", icon: "customers", tile: "purple", run: () => go("contacts") },
@@ -418,6 +420,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       )}
       {sheet === "subscription" && <SubscriptionSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} onChanged={() => void refresh()} />}
       {sheet === "staff" && <StaffSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} />}
+      {sheet === "till" && <TillSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} onDone={changed} />}
       {sheet === "codes" && <CodesSheet notify={notify} onClose={() => setSheet(null)} />}
       {statement && <StatementSheet ctx={ctx} notify={notify} contact={statement} onClose={() => setStatement(null)} version={statementVersion}
         onReturn={canReturn(ctx) && statement.side === "receivable" ? setReturning : undefined} />}
