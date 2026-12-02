@@ -8,13 +8,16 @@ import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { localizeErrorText } from "@/lib/rpc-errors";
 import { withBasePath } from "@/lib/base-path";
 import type { Receipt } from "@/lib/share";
-import { createShop, loadContext, loadReceipt, loadToday, reconcilePendingTrades, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
+import { createShop, loadContext, loadReceipt, loadToday, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { parseMinor } from "@/lib/money";
 import { canManage, CodesSheet, StaffSheet, SubscriptionSheet, subscriptionLine } from "./ShopAdmin";
 import { InventoryScreen } from "./ShopInventory";
 import { ContactsScreen } from "./ContactsScreen";
 import { StatementSheet } from "./StatementSheet";
 import { ReturnSheet, canReturn } from "./ReturnSheet";
+import { OutboxBar } from "./OutboxBar";
+import { outboxKey, readOutbox, writeOutbox, type OutboxSale } from "@/lib/outbox";
+import { TillSheet, canCloseTill } from "./TillSheet";
 import { FxEditor } from "@/components/premium/fx";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } from "./ShopScreens";
 import { dateText, planName } from "./ShopBits";
@@ -46,6 +49,12 @@ const TITLES: Record<Tab, [string, string]> = {
   company: ["الشركة والعملات والإقفال", "Company, currencies & closing"], owner: ["لوحة مالك المنصة", "Platform owner"],
 };
 const ORG_KEY = "sama-org";
+const CTX_KEY = "sama-ctx";
+/** Sign out and forget the shop context saved for offline use on this device. */
+function signOutClean() {
+  try { localStorage.removeItem(CTX_KEY); } catch { /* optional */ }
+  return supabase.auth.signOut();
+}
 const BRANCH_KEY = "sama-branch:";
 const PRO_SECTION: Partial<Record<Tab, ProSection>> = {
   accounting: "accounting", cash: "cash", reports: "reports", warehouse: "inventory", partners: "contacts",
@@ -106,7 +115,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [todayKey, setTodayKey] = useState(0);
   const [today, setToday] = useState<TodayFigures | null>(null);
   const [todayBusy, setTodayBusy] = useState(false);
-  const [sheet, setSheet] = useState<"subscription" | "staff" | "codes" | "add" | "more" | "notes" | null>(null);
+  const [sheet, setSheet] = useState<"subscription" | "staff" | "codes" | "add" | "more" | "notes" | "till" | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [appearance, setAppearance, dark] = useAppearance();
@@ -128,13 +137,30 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const refresh = useCallback(async () => {
     try {
       const c = await loadContext(supabase, readStore(ORG_KEY), (org) => readStore(`${BRANCH_KEY}${org}`));
-      if (!c) { setPhase("login"); setCtx(null); return; }
+      if (!c) {
+        if (resumeOffline()) return;
+        setPhase("login"); setCtx(null); return;
+      }
       setCtx(c);
       if (c.needsOrgChoice) setPhase("chooseOrg");
       else if (!c.orgId) setPhase("setup");
       else if (!c.branchId && (c.branches?.length ?? 0) > 1) setPhase("chooseBranch");
-      else setPhase("ready");
-    } catch (e) { notify("err", e instanceof Error ? e.message : tr("تعذر التحميل", "Could not load")); setPhase("login"); }
+      else { setPhase("ready"); try { localStorage.setItem(CTX_KEY, JSON.stringify(c)); } catch { /* optional */ } }
+    } catch (e) {
+      if (resumeOffline()) return;
+      notify("err", e instanceof Error ? e.message : tr("تعذر التحميل", "Could not load")); setPhase("login");
+    }
+    // Opened without a connection: continue with the last shop context saved on this device.
+    function resumeOffline(): boolean {
+      if (typeof navigator === "undefined" || navigator.onLine !== false) return false;
+      try {
+        const saved = JSON.parse(localStorage.getItem(CTX_KEY) ?? "null") as ShopContext | null;
+        if (!saved?.orgId || !saved.userId) return false;
+        setCtx(saved); setPhase("ready");
+        notify("ok", tr("لا يوجد اتصال: يمكنك البيع، وتُرسل المبيعات عند عودة الإنترنت.", "Offline: you can sell; sales are sent when the internet is back."));
+        return true;
+      } catch { return false; }
+    }
   }, [notify, tr]);
 
   useEffect(() => {
@@ -163,6 +189,31 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       if (nums.length) { notify("ok", tr(`عمليات سُجّلت رغم انقطاع الاتصال: ${nums.join("، ")}`, `Recorded despite the lost connection: ${nums.join(", ")}`)); changed(); }
     }).catch(() => { /* offline: try next time */ });
   }, [phase, ctx, notify, tr, changed]);
+
+  // Offline sales: send the device queue now, when the connection returns, and every minute.
+  const [outbox, setOutbox] = useState<OutboxSale[]>([]);
+  const refreshOutbox = useCallback(() => { if (ctx) setOutbox(readOutbox(outboxKey(ctx.orgId, ctx.userId))); }, [ctx]);
+  const syncing = useRef(false);
+  const sync = useCallback(async () => {
+    if (!ctx || syncing.current) return;
+    syncing.current = true;
+    try {
+      const r = await syncOutbox(supabase, ctx);
+      if (r.sent) { notify("ok", tr(`أُرسلت ${r.sent} عملية بيع محفوظة على الجهاز.`, `${r.sent} saved sale(s) sent.`)); changed(); }
+      if (r.failed) notify("err", tr(`رُفضت ${r.failed} عملية بيع محفوظة؛ افتحها من الشريط أعلى الشاشة.`, `${r.failed} saved sale(s) were refused; open them from the bar at the top.`));
+    } catch { /* still offline */ }
+    syncing.current = false;
+    refreshOutbox();
+  }, [ctx, notify, tr, changed, refreshOutbox]);
+  useEffect(() => {
+    if (phase !== "ready" || !ctx?.orgId) return;
+    void sync();
+    const onLine = () => void sync();
+    window.addEventListener("online", onLine);
+    const t = window.setInterval(() => { if (readOutbox(outboxKey(ctx.orgId, ctx.userId)).some((s) => s.status === "pending")) void sync(); else refreshOutbox(); }, 60000);
+    return () => { window.removeEventListener("online", onLine); window.clearInterval(t); };
+  }, [phase, ctx, sync, refreshOutbox]);
+  const [outboxOpen, setOutboxOpen] = useState(false);
 
   const openReceipt = useCallback(async (id: string, fresh = false) => {
     if (!ctx) return;
@@ -202,7 +253,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     setTab("home"); setToday(null); setPhase("loading");
     void refresh();
   }, [refresh]);
-  const signOut = useCallback(() => { void supabase.auth.signOut(); }, []);
+  const signOut = useCallback(() => { void signOutClean(); }, []);
 
   // Ctrl/⌘ + K opens the global search.
   useEffect(() => {
@@ -251,14 +302,14 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
           <AuthFrame lang={lang} setLang={setLang}>
             <Picker title={tr("اختر الشركة", "Choose a company")} hint={tr("لديك أكثر من شركة. اختر التي ستعمل عليها الآن، وتستطيع التبديل من صورتك في الأعلى.", "You belong to several companies. Pick one; you can switch later from your avatar.")}
               items={(ctx.orgs ?? []).map((o) => ({ id: o.id, title: o.name || "—", sub: o.currency }))} icon="branches"
-              onPick={(id) => switchOrg(id)} onSignOut={() => void supabase.auth.signOut()} />
+              onPick={(id) => switchOrg(id)} onSignOut={() => void signOutClean()} />
           </AuthFrame>
         )}
         {phase === "chooseBranch" && ctx && (
           <AuthFrame lang={lang} setLang={setLang}>
             <Picker title={tr("اختر الفرع", "Choose a branch")} hint={tr(`«${ctx.orgName}» لها أكثر من فرع. كل بيع وشراء ودفعة يُسجَّل في الفرع وصندوقه الذي تختاره.`, `"${ctx.orgName}" has several branches. Every sale, purchase and payment is recorded in the branch and cash box you choose.`)}
               items={(ctx.branches ?? []).map((b) => ({ id: b.id, title: b.name, sub: "" }))} icon="home"
-              onPick={(id) => switchBranch(ctx.orgId, id)} onSignOut={() => void supabase.auth.signOut()}
+              onPick={(id) => switchBranch(ctx.orgId, id)} onSignOut={() => void signOutClean()}
               back={(ctx.orgs?.length ?? 0) > 1 ? () => { writeStore(ORG_KEY, ""); setPhase("loading"); void refresh(); } : undefined} />
           </AuthFrame>
         )}
@@ -280,6 +331,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     { id: "sell", ar: "بيع", en: "Sell", hintAr: "فاتورة مبيعات وإيصال", hintEn: "Sales invoice & receipt", icon: "sales", tile: "green", run: () => go("sell") },
     fullAccess && { id: "buy", ar: "شراء", en: "Buy", hintAr: "بضاعة من مورد", hintEn: "Stock from a supplier", icon: "purchases", tile: "blue", run: () => go("buy") },
     fullAccess && { id: "expense", ar: "مصروف", en: "Expense", hintAr: "إيجار، كهرباء، رواتب", hintEn: "Rent, utilities, wages", icon: "expenses", tile: "orange", run: () => go("expense") },
+    canCloseTill(ctx) && { id: "till", ar: "إغلاق الصندوق", en: "Close the till", hintAr: "عدّ النقد ومطابقته", hintEn: "Count and match the cash", icon: "cashbox", tile: "navy", run: () => { recordUse(ctx.orgId, ctx.userId, "till"); setSheet("till"); } },
     { id: "debts", ar: "قبض أو دفع دَين", en: "Settle a debt", hintAr: "من زبون أو لمورد", hintEn: "From a customer or to a supplier", icon: "debts", tile: "gold", run: () => go("debts") },
     fullAccess && { id: "stock", ar: "صنف أو جرد", en: "Item or count", hintAr: "إضافة صنف وتعديل الكمية", hintEn: "Add items, adjust stock", icon: "inventory", tile: "sky", run: () => go("stock") },
     fullAccess && { id: "contact", ar: "زبون أو مورد", en: "Customer or supplier", hintAr: "إضافة اسم وهاتف", hintEn: "Add a name and phone", icon: "customers", tile: "purple", run: () => go("contacts") },
@@ -346,6 +398,10 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             profileMenu={profileMenu} onMobileMenu={() => setSheet("more")} />
 
           <main className="p-content">
+            {outbox.length > 0 && (
+              <OutboxBar ctx={ctx} items={outbox} open={outboxOpen} onToggle={() => setOutboxOpen((v) => !v)} onSync={() => void sync()}
+                onChange={(next) => { writeOutbox(outboxKey(ctx.orgId, ctx.userId), next); refreshOutbox(); if (next.some((x) => x.status === "pending")) void sync(); }} />
+            )}
             {sub?.kind === "expired" && (
               <div className="mb-4 rounded-2xl border border-[var(--p-red)] bg-[var(--p-red-soft)] p-3 text-[14px] leading-6">
                 <b>{tr("انتهى الاشتراك.", "Subscription expired.")}</b> {tr("بياناتك محفوظة وتستطيع رؤيتها، ولتسجيل عمليات جديدة", "Your data is safe and visible. To record new transactions")} {manager ? tr("أدخل كود التفعيل.", "enter an activation code.") : tr("اطلب من صاحب المحل تفعيل الاشتراك.", "ask the shop owner to activate.")}
@@ -418,6 +474,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       )}
       {sheet === "subscription" && <SubscriptionSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} onChanged={() => void refresh()} />}
       {sheet === "staff" && <StaffSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} />}
+      {sheet === "till" && <TillSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} onDone={changed} />}
       {sheet === "codes" && <CodesSheet notify={notify} onClose={() => setSheet(null)} />}
       {statement && <StatementSheet ctx={ctx} notify={notify} contact={statement} onClose={() => setStatement(null)} version={statementVersion}
         onReturn={canReturn(ctx) && statement.side === "receivable" ? setReturning : undefined} />}
@@ -606,7 +663,7 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
         <span><span className="block text-lg font-bold">{tr("أنا موظف في محل", "I'm a staff member")}</span>
           <span className="text-sm text-[var(--p-muted)]">{tr("صاحب المحل يضيفك ببريدك.", "The owner adds you by email.")}</span></span>
       </button>
-      <button onClick={() => void supabase.auth.signOut()} className="w-full py-3 text-sm text-[var(--p-muted)]">{tr("تسجيل الخروج", "Sign out")}</button>
+      <button onClick={() => void signOutClean()} className="w-full py-3 text-sm text-[var(--p-muted)]">{tr("تسجيل الخروج", "Sign out")}</button>
     </div>
   );
   if (mode === "staff") return (

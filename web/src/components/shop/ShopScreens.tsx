@@ -9,6 +9,8 @@ import { formatMinor, parseMinor } from "@/lib/money";
 import { browserCanScan, isNativeApp, scanNative } from "@/lib/scanner";
 import { CategoryChips, dateText, matchCategory } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
+import { amountDueToday, type LinkedDebt } from "@/lib/linked-debt";
+import { cacheKey, loadCache, saveCache } from "@/lib/outbox";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
 import { DualPrice, FxBadge, FxCurToggle, FxHint, useDual, type FxCur } from "@/components/premium/fx";
 import {
@@ -16,7 +18,7 @@ import {
   type Receipt,
 } from "@/lib/share";
 import {
-  addContact, cartTotal, categoriesOf, listBalances, listContacts, listProducts, loadRecent, loadToday, recordExpense, recordTrade, settleBalance,
+  addContact, cartTotal, categoriesOf, listBalances, listContacts, listLinkedDebts, receiveLinkedPayment, queueOfflineSale, LOST_CONNECTION, listProducts, loadRecent, loadToday, recordExpense, recordTrade, settleBalance,
   type Balance, type CartLine, type RecentItem, type ShopContact, type ShopContext, type ShopProduct, type TodayFigures,
 } from "@/lib/shop";
 
@@ -232,7 +234,15 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan }
     try {
       const [p, c] = await Promise.all([listProducts(supabase, ctx), listContacts(supabase, ctx, sales ? "customer" : "supplier")]);
       setProducts(p); setPeople(c);
-    } catch (e) { notify("err", errText(e, tr)); }
+      if (sales) { saveCache(cacheKey("products", ctx.orgId, ctx.currency), p); saveCache(cacheKey("customers", ctx.orgId, ctx.currency), c); }
+    } catch (e) {
+      // Without a connection the sale screen works from the last saved copy of the items.
+      const cp = sales ? loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency)) : [];
+      if (cp.length) {
+        setProducts(cp); setPeople(loadCache<ShopContact>(cacheKey("customers", ctx.orgId, ctx.currency)));
+        notify("ok", tr("لا يوجد اتصال: تعمل الآن من آخر نسخة محفوظة، والمبيعات تُرسل عند عودة الإنترنت.", "Offline: working from the last saved copy; sales are sent when the internet is back."));
+      } else notify("err", errText(e, tr));
+    }
     setLoaded(true);
   }, [ctx, notify, sales, tr]);
   useEffect(() => { void load(); }, [load]);
@@ -307,7 +317,20 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan }
       let contactId: string | null = personId || null;
       if (credit && !contactId && newPerson.trim()) contactId = await addContact(supabase, ctx, newPerson, sales ? "customer" : "supplier", newPhone);
       const paid = credit ? parseMinor(paidNow || "0", ctx.decimals) : total;
-      const done = await recordTrade(supabase, ctx, kind, cart, paid, credit ? contactId : null);
+      const offlineOk = sales && cart.every((l) => l.productId) && (!credit || !!personId);
+      const queue = () => {
+        queueOfflineSale(ctx, cart, paid, credit ? contactId : null);
+        notify("ok", tr("حُفظ البيع على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Sale saved on this device; it will be sent when the internet is back."));
+        setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPaidNow(""); setCheckout(false);
+        onDone();
+      };
+      if (offlineOk && typeof navigator !== "undefined" && navigator.onLine === false) { queue(); setBusy(false); return; }
+      let done: Awaited<ReturnType<typeof recordTrade>>;
+      try { done = await recordTrade(supabase, ctx, kind, cart, paid, credit ? contactId : null); }
+      catch (e) {
+        if (offlineOk && e instanceof Error && e.message.includes(LOST_CONNECTION)) { queue(); setBusy(false); return; }
+        throw e;
+      }
       notify("ok", done.replayed
         ? tr(`هذه العملية سُجّلت من المحاولة السابقة برقم ${done.number} ولم تتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
         : sales ? tr("تم البيع", "Sale recorded") : tr("تم الشراء", "Purchase recorded"));
@@ -491,23 +514,32 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   const dual = useDual(ctx);
   const [side, setSide] = useState<"receivable" | "payable">("receivable");
   const [rows, setRows] = useState<Balance[]>([]);
+  const [linked, setLinked] = useState<Map<string, LinkedDebt>>(new Map());
   const [open, setOpen] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
-    try { setRows(await listBalances(supabase, ctx)); } catch (e) { notify("err", errText(e, tr)); }
+    try {
+      const [b, l] = await Promise.all([listBalances(supabase, ctx), listLinkedDebts(supabase, ctx).catch(() => new Map<string, LinkedDebt>())]);
+      setRows(b); setLinked(l);
+    } catch (e) { notify("err", errText(e, tr)); }
   }, [ctx, notify, tr]);
   useEffect(() => { void load(); }, [load]);
 
+  // A dollar-linked customer owes today's value of the dollar balance, not the last booked lira amount.
+  const dueOf = (b: Balance) => (b.side === "receivable" ? amountDueToday(b.amount, linked.get(b.contactId)) : b.amount);
   const shown = rows.filter((r) => r.side === side);
-  const sum = shown.reduce((t, r) => t + r.amount, 0n);
+  const sum = shown.reduce((t, r) => t + dueOf(r), 0n);
   const dial = dialCodeFor(ctx.currency);
 
   async function settle(b: Balance) {
     setBusy(true);
     try {
       const v = parseMinor(amount || "0", ctx.decimals);
-      const paid = await settleBalance(supabase, ctx, b, v);
+      const ld = b.side === "receivable" ? linked.get(b.contactId) : undefined;
+      const paid = ld && ld.due !== null
+        ? await receiveLinkedPayment(supabase, ctx, b.contactId, v, ld.due)
+        : await settleBalance(supabase, ctx, b, v);
       if (paid.replayed) notify("ok", tr("هذه الدفعة سُجّلت من المحاولة السابقة ولم تتكرر.", "This payment was recorded by the previous attempt; not duplicated."));
       else notify("ok", b.side === "receivable" ? tr(`تم القبض من ${b.name}`, `Received from ${b.name}`) : tr(`تم الدفع إلى ${b.name}`, `Paid to ${b.name}`));
       setOpen(null); setAmount("");
@@ -517,7 +549,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
     setBusy(false);
   }
   function remind(b: Balance) {
-    const text = debtReminderText({ name: b.name, shop: ctx.orgName, amount: b.amount, currency: ctx.currency, decimals: ctx.decimals });
+    const text = debtReminderText({ name: b.name, shop: ctx.orgName, amount: dueOf(b), currency: ctx.currency, decimals: ctx.decimals });
     openExternal(whatsappLink(normalizePhone(b.phone, dial), text));
   }
 
@@ -538,13 +570,20 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
         return (
           <div key={`${b.side}-${b.contactId}`} className="tile">
             <button className="flex w-full items-center gap-3 p-3 text-start" aria-expanded={isOpen}
-              onClick={() => { setOpen(isOpen ? null : b.contactId); setAmount(fmt(ctx, b.amount).replace(/,/g, "")); }}>
+              onClick={() => { setOpen(isOpen ? null : b.contactId); setAmount(fmt(ctx, dueOf(b)).replace(/,/g, "")); }}>
               <Initial name={b.name} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">{b.name}</span>
                 {b.phone && <span className="num text-xs text-[var(--muted)]">{b.phone}</span>}
               </span>
-              <DualPrice ctx={ctx} minor={b.amount} className="text-end font-bold" />
+              <span className="text-end">
+                <DualPrice ctx={ctx} minor={dueOf(b)} className="text-end font-bold" />
+                {b.side === "receivable" && linked.get(b.contactId) && (
+                  <span className="mt-0.5 block text-[11px] font-semibold text-[var(--p-green,#18B879)]">
+                    {tr("مربوط بالدولار", "Dollar-linked")} · $<span className="num" dir="ltr">{formatMinor(linked.get(b.contactId)!.linked, 2)}</span>
+                  </span>
+                )}
+              </span>
             </button>
             {isOpen && (
               <div className="space-y-2 border-t border-[var(--line)] p-3">
@@ -555,6 +594,17 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
                   </button>
                 </div>
                 <FxHint ctx={ctx} dual={dual} text={amount} cur="shop" className="!mt-0 px-1" />
+                {b.side === "receivable" && linked.get(b.contactId) && (() => {
+                  const ld = linked.get(b.contactId)!;
+                  const delta = ld.due !== null ? ld.due - ld.book : 0n;
+                  return (
+                    <p className="rounded-lg bg-[var(--p-green-soft,#E3F7EF)] px-3 py-2 text-xs leading-5">
+                      {tr(`الدين $${formatMinor(ld.linked, 2)} بسعر ${ld.rate ?? "—"}.`, `Debt $${formatMinor(ld.linked, 2)} at ${ld.rate ?? "—"}.`)}{" "}
+                      {delta > 0n ? tr(`ارتفع بـ ${fmt(ctx, delta)} منذ آخر تحديث بسبب الصرف.`, `Up ${fmt(ctx, delta)} since the last update because of the rate.`)
+                        : delta < 0n ? tr(`انخفض بـ ${fmt(ctx, -delta)} منذ آخر تحديث بسبب الصرف.`, `Down ${fmt(ctx, -delta)} since the last update because of the rate.`) : ""}
+                    </p>
+                  );
+                })()}
                 <div className="flex gap-2">
                   {b.side === "receivable" && (
                     <button onClick={() => remind(b)} className="btn btn-soft flex-1">

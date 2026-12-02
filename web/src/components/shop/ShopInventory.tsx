@@ -75,6 +75,11 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
                   <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-[var(--muted)]">
                     <span>{i.category ?? tr("بلا قسم", "Uncategorised")}</span>
                     <span>{tr("بيع", "Sale")} <DualPrice ctx={ctx} minor={BigInt(i.price_minor)} code={false} inline className="font-semibold text-[var(--ink)]" subClassName="!text-[11px]" /></span>
+                    {i.list_currency === "USD" && i.list_price_minor != null && (
+                      <span className="chip bg-[var(--p-green-soft,#E3F7EF)] px-1.5 text-[11px] font-bold text-[var(--p-green,#18B879)]" title={tr("مثبّت بالدولار", "Pinned to the dollar")}>
+                        $<span className="num" dir="ltr">{formatMinor(BigInt(i.list_price_minor), 2)}</span>
+                      </span>
+                    )}
                     {BigInt(i.cost_minor) > 0n && (
                       <span>{tr("شراء", "Cost")} <DualPrice ctx={ctx} minor={BigInt(i.cost_minor)} code={false} inline subClassName="!text-[11px]" /></span>
                     )}
@@ -126,6 +131,11 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
   const dual = useDual(ctx);
   const [priceCur, setPriceCur] = useState<FxCur>("shop");
   const [costCur, setCostCur] = useState<FxCur>("shop");
+  // Dollar-pinned price: only for a shop that sells in another currency with a USD rate set.
+  const canPinUsd = ctx.currency !== "USD" && dual.other === "USD";
+  const wasPinned = item?.list_currency === "USD" && item.list_price_minor != null;
+  const [pinUsd, setPinUsd] = useState(wasPinned);
+  const [usdPrice, setUsdPrice] = useState(wasPinned ? formatMinor(BigInt(item!.list_price_minor!), 2).replace(/,/g, "") : "");
 
   async function scanSku() {
     if (!isNativeApp()) return notify("err", tr("مسح الباركود متاح في تطبيق أندرويد. اكتب الرقم بيدك.", "Barcode scanning is available in the Android app. Type the number instead."));
@@ -136,7 +146,9 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
     setBusy(true);
     try {
       // A price typed in the other currency is converted exactly into shop-currency minor units.
-      const priceMinor = dual.toShopMinor(price || "0", priceCur);
+      const listUsdMinor = pinUsd && canPinUsd ? parseMinor(usdPrice || "0", dual.otherDecimals) : wasPinned ? null : undefined;
+      if (listUsdMinor !== undefined && listUsdMinor !== null && listUsdMinor <= 0n) throw new Error(tr("اكتب سعر البيع بالدولار.", "Enter the price in dollars."));
+      const priceMinor = listUsdMinor ? dual.toShopMinor(usdPrice, "other") : dual.toShopMinor(price || "0", priceCur);
       const costMinor = dual.toShopMinor(cost || "0", costCur);
       const qtyMilli = track && qty.trim() ? parseMinor(qty, 3) : null;
       if (qtyMilli !== null && qtyMilli > 0n && costMinor <= 0n && (!item || qtyMilli > item.qtyMilli)) {
@@ -144,7 +156,7 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
       }
       const id = await saveProduct(supabase, ctx, {
         id: item?.id ?? null, name, sku, category, unit, priceMinor, costMinor, trackStock: track,
-        minQtyMilli: track && minQty.trim() ? parseMinor(minQty, 3) : null,
+        minQtyMilli: track && minQty.trim() ? parseMinor(minQty, 3) : null, listUsdMinor,
       });
       if (track && qtyMilli !== null) {
         const wasTracked = item?.track_stock ?? false;
@@ -183,15 +195,27 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
           <div className="seg">{UNITS.map((u) => <button key={u.id} aria-pressed={unit === u.id} onClick={() => setUnit(u.id)}>{lang === "en" ? unitText(u.id, lang) : u.name /* Arabic keeps the lib label */}</button>)}</div>
         </div>
         <div className="grid grid-cols-2 gap-2">
-          <div>
-            <div className="mb-1 flex min-h-6 items-center justify-between gap-1 text-sm text-[var(--muted)]">
-              <span>{tr("سعر البيع", "Selling price")}</span>
-              <FxCurToggle ctx={ctx} dual={dual} cur={priceCur} onCur={(c) => { setPrice(dual.convertText(price, priceCur, c)); setPriceCur(c); }} />
+          {pinUsd && canPinUsd ? (
+            <div>
+              <div className="mb-1 flex min-h-6 items-center justify-between gap-1 text-sm text-[var(--muted)]">
+                <span>{tr("سعر البيع بالدولار", "Selling price in USD")}</span>
+                <span className="chip bg-[var(--p-green-soft,#E3F7EF)] px-2 py-0.5 text-[11px] font-bold text-[var(--p-green,#18B879)]">USD</span>
+              </div>
+              <input className="field num" inputMode="decimal" dir="ltr" value={usdPrice} onChange={(e) => setUsdPrice(e.target.value)} placeholder="0.00"
+                aria-label={tr("سعر البيع بالدولار", "Selling price in USD")} />
+              <FxHint ctx={ctx} dual={dual} text={usdPrice} cur="other" />
             </div>
-            <input className="field num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0"
-              aria-label={`${tr("سعر البيع", "Selling price")} (${priceCur === "other" && dual.other ? dual.other : ctx.currency})`} />
-            <FxHint ctx={ctx} dual={dual} text={price} cur={priceCur} />
-          </div>
+          ) : (
+            <div>
+              <div className="mb-1 flex min-h-6 items-center justify-between gap-1 text-sm text-[var(--muted)]">
+                <span>{tr("سعر البيع", "Selling price")}</span>
+                <FxCurToggle ctx={ctx} dual={dual} cur={priceCur} onCur={(c) => { setPrice(dual.convertText(price, priceCur, c)); setPriceCur(c); }} />
+              </div>
+              <input className="field num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0"
+                aria-label={`${tr("سعر البيع", "Selling price")} (${priceCur === "other" && dual.other ? dual.other : ctx.currency})`} />
+              <FxHint ctx={ctx} dual={dual} text={price} cur={priceCur} />
+            </div>
+          )}
           <div>
             <div className="mb-1 flex min-h-6 items-center justify-between gap-1 text-sm text-[var(--muted)]">
               <span>{tr("سعر الشراء", "Cost price")}</span>
@@ -202,6 +226,21 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
             <FxHint ctx={ctx} dual={dual} text={cost} cur={costCur} />
           </div>
         </div>
+        {(canPinUsd || wasPinned) && (
+          <label className="tile flex items-center justify-between gap-3 p-3">
+            <span>
+              <span className="block font-semibold">{tr("ثبّت سعر البيع بالدولار", "Pin the selling price to the dollar")}</span>
+              <span className="text-xs text-[var(--muted)]">{tr(`يتغيّر سعره بالـ${ctx.currency} وحده عند تغيير سعر الصرف.`, `Its ${ctx.currency} price follows the exchange rate automatically.`)}</span>
+            </span>
+            <input type="checkbox" className="h-6 w-6 accent-[var(--primary)]" checked={pinUsd} disabled={!canPinUsd && !pinUsd}
+              onChange={(e) => {
+                const on = e.target.checked;
+                if (on && !usdPrice) setUsdPrice(dual.convertText(price, priceCur, "other"));
+                if (!on && usdPrice) { setPrice(dual.convertText(usdPrice, "other", "shop")); setPriceCur("shop"); }
+                setPinUsd(on);
+              }} />
+          </label>
+        )}
         <div className="tile p-3">
           <label className="flex items-center justify-between gap-3">
             <span><span className="block font-semibold">{tr("عدّ الكمية في المخزون", "Track stock quantity")}</span><span className="text-xs text-[var(--muted)]">{tr("أوقفه للخدمات أو ما لا يُعدّ.", "Turn off for services or things you don't count.")}</span></span>

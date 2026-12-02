@@ -5,6 +5,10 @@ import { computeInvoice } from "./invoice.ts";
 import type { Receipt } from "./share.ts";
 import { operationKey, settleOperation, isNetworkError, pendingOperations } from "./op-key.ts";
 import { resolveBranchSelection } from "./branch-selection.ts";
+import { localizeErrorText } from "./rpc-errors.ts";
+import { parseCashShift, type CashShift } from "./till.ts";
+import { flushOutbox, makeOfflineSale, outboxKey, readOutbox, writeOutbox, type OutboxSale, type SendResult } from "./outbox.ts";
+import { parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
 import { parseReturnContext, previewReturn, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
 
 export type ShopContext = {
@@ -29,7 +33,12 @@ export type ShopContext = {
   needsOrgChoice?: boolean;
 };
 
-export type ShopProduct = { id: string; sku: string; name: string; price_minor: string; cost_minor: string; track_stock: boolean; currency: string; category: string | null; unit: string; min_qty_milli: string | null };
+export type ShopProduct = {
+  id: string; sku: string; name: string; price_minor: string; cost_minor: string; track_stock: boolean; currency: string;
+  category: string | null; unit: string; min_qty_milli: string | null;
+  /** Dollar-listed item (0057): price_minor follows list_price_minor × today's rate on the server. */
+  list_currency?: string | null; list_price_minor?: string | null;
+};
 export type ShopContact = { id: string; name: string; kind: "customer" | "supplier" | "both"; phone: string | null; currency: string };
 export type CartLine = { productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; barcode?: string | null };
 export type Balance = { contactId: string; name: string; phone: string | null; side: "receivable" | "payable"; amount: bigint };
@@ -164,11 +173,18 @@ export async function createShop(sb: SupabaseClient, name: string, currency: str
   if (error) fail("تعذر إنشاء المحل", error.message);
 }
 
+const PRODUCT_COLS = "id, sku, name, price_minor, cost_minor, track_stock, currency, category, unit, min_qty_milli";
+
 export async function listProducts(sb: SupabaseClient, ctx: ShopContext): Promise<ShopProduct[]> {
-  const { data, error } = await sb.from("v_products_safe").select("id, sku, name, price_minor, cost_minor, track_stock, currency, category, unit, min_qty_milli")
+  const query = (cols: string) => sb.from("v_products_safe").select(cols)
     .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).order("name");
+  let { data, error } = await query(`${PRODUCT_COLS}, list_currency, list_price_minor`);
+  // A database without 0057 has no list-price columns: the items still load without them.
+  if (error && /list_currency|list_price_minor|42703/.test(`${error.message} ${(error as { code?: string }).code ?? ""}`)) {
+    ({ data, error } = await query(PRODUCT_COLS));
+  }
   if (error) fail("تعذر تحميل الأصناف", error.message);
-  return (data ?? []) as ShopProduct[];
+  return (data ?? []) as unknown as ShopProduct[];
 }
 
 export async function listContacts(sb: SupabaseClient, ctx: ShopContext, kind: "customer" | "supplier"): Promise<ShopContact[]> {
@@ -251,6 +267,62 @@ export async function recordTrade(
   return { invoiceId: r.invoice_id, number: r.number, replayed: r.replayed === true };
 }
 
+/* ---------------- البيع دون إنترنت ---------------- */
+export const LOST_CONNECTION = "انقطع الاتصال قبل وصول الرد";
+
+/**
+ * Puts a sale in the device queue. When the online attempt was lost in transit, the queued sale
+ * keeps that attempt's key and date, so if it did reach the server it is replayed, never doubled.
+ */
+export function queueOfflineSale(ctx: ShopContext, lines: CartLine[], paidMinor: bigint, contactId: string | null): OutboxSale {
+  const active = lines.filter((l) => l.qtyMilli > 0n);
+  const total = cartTotal(active);
+  const cashbox = paidMinor > 0n ? ctx.cashboxId : null;
+  const wire = active.map((l) => ({ product_id: l.productId ?? "", qty_milli: l.qtyMilli.toString(), unit_minor: l.unitMinor.toString() }));
+  const payload = { org: ctx.orgId, branch: ctx.branchId, kind: "sales", contact: contactId, currency: ctx.currency, lines: wire, paid: paidMinor, cashbox };
+  const slot = `${ctx.userId}:trade:${ctx.orgId}:sales`;
+  const sale = makeOfflineSale({
+    orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, cashboxId: ctx.cashboxId, contactId,
+    lines: active.map((l) => ({ productId: l.productId, name: l.name, qtyMilli: l.qtyMilli, unitMinor: l.unitMinor })),
+    paidMinor, totalMinor: total, date: todayISO(),
+  });
+  const pending = operationKey(slot, payload, "shop-sale", todayISO());
+  const queued = pending.reused ? { ...sale, key: pending.key, date: pending.date } : sale;
+  settleOperation(slot);
+  const box = outboxKey(ctx.orgId, ctx.userId);
+  writeOutbox(box, [...readOutbox(box), queued]);
+  return queued;
+}
+
+/** Sends one queued sale with its own key and date; tells a network failure from a refusal. */
+export async function sendOfflineSale(sb: SupabaseClient, s: OutboxSale): Promise<SendResult> {
+  try {
+    const { data, error } = await sb.rpc("record_shop_trade", {
+      p_org: s.orgId, p_branch: s.branchId, p_kind: "sales", p_contact: s.contactId, p_currency: s.currency,
+      p_lines: s.lines.map(({ product_id, qty_milli, unit_minor }) => ({ product_id, qty_milli, unit_minor })),
+      p_paid_minor: s.paidMinor, p_cashbox: s.cashboxId, p_key: s.key, p_issue_date: s.date,
+    });
+    if (error) return { ok: false, network: isNetworkError(error.message), message: localizeErrorText(error.message) };
+    return (data as { invoice_id?: string } | null)?.invoice_id ? { ok: true } : { ok: false, network: false, message: "لم تُسجَّل العملية" };
+  } catch (e) {
+    const m = e instanceof Error ? e.message : String(e);
+    return { ok: false, network: true, message: m };
+  }
+}
+
+/** Sends everything queued on this device for this user; safe to call often. */
+export async function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | "userId">): Promise<{ sent: number; failed: number; pending: number }> {
+  const box = outboxKey(ctx.orgId, ctx.userId);
+  const items = readOutbox(box);
+  if (!items.some((s) => s.status === "pending")) return { sent: 0, failed: 0, pending: 0 };
+  const r = await flushOutbox(items, (s) => sendOfflineSale(sb, s));
+  // Re-read before writing: a sale queued meanwhile must not be lost.
+  const now = readOutbox(box);
+  const handled = new Set(items.map((s) => s.key));
+  writeOutbox(box, [...r.left, ...now.filter((s) => !handled.has(s.key))]);
+  return { sent: r.sent, failed: r.failed, pending: r.left.filter((s) => s.status === "pending").length };
+}
+
 export async function recordExpense(sb: SupabaseClient, ctx: ShopContext, amountMinor: bigint, what: string, note: string): Promise<{ replayed: boolean }> {
   if (amountMinor <= 0n) fail("اكتب المبلغ");
   if (!ctx.branchId) fail("لا يوجد فرع للمحل");
@@ -284,6 +356,54 @@ export async function settleBalance(sb: SupabaseClient, ctx: ShopContext, b: Bal
     p_currency: ctx.currency, p_amount_minor: amountMinor.toString(), p_date: date, p_key: key,
   }), "لم تُسجَّل الدفعة");
   return { replayed: reused };
+}
+
+/* ---------------- الدَّين المربوط بالدولار ---------------- */
+/** Linked customers of the organization; empty on a database without 0058. */
+export async function listLinkedDebts(sb: SupabaseClient, ctx: ShopContext): Promise<Map<string, LinkedDebt>> {
+  const { data, error } = await sb.rpc("list_linked_debts", { p_org: ctx.orgId });
+  if (error) {
+    if (/PGRST202|could not find the function/i.test(`${(error as { code?: string }).code ?? ""} ${error.message}`)) return new Map();
+    fail("تعذر تحميل الديون المربوطة بالدولار", error.message);
+  }
+  return parseLinkedDebts(data);
+}
+
+export async function getLinkedDebt(sb: SupabaseClient, ctx: ShopContext, contactId: string): Promise<LinkedDebt | null> {
+  const { data, error } = await sb.rpc("get_linked_debt", { p_org: ctx.orgId, p_contact: contactId });
+  if (error) {
+    if (/PGRST202|could not find the function/i.test(`${(error as { code?: string }).code ?? ""} ${error.message}`)) return null;
+    fail("تعذر تحميل الدَّين المربوط", error.message);
+  }
+  return parseLinkedDebt(data);
+}
+
+/** Payment from a dollar-linked customer: revalued at today's rate, then received, in one call. */
+export async function receiveLinkedPayment(
+  sb: SupabaseClient, ctx: ShopContext, contactId: string, amountMinor: bigint, dueMinor: bigint,
+): Promise<{ replayed: boolean; revaluation: bigint; dueLeft: bigint }> {
+  if (amountMinor <= 0n) fail("اكتب المبلغ");
+  if (amountMinor > dueMinor) fail("المبلغ أكبر من الدين بسعر اليوم");
+  if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
+  const payload = { contact: contactId, branch: ctx.branchId, cashbox: ctx.cashboxId, amount: amountMinor, linked: true };
+  const { data, reused } = await keyed(ctx, `pay:${ctx.orgId}:${contactId}`, payload, "shop-pay-usd", (key, date) => sb.rpc("receive_linked_payment", {
+    p_org: ctx.orgId, p_contact: contactId, p_branch: ctx.branchId, p_cashbox: ctx.cashboxId,
+    p_amount_minor: amountMinor.toString(), p_date: date, p_key: key,
+  }), "لم تُسجَّل الدفعة");
+  const r = (data ?? {}) as { revaluation_minor?: string; due_left_minor?: string; replayed?: boolean };
+  return { replayed: reused || r.replayed === true, revaluation: BigInt(r.revaluation_minor ?? "0"), dueLeft: BigInt(r.due_left_minor ?? "0") };
+}
+
+/** Links a customer's debt to the dollar (currency "USD") or unlinks it (null, revalued first). */
+export async function setDebtLink(sb: SupabaseClient, ctx: ShopContext, contactId: string, currency: "USD" | null): Promise<void> {
+  if (currency) {
+    const { error } = await sb.rpc("set_contact_debt_link", { p_org: ctx.orgId, p_contact: contactId, p_currency: currency, p_key: null });
+    if (error) fail("لم يُربط الدَّين بالدولار", error.message);
+    return;
+  }
+  await keyed(ctx, `unlink:${ctx.orgId}:${contactId}`, { contact: contactId }, "shop-unlink", (key) => sb.rpc("set_contact_debt_link", {
+    p_org: ctx.orgId, p_contact: contactId, p_currency: null, p_key: key,
+  }), "لم يُلغَ ربط الدَّين");
 }
 
 export type TodayFigures = {
@@ -383,6 +503,33 @@ export async function recordSalesReturn(
     returnId: r.return_id, number: r.number, total: BigInt(r.total_minor ?? preview.total.toString()),
     refund: BigInt(r.refund_minor ?? refund.toString()), credit: BigInt(r.credit_minor ?? credit.toString()), replayed: r.replayed === true,
   };
+}
+
+/* ---------------- إغلاق الصندوق ---------------- */
+export async function loadCashShift(sb: SupabaseClient, ctx: ShopContext): Promise<CashShift> {
+  if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
+  const { data, error } = await sb.rpc("get_cash_shift", { p_org: ctx.orgId, p_cashbox: ctx.cashboxId });
+  if (error) fail("تعذر تحميل ملخص الوردية", error.message);
+  return parseCashShift(data);
+}
+
+/**
+ * Records what is physically in the drawer. The server compares it with the ledger, posts any
+ * shortage or overage, and replays the first result when retried with the same key.
+ */
+export async function recordCashCount(
+  sb: SupabaseClient, ctx: ShopContext, countedMinor: bigint, note: string,
+): Promise<{ expected: bigint; counted: bigint; difference: bigint; replayed: boolean }> {
+  if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
+  if (countedMinor < 0n) fail("المبلغ المعدود لا يكون سالباً");
+  const why = note.trim().slice(0, 300);
+  const payload = { org: ctx.orgId, cashbox: ctx.cashboxId, counted: countedMinor, why };
+  const { data } = await keyed(ctx, `till:${ctx.orgId}:${ctx.cashboxId}`, payload, "shop-till", (key) => sb.rpc("record_cash_count", {
+    p_org: ctx.orgId, p_cashbox: ctx.cashboxId, p_counted_minor: countedMinor.toString(), p_key: key, p_note: why || null,
+  }), "لم يُسجَّل إغلاق الصندوق");
+  const r = data as { expected_minor?: string; counted_minor?: string; difference_minor?: string; replayed?: boolean } | null;
+  if (!r?.expected_minor || r.counted_minor === undefined || r.difference_minor === undefined) fail("لم يُسجَّل إغلاق الصندوق");
+  return { expected: BigInt(r.expected_minor), counted: BigInt(r.counted_minor), difference: BigInt(r.difference_minor), replayed: r.replayed === true };
 }
 
 export type RecentItem = { id: string; number: string; kind: "sales" | "purchase"; createdAt: string; total: bigint; paid: bigint; party: string | null };
@@ -540,6 +687,8 @@ export function categoriesOf(items: Array<{ category: string | null }>): string[
 export type ProductInput = {
   id: string | null; name: string; sku: string; category: string; unit: string;
   priceMinor: bigint; costMinor: bigint; trackStock: boolean; minQtyMilli: bigint | null;
+  /** Dollar list price in cents: a value pins the item to the dollar, null unpins it, undefined leaves it. */
+  listUsdMinor?: bigint | null;
 };
 
 export async function saveProduct(sb: SupabaseClient, ctx: ShopContext, p: ProductInput): Promise<string> {
@@ -550,7 +699,36 @@ export async function saveProduct(sb: SupabaseClient, ctx: ShopContext, p: Produ
     p_track_stock: p.trackStock, p_min_qty_milli: p.minQtyMilli === null ? null : p.minQtyMilli.toString(),
   });
   if (error || typeof data !== "string") fail("لم يُحفظ الصنف", error?.message);
+  if (p.listUsdMinor !== undefined) {
+    if (p.listUsdMinor !== null && p.listUsdMinor < 0n) fail("سعر الدولار لا يكون سالباً");
+    const r = await sb.rpc("set_product_list_price", {
+      p_org: ctx.orgId, p_product: data, p_currency: p.listUsdMinor === null ? null : "USD",
+      p_price_minor: p.listUsdMinor === null ? null : p.listUsdMinor.toString(),
+    });
+    if (r.error) fail("حُفظ الصنف لكن لم يُثبَّت سعره بالدولار", r.error.message);
+  }
   return data;
+}
+
+/** Rounding step of lira prices derived from dollar prices (minor units of the shop currency). */
+export async function getListPriceStep(sb: SupabaseClient, ctx: ShopContext): Promise<bigint> {
+  const { data, error } = await sb.rpc("get_list_price_step", { p_org: ctx.orgId });
+  if (error || typeof data !== "string" || !/^[1-9]\d*$/.test(data)) return 1n;
+  return BigInt(data);
+}
+
+export async function setListPriceStep(sb: SupabaseClient, ctx: ShopContext, stepMinor: bigint): Promise<number> {
+  const { data, error } = await sb.rpc("set_list_price_step", { p_org: ctx.orgId, p_step_minor: stepMinor.toString() });
+  if (error) fail("لم يُحفظ التقريب", error.message);
+  return Number((data as { repriced?: number } | null)?.repriced ?? 0);
+}
+
+/** One tap: every item priced in the shop currency gets a dollar price at today's rate. */
+export async function listAllPricesInUsd(sb: SupabaseClient, ctx: ShopContext): Promise<{ listed: number; skipped: number }> {
+  const { data, error } = await sb.rpc("list_all_prices_in", { p_org: ctx.orgId, p_currency: "USD" });
+  if (error) fail("لم تُحوَّل الأسعار", error.message);
+  const r = (data ?? {}) as { listed?: number; skipped?: number };
+  return { listed: Number(r.listed ?? 0), skipped: Number(r.skipped ?? 0) };
 }
 
 /** Stock that was already on the shelf: added at its buying price, without counting as profit. */

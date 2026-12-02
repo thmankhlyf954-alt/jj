@@ -9,7 +9,8 @@ import {
   convertMinor, decimalsOf, FX_DEFAULT_LOCAL, FX_LOCALS, formatRate, fxStorageKey, normalizeRate, otherCurrency, parseFxSetting, parseRate,
   type DecimalsMap, type FxSetting,
 } from "@/lib/fx";
-import type { ShopContext } from "@/lib/shop";
+import { getListPriceStep, listAllPricesInUsd, setListPriceStep, type ShopContext } from "@/lib/shop";
+import { localizeErrorText } from "@/lib/rpc-errors";
 import { Sheet } from "@/components/shop/ShopScreens";
 import { useTr } from "./i18n";
 
@@ -386,7 +387,83 @@ export function FxEditor({ ctx, onClose }: { ctx: ShopContext; onClose: () => vo
           <button type="button" onClick={() => { clearFx(); onClose(); }} className="btn btn-soft w-full text-[var(--pome)]">{tr("إزالة سعر الصرف", "Remove exchange rate")}</button>
         )}
         <p className="text-center text-xs text-[var(--p-muted)]">{tr("يُحفظ السعر على هذا الجهاز.", "The rate is saved on this device.")}</p>
+        {shop !== "USD" && ["owner", "admin"].includes(ctx.role) && <DollarPricing ctx={ctx} />}
       </div>
     </Sheet>
+  );
+}
+
+/** Owner tools for dollar-pinned items: rounding of the derived local price, and pinning every item at once. */
+function DollarPricing({ ctx }: { ctx: ShopContext }) {
+  const tr = useTr();
+  const scale = 10n ** BigInt(ctx.decimals);
+  const steps: Array<[bigint, string, string]> = [
+    [1n, "بدون تقريب", "Exact"], [50n * scale, "لأقرب 50", "Nearest 50"], [100n * scale, "لأقرب 100", "Nearest 100"],
+    [500n * scale, "لأقرب 500", "Nearest 500"], [1000n * scale, "لأقرب 1000", "Nearest 1000"],
+  ];
+  const [step, setStep] = useState<bigint | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirmAll, setConfirmAll] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void getListPriceStep(supabase, ctx).then((v) => { if (live) setStep(v); });
+    return () => { live = false; };
+  }, [ctx]);
+
+  const pick = async (v: bigint) => {
+    setBusy(true); setMsg(null);
+    try {
+      const n = await setListPriceStep(supabase, ctx, v);
+      setStep(v);
+      setMsg({ ok: true, text: tr(`حُفظ التقريب، وأُعيد تسعير ${n} صنف.`, `Rounding saved; ${n} items repriced.`) });
+    } catch (e) { setMsg({ ok: false, text: localizeErrorText(e instanceof Error ? e.message : String(e)) }); }
+    setBusy(false);
+  };
+  const pinAll = async () => {
+    setBusy(true); setMsg(null); setConfirmAll(false);
+    try {
+      const r = await listAllPricesInUsd(supabase, ctx);
+      setMsg({ ok: true, text: r.skipped
+        ? tr(`ثُبّت ${r.listed} صنف بالدولار، وتُرك ${r.skipped} لعدم وجود سعر صرف.`, `${r.listed} items pinned; ${r.skipped} skipped without a rate.`)
+        : tr(`كل الأصناف (${r.listed}) مثبّتة بالدولار الآن.`, `All ${r.listed} items are now pinned to the dollar.`) });
+    } catch (e) { setMsg({ ok: false, text: localizeErrorText(e instanceof Error ? e.message : String(e)) }); }
+    setBusy(false);
+  };
+
+  return (
+    <div className="mt-2 space-y-3 border-t border-[var(--p-line)] pt-4">
+      <div>
+        <div className="font-semibold">{tr("الأصناف المسعّرة بالدولار", "Dollar-priced items")}</div>
+        <p className="text-xs leading-5 text-[var(--p-muted)]">
+          {tr(`عند حفظ سعر صرف جديد يتغيّر سعرها بالـ${ctx.currency} تلقائياً على كل الأجهزة.`, `When a new rate is saved, their ${ctx.currency} price changes automatically on every device.`)}
+        </p>
+      </div>
+      <div>
+        <div className="mb-1 text-sm text-[var(--p-muted)]">{tr(`تقريب سعر الـ${ctx.currency}`, `Round the ${ctx.currency} price`)}</div>
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={tr("التقريب", "Rounding")}>
+          {steps.map(([v, ar, en]) => (
+            <button key={v.toString()} type="button" role="radio" aria-checked={step === v} disabled={busy || step === null} onClick={() => void pick(v)}
+              className={`chip border px-3 py-1.5 text-xs font-semibold ${step === v ? "border-[var(--p-royal)] bg-[var(--p-royal)] text-white" : "border-[var(--p-line)]"}`}>
+              {tr(ar, en)}
+            </button>
+          ))}
+        </div>
+      </div>
+      {confirmAll ? (
+        <div className="space-y-2 rounded-xl bg-[var(--p-gold-soft)] p-3 text-[13px] leading-6">
+          <p>{tr("سيُحسب لكل صنف سعره بالدولار من سعره الحالي وسعر الصرف المحفوظ، ثم يتبع الدولار تلقائياً. يمكنك إلغاء التثبيت لأي صنف لاحقاً.",
+            "Each item gets a dollar price from its current price and the saved rate, then follows the dollar. You can unpin any item later.")}</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void pinAll()}>{tr("نعم، ثبّت الكل", "Yes, pin all")}</button>
+            <button type="button" className="btn btn-soft" onClick={() => setConfirmAll(false)}>{tr("إلغاء", "Cancel")}</button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="btn btn-soft w-full" disabled={busy} onClick={() => setConfirmAll(true)}>{tr("ثبّت كل الأصناف بالدولار", "Pin every item to the dollar")}</button>
+      )}
+      {msg && <p className={`text-[13px] ${msg.ok ? "text-[var(--p-green)]" : "text-[var(--pome)]"}`}>{msg.text}</p>}
+    </div>
   );
 }

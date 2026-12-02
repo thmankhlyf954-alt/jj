@@ -2,7 +2,7 @@
 // Scores decay with a 14-day half-life so recent habits win over old ones. Stored locally only.
 import type { Tab } from "./types";
 
-export type ActionId = Exclude<Tab, "home" | "settings" | "help" | "owner"> | "scan";
+export type ActionId = Exclude<Tab, "home" | "settings" | "help" | "owner"> | "scan" | "till";
 
 type Entry = { s: number; t: number };
 type Store = Record<string, Entry>;
