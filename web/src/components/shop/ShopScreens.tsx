@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
-import { browserCanScan, isNativeApp, scanNative } from "@/lib/scanner";
+import { useBarcodeScan } from "./BarcodeCamera";
 import { CategoryChips, dateText, matchCategory } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { amountDueToday, type LinkedDebt } from "@/lib/linked-debt";
@@ -205,10 +205,12 @@ export function TodayScreen({ ctx, notify, openReceipt, go, quick }: Base & { op
 /* ================= بيع / شراء ================= */
 type DraftLine = { key: number; productId: string | null; name: string; qty: string; price: string; barcode?: string; cur?: FxCur };
 
-export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan }: Base & {
+export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, onAutoScanned }: Base & {
   kind: "sales" | "purchase"; onDone: () => void; openReceipt: (id: string, fresh?: boolean) => void;
-  /** Open the camera scanner once, right after the screen mounts and the items have loaded. */
+  /** Open the camera scanner once, as soon as the screen mounts. */
   autoScan?: boolean;
+  /** Called when the requested automatic scan has started (the request is consumed). */
+  onAutoScanned?: () => void;
 }) {
   const tr = useTr();
   const dual = useDual(ctx);
@@ -224,7 +226,6 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan }
   const [newPhone, setNewPhone] = useState("");
   const [paidNow, setPaidNow] = useState("");
   const [busy, setBusy] = useState(false);
-  const [webScan, setWebScan] = useState(false);
   const [manualCode, setManualCode] = useState<string | null>(null);
   const seq = useRef(1);
   const [loaded, setLoaded] = useState(false);
@@ -278,19 +279,28 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan }
   // The native scanner resolves later: use the latest onCode so the item list loaded meanwhile is seen.
   const onCodeRef = useRef(onCode);
   useEffect(() => { onCodeRef.current = onCode; });
+  // A code read before the items finish loading waits for them, so it is never taken for a new item.
+  const loadedRef = useRef(false);
+  const pendingCode = useRef<string | null>(null);
+  useEffect(() => {
+    loadedRef.current = loaded;
+    if (loaded && pendingCode.current) { const c = pendingCode.current; pendingCode.current = null; onCodeRef.current(c); }
+  }, [loaded]);
+  const { scan, camera } = useBarcodeScan((m) => { notify("err", m); setManualCode(""); });
   async function startScan() {
-    if (isNativeApp()) {
-      try { const code = await scanNative(); if (code) onCodeRef.current(code); } catch (e) { notify("err", errText(e, tr)); }
-    } else if (browserCanScan()) setWebScan(true);
-    else setManualCode("");
+    const code = await scan();
+    if (!code) return;
+    if (loadedRef.current) onCodeRef.current(code); else pendingCode.current = code;
   }
   const startScanRef = useRef(startScan);
   useEffect(() => { startScanRef.current = startScan; });
   useEffect(() => {
-    if (!autoScan || !loaded || autoScanned.current) return;
+    // Open the camera at once; the items load behind it.
+    if (!autoScan || autoScanned.current) return;
     autoScanned.current = true;
+    onAutoScanned?.();
     void startScanRef.current();
-  }, [autoScan, loaded]);
+  }, [autoScan, onAutoScanned]);
   const edit = (key: number, patch: Partial<DraftLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const step = (key: number, d: bigint) => setLines((ls) => ls.map((l) => {
     if (l.key !== key) return l;
@@ -355,7 +365,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan }
           <button onClick={() => { if (manualCode.trim()) onCode(manualCode.trim()); setManualCode(null); }} className="btn btn-primary">{tr("إضافة", "Add")}</button>
         </div>
       )}
-      {webScan && <WebScanner onCode={(c) => { setWebScan(false); onCode(c); }} onClose={() => setWebScan(false)} onError={(m) => { setWebScan(false); notify("err", m); setManualCode(""); }} />}
+      {camera}
 
       <div className="mt-3"><CategoryChips cats={cats} value={cat} onChange={setCat} withNone={products.some((p) => !p.category)} /></div>
       <div className="mt-3 grid grid-cols-3 gap-2.5">
@@ -688,40 +698,3 @@ export function ReceiptView({ ctx, receipt, fresh, onClose, notify, onReturn }: 
 /* ================= ماسح المتصفح ================= */
 type Detector = { detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>> };
 
-function WebScanner({ onCode, onClose, onError }: { onCode: (code: string) => void; onClose: () => void; onError: (msg: string) => void }) {
-  const tr = useTr();
-  const video = useRef<HTMLVideoElement | null>(null);
-  const handlers = useRef({ onCode, onError, tr });
-  useEffect(() => { handlers.current = { onCode, onError, tr }; }, [onCode, onError, tr]);
-  useEffect(() => {
-    let stream: MediaStream | null = null;
-    let stop = false;
-    (async () => {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
-        if (stop || !video.current) { stream.getTracks().forEach((t) => t.stop()); return; }
-        video.current.srcObject = stream;
-        await video.current.play();
-        const Ctor = (window as unknown as { BarcodeDetector: new () => Detector }).BarcodeDetector;
-        const detector = new Ctor();
-        while (!stop) {
-          const found = await detector.detect(video.current).catch(() => []);
-          const code = found.find((f) => f.rawValue)?.rawValue?.trim();
-          if (code) { handlers.current.onCode(code); return; }
-          await new Promise((r) => setTimeout(r, 250));
-        }
-      } catch {
-        if (!stop) handlers.current.onError(handlers.current.tr("تعذر فتح الكاميرا. اسمح للتطبيق باستخدامها، أو اكتب رقم الباركود.", "Couldn't open the camera. Allow camera access, or type the barcode number."));
-      }
-    })();
-    return () => { stop = true; stream?.getTracks().forEach((t) => t.stop()); };
-  }, []);
-  return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black">
-      <video ref={video} className="h-full w-full object-cover" playsInline muted />
-      <div className="pointer-events-none absolute inset-x-10 top-1/3 h-40 rounded-3xl border-4 border-[var(--primary)]" />
-      <button onClick={onClose} className="absolute top-5 end-5 rounded-full bg-white/90 p-3" aria-label={tr("إغلاق", "Close")}><X className="h-6 w-6" /></button>
-      <p className="absolute inset-x-0 bottom-10 text-center text-lg font-bold text-white">{tr("وجّه الكاميرا إلى الباركود", "Point the camera at the barcode")}</p>
-    </div>
-  );
-}

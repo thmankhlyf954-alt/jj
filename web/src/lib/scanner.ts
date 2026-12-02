@@ -12,8 +12,17 @@ export async function scanNative(): Promise<string | null> {
   if (Capacitor.getPlatform() === "android") {
     const { available } = await BarcodeScanner.isGoogleBarcodeScannerModuleAvailable();
     if (!available) {
-      await BarcodeScanner.installGoogleBarcodeScannerModule();
-      throw new Error("يتم تجهيز الماسح لأول مرة. انتظر دقيقة ثم أعد المحاولة.");
+      // First use on this phone: wait for Google's scanner module, then open it (no second tap).
+      await new Promise<void>((resolve, reject) => {
+        let handle: { remove: () => Promise<void> } | null = null;
+        const end = (err?: Error) => { clearTimeout(timer); void handle?.remove(); if (err) reject(err); else resolve(); };
+        const timer = setTimeout(() => end(new Error("يتم تجهيز الماسح لأول مرة. تأكد من الإنترنت ثم أعد المحاولة.")), 90000);
+        void BarcodeScanner.addListener("googleBarcodeScannerModuleInstallProgress", (e) => {
+          if (e.state === 4) end();
+          else if (e.state === 3 || e.state === 5) end(new Error("تعذر تجهيز الماسح. تأكد من الإنترنت ثم أعد المحاولة."));
+        }).then((h) => { handle = h; });
+        BarcodeScanner.installGoogleBarcodeScannerModule().catch((err: unknown) => end(err instanceof Error ? err : new Error(String(err))));
+      });
     }
   }
   try {

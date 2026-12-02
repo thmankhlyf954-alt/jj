@@ -4,7 +4,7 @@ import { Camera, PackagePlus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { qtyText } from "@/lib/share";
-import { isNativeApp, scanNative } from "@/lib/scanner";
+import { useBarcodeScan } from "./BarcodeCamera";
 import {
   categoriesOf, listInventory, recordOpeningStock, recordStockCount, saveProduct, UNITS,
   type ShopContext, type StockItem,
@@ -38,10 +38,10 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
   const value = items.reduce((t, i) => (i.track_stock && i.qtyMilli > 0n ? t + (i.qtyMilli * BigInt(i.cost_minor)) / 1000n : t), 0n);
   const lowCount = items.filter(low).length;
 
+  const listScan = useBarcodeScan((m) => notify("err", m));
   async function scan() {
-    if (!isNativeApp()) return notify("err", tr("مسح الباركود من هنا متاح في تطبيق أندرويد. اكتب الرقم في البحث.", "Barcode scanning is available in the Android app. Type the number in search instead."));
     try {
-      const code = await scanNative();
+      const code = await listScan.scan();
       if (!code) return;
       const found = items.find((i) => i.sku === code);
       if (found) setEditing(found); else { setNewBarcode(code); setEditing("new"); }
@@ -50,6 +50,7 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
 
   return (
     <div className="space-y-3 pt-4">
+      {listScan.camera}
       <div className="flex justify-end empty:hidden"><FxBadge ctx={ctx} cta /></div>
       <div className="grid grid-cols-3 gap-2">
         <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("الأصناف", "Items")}</div><div className="num text-lg font-bold">{items.length}</div></div>
@@ -137,9 +138,9 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
   const [pinUsd, setPinUsd] = useState(wasPinned);
   const [usdPrice, setUsdPrice] = useState(wasPinned ? formatMinor(BigInt(item!.list_price_minor!), 2).replace(/,/g, "") : "");
 
+  const skuScan = useBarcodeScan((m) => notify("err", m));
   async function scanSku() {
-    if (!isNativeApp()) return notify("err", tr("مسح الباركود متاح في تطبيق أندرويد. اكتب الرقم بيدك.", "Barcode scanning is available in the Android app. Type the number instead."));
-    try { const c = await scanNative(); if (c) setSku(c); } catch (e) { notify("err", errText(e, tr)); }
+    try { const c = await skuScan.scan(); if (c) setSku(c); } catch (e) { notify("err", errText(e, tr)); }
   }
 
   async function save() {
@@ -175,6 +176,7 @@ function ProductSheet({ ctx, notify, item, barcode, cats, onClose, onSaved }: {
 
   return (
     <Sheet title={item ? tr("تعديل صنف", "Edit item") : tr("صنف جديد", "New item")} onClose={onClose}>
+      {skuScan.camera}
       <div className="space-y-3">
         <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("اسم الصنف", "Item name")} aria-label={tr("اسم الصنف", "Item name")} />
         <div className="flex gap-2">
