@@ -101,8 +101,22 @@ export function useFx(orgId: string) {
     if (!orgId || serverChecked.has(orgId)) return;
     serverChecked.add(orgId);
     void fetchServerRates(orgId).then((rates) => {
-      if (!rates || !rates.length) return;
+      if (!rates) return; // offline or an older database: keep the device's copy
       const current = parseFxSetting(readRaw(key));
+      if (!rates.length) {
+        // The shop has no shared rate yet, but this device has one (typed before rates were shared,
+        // or while offline): share it now, so the other phones and the Android app get it too.
+        // The server accepts it only from a role allowed to set rates; otherwise nothing changes.
+        let rate = "";
+        try { rate = current ? normalizeRate(current.rate) : ""; } catch { rate = ""; }
+        if (current && rate) {
+          const d = new Date();
+          const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+          void supabase.rpc("set_exchange_rate", { p_org: orgId, p_base: "USD", p_quote: current.local, p_rate: rate, p_date: today, p_source: "manual" })
+            .then(() => undefined, () => undefined);
+        }
+        return;
+      }
       const pick = rates.find((r) => r.quote === current?.local) ?? rates.find((r) => r.quote === FX_DEFAULT_LOCAL) ?? rates[0];
       try {
         const rate = normalizeRate(pick.rate);
