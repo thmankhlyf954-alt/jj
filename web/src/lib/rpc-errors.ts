@@ -4,6 +4,13 @@
  * the UI translates the known ones and shows unknown ones unchanged after an Arabic lead.
  */
 const MESSAGES: Array<[RegExp, string]> = [
+  [/idempotency key already used with different data|idempotency key reused with different|idempotency key already used by a different request/i, "هذه العملية أُرسلت من قبل ببيانات مختلفة. حدّث الشاشة ثم أعد إدخالها."],
+  [/branch does not belong to this organization/i, "الفرع المختار لا يتبع هذه الشركة. اختر الفرع من صورتك في الأعلى."],
+  [/cashbox must belong to this organization, branch and currency/i, "الصندوق لا يتبع الفرع أو العملة المختارة."],
+  [/contact does not belong to this organization/i, "هذا الاسم لا يتبع الشركة الحالية."],
+  [/product does not belong to this organization/i, "أحد الأصناف لا يتبع الشركة الحالية. حدّث الشاشة."],
+  [/cashbox balance cannot become negative/i, "رصيد الصندوق لا يكفي لهذه العملية."],
+  [/PGRST202.*record_shop_trade|record_shop_trade.*(could not find|schema cache)/i, "قاعدة البيانات تحتاج تحديث 0052 قبل استخدام هذه النسخة. تواصل مع الدعم."],
   [/barcode already used by another item/i, "هذا الباركود مسجّل لصنف آخر."],
   [/stock tracking cannot be toggled/i, "لا يمكن إيقاف تتبع الكمية لصنف له حركات سابقة."],
   [/opening quantity must be positive/i, "اكتب كمية أكبر من صفر."],

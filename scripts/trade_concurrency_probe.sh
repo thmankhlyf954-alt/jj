@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Concurrency probe for record_shop_trade (migration 0052), run against a disposable database.
+#  A) 8 simultaneous requests with the SAME idempotency key  -> exactly 1 invoice, 7 replays.
+#  B) 30 simultaneous requests with different keys           -> 30 invoices, gap-free unique numbers.
+#  Then: stock moved exactly once per invoice and every journal entry is balanced.
+# Usage: DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres bash scripts/trade_concurrency_probe.sh
+set -euo pipefail
+: "${DB_URL:?DB_URL is required}"
+ORG=a5300000-0000-0000-0000-000000000001
+USR=c5300000-0000-0000-0000-000000000001
+q() { psql "$DB_URL" -X -q -At -v ON_ERROR_STOP=1 "$@"; }
+
+q <<SQL
+insert into auth.users(id, email) values ('$USR', 'probe@sama.local') on conflict do nothing;
+insert into organizations(id, name, base_currency) values ('$ORG', 'Concurrency Probe', 'USD');
+insert into memberships(org_id, user_id, role) values ('$ORG', '$USR', 'owner');
+insert into subscriptions(org_id, plan_code) values ('$ORG', 'free') on conflict do nothing;
+insert into branches(id, org_id, name) values ('e5300000-0000-0000-0000-000000000001', '$ORG', 'Main');
+insert into accounts(id, org_id, code, name, type) values
+ ('d5300000-0000-0000-0000-000000000001','$ORG','1100','AR','asset'),
+ ('d5300000-0000-0000-0000-000000000002','$ORG','4000','Sales','revenue'),
+ ('d5300000-0000-0000-0000-000000000003','$ORG','2200','Tax','liability'),
+ ('d5300000-0000-0000-0000-000000000004','$ORG','1300','Inventory','asset'),
+ ('d5300000-0000-0000-0000-000000000005','$ORG','5000','COGS','expense'),
+ ('d5300000-0000-0000-0000-000000000006','$ORG','2100','AP','liability'),
+ ('d5300000-0000-0000-0000-000000000007','$ORG','1000','Cash','asset'),
+ ('d5300000-0000-0000-0000-000000000008','$ORG','1410','Input tax','asset');
+insert into cashboxes(id, org_id, branch_id, name, currency, account_id) values
+ ('f5310000-0000-0000-0000-000000000001','$ORG','e5300000-0000-0000-0000-000000000001','Main','USD','d5300000-0000-0000-0000-000000000007');
+insert into org_settings(org_id, receivable_account_id, sales_account_id, tax_account_id, inventory_account_id,
+  cogs_account_id, payable_account_id, input_tax_account_id) values
+ ('$ORG','d5300000-0000-0000-0000-000000000001','d5300000-0000-0000-0000-000000000002','d5300000-0000-0000-0000-000000000003',
+  'd5300000-0000-0000-0000-000000000004','d5300000-0000-0000-0000-000000000005','d5300000-0000-0000-0000-000000000006','d5300000-0000-0000-0000-000000000008')
+ on conflict (org_id) do update set receivable_account_id = excluded.receivable_account_id, sales_account_id = excluded.sales_account_id,
+  tax_account_id = excluded.tax_account_id, inventory_account_id = excluded.inventory_account_id, cogs_account_id = excluded.cogs_account_id,
+  payable_account_id = excluded.payable_account_id, input_tax_account_id = excluded.input_tax_account_id;
+insert into products(id, org_id, sku, name, currency, price_minor, cost_minor, tax_bp) values
+ ('f5300000-0000-0000-0000-000000000001','$ORG','PROBE-1','Probe item','USD',1000,600,0);
+insert into stock_movements(org_id, product_id, branch_id, qty_milli, unit_cost_minor, created_by) values
+ ('$ORG','f5300000-0000-0000-0000-000000000001','e5300000-0000-0000-0000-000000000001',1000000,600,'$USR');
+SQL
+
+sale() {
+  q <<SQL
+begin;
+select set_config('request.jwt.claims', '{"sub":"$USR","role":"authenticated"}', true);
+select set_config('request.jwt.claim.sub', '$USR', true);
+set local role authenticated;
+select public.record_shop_trade('$ORG','e5300000-0000-0000-0000-000000000001','sales',null,'USD',
+ '[{"product_id":"f5300000-0000-0000-0000-000000000001","qty_milli":"1000","unit_minor":"1000"}]','1000',
+ 'f5310000-0000-0000-0000-000000000001','$1','2026-04-01')->>'replayed';
+select pg_sleep(0.2);
+commit;
+SQL
+}
+
+tmp=$(mktemp -d)
+for i in 1 2 3 4 5 6 7 8; do sale probe-same-key-0001 > "$tmp/same$i" & done; wait
+created=$(cat "$tmp"/same* | grep -c '^false$' || true)
+replayed=$(cat "$tmp"/same* | grep -c '^true$' || true)
+echo "same key x8: created=$created replayed=$replayed"
+[ "$created" = "1" ] && [ "$replayed" = "7" ] || { echo "FAIL: same-key requests were not deduplicated"; exit 1; }
+
+for i in $(seq -w 1 30); do sale "probe-diff-key-00$i" > /dev/null & done; wait
+
+read -r inv distinct mn mx < <(q -F ' ' -c "select count(*), count(distinct number), min(number), max(number) from invoices where org_id='$ORG'")
+stock=$(q -c "select sum(qty_milli) from stock_movements where org_id='$ORG'")
+unbalanced=$(q -c "select count(*) from (select 1 from journal_lines where org_id='$ORG' group by entry_id, currency having sum(debit) <> sum(credit)) x")
+echo "invoices=$inv distinct_numbers=$distinct range=$mn..$mx stock_milli=$stock unbalanced_entries=$unbalanced"
+[ "$inv" = "31" ] && [ "$distinct" = "31" ] && [ "$mn" = "S2026-000001" ] && [ "$mx" = "S2026-000031" ] \
+  && [ "$stock" = "969000" ] && [ "$unbalanced" = "0" ] || { echo "FAIL: concurrency invariants broken"; exit 1; }
+echo "PASS: no duplicates, gap-free numbering, exact stock, balanced ledger"

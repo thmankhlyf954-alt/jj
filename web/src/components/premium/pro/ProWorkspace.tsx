@@ -2,6 +2,7 @@
 // Advanced accounting screens (journal, chart of accounts, cash & transfers, branches, reports,
 // advanced invoices, warehouses, statements, AI, company settings, platform owner), hosted inside
 // the Premium shell. Logic is unchanged from the former /pro page.
+import { operationKey, settleOperation } from "@/lib/op-key";
 import "./pro-workspace.css";
 import { localizeErrorText } from "@/lib/rpc-errors";
 
@@ -778,16 +779,19 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp, onSe
       }
 
       setBusy(true);
+      const jeScope = `pro-je:${activeOrgId}`;
+      const op = operationKey(jeScope, { activeOrgId, jeBranch, jeDate, memo: jeMemo.trim(), rpcLines }, "pro-je", jeDate);
       const { error } = await supabase.rpc("post_journal_entry_safe", {
         p_org: activeOrgId,
         p_branch: jeBranch,
         p_date: jeDate,
         p_memo: jeMemo.trim() || "قيد يومية",
-        p_key: crypto.randomUUID(),
+        p_key: op.key,
         p_lines: rpcLines,
       });
       setBusy(false);
       if (error) return notify("err", error.message);
+      settleOperation(jeScope);
       setJeMemo("");
       setJeLines([
         { account_id: "", currency: activeOrg?.base_currency ?? "USD", debit: "", credit: "" },
@@ -808,7 +812,8 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp, onSe
     setMsg(null);
     const { error } = await supabase.rpc("reverse_journal_entry", {
       p_entry: entryId,
-      p_key: crypto.randomUUID(),
+      // One reversal per entry: a retry replays instead of failing.
+      p_key: `reverse-${entryId}`,
       p_memo: "قيد عكسي",
       p_date: todayISO(),
     });

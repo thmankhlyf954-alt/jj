@@ -297,6 +297,8 @@ const DASH = {
 
 function ownerRpc(name: string, args: Record<string, unknown>): Result {
   if (name === "get_executive_dashboard") return { data: DASH, error: null };
+  // Databases without migration 0052: the dashboard falls back to paging invoices.
+  if (name === "get_dashboard_series") return { data: null, error: { message: "Could not find the function public.get_dashboard_series in the schema cache", code: "PGRST202" } as never };
   if (name === "get_financial_summary") {
     // current period: profit 3500; previous period: smaller revenue
     const isPrev = args.p_to !== periodRange("7d").to;
@@ -370,7 +372,37 @@ test("loadDashboard aggregates everything for an owner and stops paging on a sho
     { p_org: "org-1", p_from: r.prevFrom, p_to: r.prevTo },
   ]);
   assert.deepEqual(rpcCalls.find((c) => c.name === "get_executive_dashboard")?.args, { p_org: "org-1", p_stagnant_days: 30 });
-  assert.equal(rpcCalls.length, 3);
+  assert.equal(rpcCalls.length, 4);
+});
+
+test("loadDashboard uses the server aggregate and loads no invoice rows", async () => {
+  const r = periodRange("7d");
+  const { sb, calls, rpcCalls } = fakeClient({
+    invoicePage: () => ({ data: [], error: null }),
+    rpc: (name, args) => name === "get_dashboard_series"
+      ? { data: { buckets: [{ k: r.to, sales: "123456789012345678901", purchases: "70" }, { k: "1999-01-01", sales: "5", purchases: "5" }],
+          sales: "123456789012345678901", purchases: "70", sales_count: 9, sales_prev: "800", purchases_prev: "0" }, error: null }
+      : ownerRpc(name, args),
+    balances: BALANCES,
+  });
+  const d = await loadDashboard(sb, CTX, "7d", "en");
+  assert.equal(calls.filter((c) => c.table === "v_invoices_safe").length, 0, "no invoice pages requested");
+  assert.equal(d.sales, 123456789012345678901n);
+  assert.equal(d.salesCount, 9);
+  assert.equal(d.salesPrev, 800n);
+  assert.deepEqual(d.series.sales, [0n, 0n, 0n, 0n, 0n, 0n, 123456789012345678901n], "unknown bucket keys are ignored");
+  assert.equal(d.truncated, false);
+  const arg = rpcCalls.find((c) => c.name === "get_dashboard_series")?.args;
+  assert.deepEqual(arg, { p_org: "org-1", p_currency: "USD", p_from: r.from, p_to: r.to, p_prev_from: r.prevFrom, p_prev_to: r.prevTo, p_monthly: false });
+});
+
+test("loadDashboard surfaces a real server error instead of guessing", async () => {
+  const { sb } = fakeClient({
+    invoicePage: () => ({ data: [], error: null }),
+    rpc: (name, args) => name === "get_dashboard_series" ? { data: null, error: { message: "forbidden" } } : ownerRpc(name, args),
+    balances: BALANCES,
+  });
+  await assert.rejects(loadDashboard(sb, CTX, "7d"), /forbidden/);
 });
 
 test("loadDashboard stops at 25 full pages and flags the result as truncated", async () => {

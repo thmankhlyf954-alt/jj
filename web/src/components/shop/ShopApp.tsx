@@ -45,6 +45,7 @@ const TITLES: Record<Tab, [string, string]> = {
   company: ["الشركة والعملات والإقفال", "Company, currencies & closing"], owner: ["لوحة مالك المنصة", "Platform owner"],
 };
 const ORG_KEY = "sama-org";
+const BRANCH_KEY = "sama-branch:";
 const PRO_SECTION: Partial<Record<Tab, ProSection>> = {
   accounting: "accounting", cash: "cash", reports: "reports", warehouse: "inventory", partners: "contacts",
   branches: "branches", ai: "ai", company: "settings", owner: "owner",
@@ -97,7 +98,7 @@ export function ShopApp() {
 
 function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const tr = useTr();
-  const [phase, setPhase] = useState<"loading" | "login" | "recovery" | "setup" | "ready">("loading");
+  const [phase, setPhase] = useState<"loading" | "login" | "recovery" | "setup" | "chooseOrg" | "chooseBranch" | "ready">("loading");
   const [ctx, setCtx] = useState<ShopContext | null>(null);
   const [tab, setTab] = useState<Tab>("home");
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -123,10 +124,13 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
 
   const refresh = useCallback(async () => {
     try {
-      const c = await loadContext(supabase, readStore(ORG_KEY));
+      const c = await loadContext(supabase, readStore(ORG_KEY), (org) => readStore(`${BRANCH_KEY}${org}`));
       if (!c) { setPhase("login"); setCtx(null); return; }
       setCtx(c);
-      setPhase(c.orgId ? "ready" : "setup");
+      if (c.needsOrgChoice) setPhase("chooseOrg");
+      else if (!c.orgId) setPhase("setup");
+      else if (!c.branchId && (c.branches?.length ?? 0) > 1) setPhase("chooseBranch");
+      else setPhase("ready");
     } catch (e) { notify("err", e instanceof Error ? e.message : tr("تعذر التحميل", "Could not load")); setPhase("login"); }
   }, [notify, tr]);
 
@@ -183,6 +187,11 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     setTab("home"); setToday(null); setPhase("loading");
     void refresh();
   }, [refresh]);
+  const switchBranch = useCallback((orgId: string, branchId: string) => {
+    writeStore(`${BRANCH_KEY}${orgId}`, branchId);
+    setTab("home"); setToday(null); setPhase("loading");
+    void refresh();
+  }, [refresh]);
   const signOut = useCallback(() => { void supabase.auth.signOut(); }, []);
 
   // Ctrl/⌘ + K opens the global search.
@@ -228,11 +237,27 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         {phase === "login" && <Login notify={notify} onIn={() => void refresh()} lang={lang} setLang={setLang} />}
         {phase === "recovery" && <AuthFrame lang={lang} setLang={setLang}><NewPassword notify={notify} onDone={() => void refresh()} /></AuthFrame>}
         {phase === "setup" && <AuthFrame lang={lang} setLang={setLang}><Setup notify={notify} onDone={() => void refresh()} /></AuthFrame>}
+        {phase === "chooseOrg" && ctx && (
+          <AuthFrame lang={lang} setLang={setLang}>
+            <Picker title={tr("اختر الشركة", "Choose a company")} hint={tr("لديك أكثر من شركة. اختر التي ستعمل عليها الآن، وتستطيع التبديل من صورتك في الأعلى.", "You belong to several companies. Pick one; you can switch later from your avatar.")}
+              items={(ctx.orgs ?? []).map((o) => ({ id: o.id, title: o.name || "—", sub: o.currency }))} icon="branches"
+              onPick={(id) => switchOrg(id)} onSignOut={() => void supabase.auth.signOut()} />
+          </AuthFrame>
+        )}
+        {phase === "chooseBranch" && ctx && (
+          <AuthFrame lang={lang} setLang={setLang}>
+            <Picker title={tr("اختر الفرع", "Choose a branch")} hint={tr(`«${ctx.orgName}» لها أكثر من فرع. كل بيع وشراء ودفعة يُسجَّل في الفرع وصندوقه الذي تختاره.`, `"${ctx.orgName}" has several branches. Every sale, purchase and payment is recorded in the branch and cash box you choose.`)}
+              items={(ctx.branches ?? []).map((b) => ({ id: b.id, title: b.name, sub: "" }))} icon="home"
+              onPick={(id) => switchBranch(ctx.orgId, id)} onSignOut={() => void supabase.auth.signOut()}
+              back={(ctx.orgs?.length ?? 0) > 1 ? () => { writeStore(ORG_KEY, ""); setPhase("loading"); void refresh(); } : undefined} />
+          </AuthFrame>
+        )}
       </Shell>
     );
   }
 
   const userName = (ctx.email.split("@")[0] || ctx.orgName || "Sama").replace(/[._-]+/g, " ");
+  const branchName = (ctx.branches?.length ?? 0) > 1 ? ctx.branches?.find((b) => b.id === ctx.branchId)?.name ?? "" : "";
   const planTitle = planName(ctx.planCode, lang);
   const planLine = subscriptionLine(ctx, lang);
   const activeEntry = tab;
@@ -267,6 +292,17 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       </MenuButton>
       {manager && <MenuButton icon={<Icon3D name="employees" size={26} />} onClick={() => { close(); setSheet("staff"); }}>{tr("الموظفون", "Staff")}</MenuButton>}
       {ctx.isPlatformOwner && <MenuButton icon={<KeyRound className="h-5 w-5 text-[var(--p-gold)]" />} onClick={() => { close(); setSheet("codes"); }}>{tr("إصدار أكواد للوكلاء", "Issue reseller codes")}</MenuButton>}
+      {(ctx.branches?.length ?? 0) > 1 && (
+        <div className="my-1 border-y border-[var(--p-line)] py-1">
+          <div className="px-3 py-1 text-[12px] font-bold text-[var(--p-muted)]">{tr("تبديل الفرع", "Switch branch")}</div>
+          {ctx.branches!.map((b) => (
+            <MenuButton key={b.id} icon={<Icon3D name="home" size={22} />} onClick={() => { close(); if (b.id !== ctx.branchId) switchBranch(ctx.orgId, b.id); }}>
+              <span className="min-w-0 flex-1 truncate">{b.name}</span>
+              {b.id === ctx.branchId && <span className="text-xs text-[var(--p-royal)]">✓</span>}
+            </MenuButton>
+          ))}
+        </div>
+      )}
       {(ctx.orgs?.length ?? 0) > 1 && (
         <div className="my-1 border-y border-[var(--p-line)] py-1">
           <div className="px-3 py-1 text-[12px] font-bold text-[var(--p-muted)]">{tr("تبديل الشركة", "Switch company")}</div>
@@ -293,7 +329,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
           onToggle={() => setCollapsed((c) => { writeStore("sama-sidebar", c ? "open" : "collapsed"); return !c; })}
           planTitle={planTitle} planLine={planLine} onPlan={() => setSheet("subscription")} />
         <div className="p-main">
-          <Topbar title={tr(...TITLES[tab])} subtitle={tab === "home" ? `${ctx.orgName} · ${dateText(new Date(), lang)}` : ctx.orgName}
+          <Topbar title={tr(...TITLES[tab])} subtitle={`${ctx.orgName}${branchName ? ` · ${branchName}` : ""}${tab === "home" ? ` · ${dateText(new Date(), lang)}` : ""}`}
             onSearch={() => setSearchOpen(true)} notes={notes} userName={userName} orgName={ctx.orgName} email={ctx.email}
             currency={ctx.currency} onCurrency={fullAccess ? () => openPro("settings") : undefined}
             lang={lang} onLang={() => setLang(lang === "ar" ? "en" : "ar")} dark={dark} onTheme={() => setAppearance(dark ? "light" : "dark")}
@@ -468,6 +504,32 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
         {mode === "in" && <button type="button" onClick={() => void forgot()} className="w-full text-center text-[14px] font-semibold text-[var(--p-royal)]">{tr("نسيت كلمة المرور؟", "Forgot password?")}</button>}
       </form>
     </AuthFrame>
+  );
+}
+
+function Picker({ title, hint, items, icon, onPick, onSignOut, back }: {
+  title: string; hint: string; items: Array<{ id: string; title: string; sub: string }>; icon: Icon3DName;
+  onPick: (id: string) => void; onSignOut: () => void; back?: () => void;
+}) {
+  const tr = useTr();
+  return (
+    <div className="space-y-3">
+      <h2 className="text-2xl font-bold">{title}</h2>
+      <p className="text-[14px] leading-6 text-[var(--p-muted)]">{hint}</p>
+      <div className="space-y-2">
+        {items.map((it) => (
+          <button key={it.id} type="button" onClick={() => onPick(it.id)} className="p-card flex w-full items-center gap-4 p-4 text-start transition hover:border-[var(--p-royal)]">
+            <Icon3D name={icon} tile="blue" size={44} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[16px] font-bold">{it.title}</span>
+              {it.sub && <span className="num text-[13px] text-[var(--p-muted)]">{it.sub}</span>}
+            </span>
+          </button>
+        ))}
+      </div>
+      {back && <button type="button" onClick={back} className="w-full py-2 text-sm font-semibold text-[var(--p-royal)]">{tr("اختيار شركة أخرى", "Choose another company")}</button>}
+      <button type="button" onClick={onSignOut} className="w-full py-2 text-sm text-[var(--p-muted)]">{tr("تسجيل الخروج", "Sign out")}</button>
+    </div>
   );
 }
 

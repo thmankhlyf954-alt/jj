@@ -1,4 +1,5 @@
 "use client";
+import { reserveInvoiceNumber } from "@/lib/invoice-number";
 import { arabicRpcError } from "@/lib/rpc-errors";
 import { type ChangeEvent, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Camera, Loader2, Plus, Printer, RefreshCw, Save, ScanLine, Send, Settings2, ShoppingCart, Sparkles, Trash2, X, Zap } from "lucide-react";
@@ -158,7 +159,8 @@ export function InvoicesView({ kind, orgId, userId, role, branches, accounts, cu
   useEffect(() => {
     setBranchId((current) => resolveBranchSelection(current, branches));
   }, [branches]);
-  useEffect(() => { setNum(`${kind === "sales" ? "INV" : "PUR"}-${Date.now().toString().slice(-6)}`); }, [kind]);
+  // Empty = the server assigns the next number when the invoice is saved.
+  useEffect(() => { setNum(""); }, [kind]);
 
   const addProductByBarcode = useCallback((raw: string) => {
     const code = raw.trim().toUpperCase();
@@ -355,8 +357,9 @@ export function InvoicesView({ kind, orgId, userId, role, branches, accounts, cu
       if (paidMinor < sum.total && !contactId) { setBusy(false); return notifyRef.current("err", kind === "sales" ? "اختر عميلاً مسجلاً لتحميل الرصيد عليه" : "اختر مورداً مسجلاً لإثبات الرصيد عليه"); }
       if (paidMinor > 0 && !cashboxId) { setBusy(false); return notifyRef.current("err", "اختر صندوقاً مطابقاً لعملة الفاتورة والفرع"); }
 
+      const invoiceNumber = num.trim() || await reserveInvoiceNumber(supabase, orgId, kind, issueDate);
       const { data: inv, error: e1 } = await supabase.from("invoices").insert({
-        org_id: orgId, branch_id: branchId || null, kind, number: num.trim(), party_name: party.trim() || null,
+        org_id: orgId, branch_id: branchId || null, kind, number: invoiceNumber, party_name: party.trim() || null,
         contact_id: contactId || null, currency: curr, issue_date: issueDate, due_date: dueDate || null, status: "draft",
         total_minor: sum.total.toString(), paid_minor: paidMinor.toString(), created_by: userId,
       }).select("id").single();
@@ -372,14 +375,14 @@ export function InvoicesView({ kind, orgId, userId, role, branches, accounts, cu
         if (kind === "sales") {
           const { error: e3 } = await supabase.rpc("post_sales_invoice_pro", {
             p_invoice: inv.id, p_paid_minor: paidMinor.toString(),
-            p_contact_id: contactId || null, p_due_date: dueDate || null, p_key: `sales-${inv.id}-${Date.now()}`,
+            p_contact_id: contactId || null, p_due_date: dueDate || null, p_key: `sales-${inv.id}-post`,
             p_cashbox_id: paidMinor > ZERO ? cashboxId : null,
           });
           setBusy(false);
           if (e3) { void load(); return notifyRef.current("err", `حُفظت مسودة لكن تعذر الترحيل: ${arabicRpcError(e3.message)}`); }
         } else {
           const { error: e3 } = await supabase.rpc("post_purchase_invoice", {
-            p_invoice: inv.id, p_key: `purchase-${inv.id}-${Date.now()}`, p_paid_minor: paidMinor.toString(),
+            p_invoice: inv.id, p_key: `purchase-${inv.id}-post`, p_paid_minor: paidMinor.toString(),
             p_contact_id: contactId || null, p_due_date: dueDate || null, p_cashbox_id: paidMinor > ZERO ? cashboxId : null,
           });
           setBusy(false);
@@ -392,7 +395,7 @@ export function InvoicesView({ kind, orgId, userId, role, branches, accounts, cu
         notifyRef.current("ok", "تم حفظ المسودة ✓");
       }
       setParty(""); setContactId(""); setPaidInput(""); setDueDate("");
-      setNum(`${kind === "sales" ? "INV" : "PUR"}-${Date.now().toString().slice(-6)}`);
+      setNum("");
       setLines([{ productId: "", itemQuery: "", qty: "1", unitPrice: "", discPct: "0", taxPct: "0" }]);
       void load();
     } catch (ex) { setBusy(false); notifyRef.current("err", ex instanceof Error ? ex.message : "خطأ بالفاتورة"); }
@@ -515,7 +518,7 @@ export function InvoicesView({ kind, orgId, userId, role, branches, accounts, cu
             </p>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <input value={num} onChange={(e) => setNum(e.target.value)} placeholder="رقم الفاتورة" className="px-3 py-2 rounded-xl bg-[#F7F9FC] text-sm border border-[#E4EAF2]" />
+            <input value={num} onChange={(e) => setNum(e.target.value)} placeholder="رقم الفاتورة (تلقائي)" className="px-3 py-2 rounded-xl bg-[#F7F9FC] text-sm border border-[#E4EAF2]" />
             <div>
               <input value={party} list="sama-customers-list" onChange={(e) => {
                 setParty(e.target.value);

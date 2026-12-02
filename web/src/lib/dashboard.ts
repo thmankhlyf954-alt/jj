@@ -227,10 +227,43 @@ async function loadInvoiceRows(sb: SupabaseClient, ctx: ShopContext, range: Peri
   return { rows, truncated: true };
 }
 
+type Totals = ReturnType<typeof bucketize>;
+
+/** Maps the server aggregate (get_dashboard_series) onto the range buckets, exactly. */
+export function seriesFromServer(data: unknown, range: PeriodRange): Totals {
+  const d = (data ?? {}) as { buckets?: Array<{ k?: string; sales?: string; purchases?: string }>; sales?: string; purchases?: string;
+    sales_count?: number; sales_prev?: string; purchases_prev?: string };
+  const byKey = new Map<string, { s: bigint; p: bigint }>();
+  for (const b of Array.isArray(d.buckets) ? d.buckets : []) {
+    if (typeof b?.k === "string") byKey.set(b.k, { s: toMinor(b.sales), p: toMinor(b.purchases) });
+  }
+  return {
+    sales: range.buckets.map((x) => byKey.get(x.key)?.s ?? 0n),
+    purchases: range.buckets.map((x) => byKey.get(x.key)?.p ?? 0n),
+    salesTotal: toMinor(d.sales), purchasesTotal: toMinor(d.purchases),
+    salesCount: Number.isSafeInteger(d.sales_count) ? (d.sales_count as number) : 0,
+    salesPrev: toMinor(d.sales_prev), purchasesPrev: toMinor(d.purchases_prev),
+  };
+}
+
+/** Totals are aggregated in PostgreSQL; the paged client fallback is only for databases without migration 0052. */
+async function loadSeries(sb: SupabaseClient, ctx: ShopContext, range: PeriodRange): Promise<{ totals: Totals; truncated: boolean }> {
+  const { data, error } = await sb.rpc("get_dashboard_series", {
+    p_org: ctx.orgId, p_currency: ctx.currency, p_from: range.from, p_to: range.to,
+    p_prev_from: range.prevFrom, p_prev_to: range.prevTo, p_monthly: range.monthly,
+  });
+  if (!error) return { totals: seriesFromServer(data, range), truncated: false };
+  if (!/PGRST202|could not find the function/i.test(`${error.message} ${(error as { code?: string }).code ?? ""}`)) {
+    fail("تعذر تحميل المبيعات والمشتريات", error.message);
+  }
+  const inv = await loadInvoiceRows(sb, ctx, range);
+  return { totals: bucketize(inv.rows, range), truncated: inv.truncated };
+}
+
 export async function loadDashboard(sb: SupabaseClient, ctx: ShopContext, period: Period, lang: DashLang = "ar"): Promise<DashboardData> {
   const range = periodRange(period, lang);
   const [invoices, summary, summaryPrev, dash, balances] = await Promise.all([
-    loadInvoiceRows(sb, ctx, range),
+    loadSeries(sb, ctx, range),
     sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: range.from, p_to: range.to }),
     sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: range.prevFrom, p_to: range.prevTo }),
     sb.rpc("get_executive_dashboard", { p_org: ctx.orgId, p_stagnant_days: 30 }),
@@ -251,7 +284,7 @@ export async function loadDashboard(sb: SupabaseClient, ctx: ShopContext, period
     if (cur && prev) profit = { ...cur, netPrev: prev.net };
   }
 
-  const b = bucketize(invoices.rows, range);
+  const b = invoices.totals;
   return {
     period, range,
     sales: b.salesTotal, salesPrev: b.salesPrev, salesCount: b.salesCount,

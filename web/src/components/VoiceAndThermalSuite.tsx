@@ -1,4 +1,6 @@
 "use client";
+import { reserveInvoiceNumber } from "@/lib/invoice-number";
+import { operationKey, settleOperation } from "@/lib/op-key";
 import { type ChangeEvent, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   Camera, CheckCircle2, Loader2, Mic, MicOff, Package, Plus,
@@ -350,9 +352,10 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
       const d = decOf(curr);
       const tot = parseMinor(pendingOcr.total_amount || "0", d);
       setAiBusy(true);
+      const ocrNumber = await reserveInvoiceNumber(supabase, orgId, kind, pendingOcr.issue_date || todayISO());
       const { data: inv, error: e1 } = await supabase.from("invoices").insert({
         org_id: orgId, branch_id: br, kind,
-        number: `${kind === "sales" ? "INV-OCR" : "PUR-OCR"}-${Date.now().toString().slice(-5)}`,
+        number: ocrNumber,
         party_name: pendingOcr.party_name || (kind === "sales" ? "زبون (مسح فاتورة)" : "مورد (مسح فاتورة)"),
         currency: curr, issue_date: pendingOcr.issue_date || todayISO(),
         status: "draft", total_minor: tot.toString(), created_by: uid,
@@ -409,14 +412,16 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
       const curr = pickCurr(pendingOcr.currency);
       const amt = parseMinor(pendingOcr.total_amount || "0", decOf(curr));
       setAiBusy(true);
+      const op_ocr_exp = operationKey(`ocr-exp:${orgId}`, { br, curr, amt, date: pendingOcr.issue_date, party: pendingOcr.party_name, s: pendingOcr.summary_ar }, "ocr-exp", todayISO());
       const { error } = await supabase.rpc("post_smart_expense", {
         p_org: orgId, p_branch: br, p_date: pendingOcr.issue_date || todayISO(),
         p_currency: curr, p_amount_minor: amt.toString(),
         p_memo: `${pendingOcr.party_name ? pendingOcr.party_name + " — " : ""}${pendingOcr.summary_ar}`,
-        p_key: `ocr-exp-${Date.now()}`,
+        p_key: op_ocr_exp.key,
       });
       setAiBusy(false);
       if (error) return notify("err", error.message);
+      settleOperation(`ocr-exp:${orgId}`);
       notify("ok", `تم ترحيل الفاتورة كمصروف (${formatMinor(amt, decOf(curr))} ${curr}) ✓`);
       setPendingOcr(null);
       onReload();
@@ -433,15 +438,17 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
       const costMinor = parseMinor(inCost || "0", d);
       const priceMinor = parseMinor(inPrice || "0", d);
       setAiBusy(true);
+      const op_bc_in = operationKey(`bc-in:${orgId}`, { br, code: inCode.trim(), name: inName.trim(), inCurr, priceMinor, costMinor, qtyMilli }, "bc-in", todayISO());
       const { data, error } = await supabase.rpc("barcode_stock_in", {
         p_org: orgId, p_branch: br, p_barcode: inCode.trim(),
         p_name: inName.trim(), p_currency: inCurr,
         p_price_minor: priceMinor.toString(), p_cost_minor: costMinor.toString(),
         p_qty_milli: qtyMilli.toString(), p_post_entry: true,
-        p_key: `bc-in-${inCode.trim()}-${Date.now()}`,
+        p_key: op_bc_in.key,
       });
       setAiBusy(false);
       if (error) return notify("err", `تعذر الإدخال للمخزون: ${error.message}`);
+      settleOperation(`bc-in:${orgId}`);
       const res = data as { name: string; sku: string; qty_after_milli: string };
       notify("ok", `تم إدخال «${res.name}» (${res.sku}) للمخزون ✓ الرصيد الجديد: ${fmtQty(res.qty_after_milli)}`);
       setInCode(""); setInMatched(null); setInName(""); setInQty("1");
@@ -461,7 +468,7 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
       const curr = saleCart[0].currency;
       const totalMinor = saleCart.reduce((s, it) => s + it.unit_minor * BigInt(it.qty), ZERO);
       setAiBusy(true);
-      const invNum = `POS-${Date.now().toString().slice(-6)}`;
+      const invNum = await reserveInvoiceNumber(supabase, orgId, "sales", todayISO());
       const { data: inv, error: e1 } = await supabase.from("invoices").insert({
         org_id: orgId, branch_id: br, kind: "sales", number: invNum,
         party_name: saleParty.trim() || null, currency: curr,
@@ -519,20 +526,24 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
       if (pendingCmd.action === "expense") {
         if (!br) throw new Error("اضغط التهيئة الذكية أولاً لإنشاء الفرع");
         const amt = parseMinor(pendingCmd.amount ?? "0", d);
+        const op_ai_exp = operationKey(`ai-exp:${orgId}`, { br, curr, amt, memo: pendingCmd.memo || pendingCmd.summary_ar }, "ai-exp", todayISO());
         const { error } = await supabase.rpc("post_smart_expense", {
           p_org: orgId, p_branch: br, p_date: todayISO(), p_currency: curr,
-          p_amount_minor: amt.toString(), p_memo: pendingCmd.memo || pendingCmd.summary_ar, p_key: `ai-exp-${Date.now()}`,
+          p_amount_minor: amt.toString(), p_memo: pendingCmd.memo || pendingCmd.summary_ar, p_key: op_ai_exp.key,
         });
         if (error) throw new Error(error.message);
+        settleOperation(`ai-exp:${orgId}`);
       } else if (pendingCmd.action === "debt_in") {
         if (!br) throw new Error("اضغط التهيئة الذكية أولاً لإنشاء الفرع");
         const amt = parseMinor(pendingCmd.amount ?? "0", d);
+        const op_ai_debt = operationKey(`ai-debt:${orgId}`, { br, curr, amt, party: pendingCmd.party_name, memo: pendingCmd.memo || pendingCmd.summary_ar }, "ai-debt", todayISO());
         const { error } = await supabase.rpc("post_smart_debt_in", {
           p_org: orgId, p_branch: br, p_date: todayISO(), p_currency: curr,
           p_amount_minor: amt.toString(), p_party: pendingCmd.party_name || "دائن",
-          p_memo: pendingCmd.memo || pendingCmd.summary_ar, p_key: `ai-debt-${Date.now()}`,
+          p_memo: pendingCmd.memo || pendingCmd.summary_ar, p_key: op_ai_debt.key,
         });
         if (error) throw new Error(error.message);
+        settleOperation(`ai-debt:${orgId}`);
       } else if (pendingCmd.action === "add_product") {
         const price = parseMinor(pendingCmd.amount ?? "0", d);
         const { error } = await supabase.rpc("upsert_quick_product", {
@@ -543,11 +554,13 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
       } else if (pendingCmd.action === "debt_collect") {
         if (!br || !pendingCmd.contact_id) throw new Error("لم يتم تحديد العميل للتحصيل");
         const amt = parseMinor(pendingCmd.amount ?? "0", d);
+        const op_ai_col = operationKey(`ai-col:${orgId}`, { br, contact: pendingCmd.contact_id, amt }, "ai-col", todayISO());
         const { error } = await supabase.rpc("post_debt_collection", {
           p_org: orgId, p_branch: br, p_contact: pendingCmd.contact_id, p_date: todayISO(),
-          p_amount_minor: amt.toString(), p_key: `ai-col-${Date.now()}`,
+          p_amount_minor: amt.toString(), p_key: op_ai_col.key,
         });
         if (error) throw new Error(error.message);
+        settleOperation(`ai-col:${orgId}`);
       } else if (pendingCmd.action === "quick_sale") {
         if (!br) throw new Error("اضغط التهيئة الذكية أولاً لإنشاء الفرع");
         const { data: uData } = await supabase.auth.getUser();
@@ -565,8 +578,9 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
           if (qe || !qp) throw new Error(qe?.message ?? "تعذر إنشاء الصنف");
           pid = (qp as { id: string }).id;
         }
+        const aiNumber = await reserveInvoiceNumber(supabase, orgId, "sales", todayISO());
         const { data: inv, error: e1 } = await supabase.from("invoices").insert({
-          org_id: orgId, branch_id: br, kind: "sales", number: `AI-${Date.now().toString().slice(-6)}`,
+          org_id: orgId, branch_id: br, kind: "sales", number: aiNumber,
           party_name: pendingCmd.party_name || null, currency: curr,
           issue_date: todayISO(), status: "draft", total_minor: totalMinor.toString(), created_by: uid,
         }).select("id").single();
