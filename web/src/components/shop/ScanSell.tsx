@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { qtyText } from "@/lib/share";
 import { cacheKey, loadCache, saveCache } from "@/lib/outbox";
+import { localizeErrorText } from "@/lib/rpc-errors";
 import {
   cartTotal, listProducts, LOST_CONNECTION, queueOfflineSale, recordTrade,
   type ShopContext, type ShopProduct,
@@ -18,7 +19,8 @@ import { useLang, useTr } from "@/components/premium/i18n";
 import { DualPrice } from "@/components/premium/fx";
 
 type State =
-  | { kind: "item"; product: ShopProduct; stock: bigint | null | undefined }
+  /** fresh: the price was confirmed from the server (or could not be, offline); selling waits for it. */
+  | { kind: "item"; product: ShopProduct; stock: bigint | null | undefined; fresh: boolean }
   | { kind: "unknown"; code: string }
   | { kind: "sold"; product: ShopProduct; qtyMilli: bigint; total: bigint; invoiceId: string | null; number: string | null };
 
@@ -71,19 +73,29 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
 
   const show = useCallback(async (code: string) => {
     setError(""); setQty("1");
-    let p = products.current.find((x) => x.sku === code);
-    if (!p) {
-      await refresh(); // a new item may have been added since the saved copy
-      p = products.current.find((x) => x.sku === code);
-    }
-    if (!p) { setState({ kind: "unknown", code }); return; }
-    const product = p;
-    setState({ kind: "item", product, stock: product.track_stock ? undefined : null });
-    if (product.track_stock) {
-      const s = await stockOf(ctx, product.id).catch(() => null);
-      setState((cur) => (cur?.kind === "item" && cur.product.id === product.id ? { ...cur, stock: s } : cur));
-    }
-  }, [ctx, refresh]);
+    const cached = products.current.find((x) => x.sku === code);
+    // The saved copy shows at once; the current price is confirmed before selling.
+    if (cached) setState({ kind: "item", product: cached, stock: cached.track_stock ? undefined : null, fresh: false });
+    // The current list (price, still sold, same barcode); null when it cannot be read now (offline).
+    const fetchNow = async (): Promise<ShopProduct | null | undefined> => {
+      const list = await listProducts(supabase, ctx).catch(() => null);
+      if (!list) return null;
+      products.current = list;
+      saveCache(key, list);
+      return list.find((p) => p.sku === code);
+    };
+    const [now, stock] = await Promise.all([
+      fetchNow(),
+      cached?.track_stock ? stockOf(ctx, cached.id).catch(() => null) : Promise.resolve(null),
+    ]);
+    if (now === undefined) { setState({ kind: "unknown", code }); return; } // removed, or never saved
+    const product = now ?? cached;
+    if (!product) { setState({ kind: "unknown", code }); return; }
+    const s = product.id === cached?.id ? stock : product.track_stock ? await stockOf(ctx, product.id).catch(() => null) : null;
+    setState((cur) => (cur === null || (cur.kind === "item" && cur.product.id !== product.id) || cur.kind === "sold"
+      ? cur
+      : { kind: "item", product, stock: product.track_stock ? s : null, fresh: true }));
+  }, [ctx, key]);
 
   const startScan = useCallback(async () => {
     setState(null);
@@ -93,11 +105,14 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
 
   // Starts at the current request, so remounting (another shop or branch) never opens the camera by itself.
   const seen = useRef(request);
+  const busyRef = useRef(false);
   useEffect(() => {
-    if (request > seen.current) { seen.current = request; void startScan(); }
+    // A sale in progress keeps its sheet: a new scan waits until the answer is shown.
+    if (request > seen.current && !busyRef.current) { seen.current = request; void startScan(); }
   }, [request, startScan]);
 
-  const close = () => { setState(null); setError(""); };
+  // Nothing closes the sheet while a sale is being sent, so its result is always seen.
+  const close = () => { if (busyRef.current) return; setState(null); setError(""); };
 
   let qtyMilli = 0n;
   try { qtyMilli = parseMinor(qty || "0", 3); } catch { qtyMilli = 0n; }
@@ -107,7 +122,8 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
   const step = (d: bigint) => setQty(qtyText(qtyMilli + d < 1000n ? 1000n : qtyMilli + d));
 
   async function sell() {
-    if (!item || total <= 0n) return;
+    if (!item || !item.fresh || total <= 0n || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true); setError("");
     const line = { productId: item.product.id, name: item.product.name, qtyMilli, unitMinor: price };
     const queued = () => {
@@ -122,8 +138,8 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
       onDone();
     } catch (e) {
       if (e instanceof Error && e.message.includes(LOST_CONNECTION)) queued();
-      else setError(e instanceof Error ? e.message : tr("حدث خطأ", "Something went wrong"));
-    } finally { setBusy(false); }
+      else setError(e instanceof Error ? localizeErrorText(e.message) : tr("حدث خطأ", "Something went wrong"));
+    } finally { busyRef.current = false; setBusy(false); }
   }
 
   const unit = item ? unitText(item.product.unit, lang) : "";
@@ -135,10 +151,10 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
       {state && (
         <div className="fixed inset-0 z-50 flex flex-col justify-end" role="dialog" aria-modal="true"
           aria-label={state.kind === "unknown" ? tr("قطعة غير مسجّلة", "Unknown item") : state.product.name}>
-          <button className="sheet-backdrop absolute inset-0" aria-label={tr("إغلاق", "Close")} onClick={close} />
+          <button className="sheet-backdrop absolute inset-0" aria-label={tr("إغلاق", "Close")} onClick={close} disabled={busy} />
           <div className="sheet relative mx-auto flex max-h-[62vh] min-h-[50vh] w-full max-w-xl flex-col overflow-y-auto px-4 pb-[max(env(safe-area-inset-bottom),16px)] pt-2">
             <div className="mb-2 flex justify-center"><span className="grip" /></div>
-            <button onClick={close} className="btn btn-soft absolute end-3 top-3 !min-h-9 !px-2" aria-label={tr("إغلاق", "Close")}><X className="h-5 w-5" /></button>
+            <button onClick={close} disabled={busy} className="btn btn-soft absolute end-3 top-3 !min-h-9 !px-2" aria-label={tr("إغلاق", "Close")}><X className="h-5 w-5" /></button>
 
             {state.kind === "item" && (
               <div className="flex min-w-0 flex-1 flex-col gap-3">
@@ -186,14 +202,14 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
                 {price <= 0n && <p className="text-sm text-[var(--muted)]">{tr("حدّد سعر البيع لهذه القطعة من المخزون أولاً.", "Set this item's selling price in Inventory first.")}</p>}
 
                 <div className="mt-auto space-y-2 pt-1">
-                  <button onClick={() => void sell()} disabled={busy || total <= 0n}
+                  <button onClick={() => void sell()} disabled={busy || !state.fresh || total <= 0n}
                     className="btn btn-primary flex w-full items-center justify-center gap-3 !min-h-16 !rounded-2xl text-xl font-extrabold">
-                    {busy ? tr("جارِ البيع…", "Selling…") : <>
+                    {busy ? tr("جارِ البيع…", "Selling…") : !state.fresh ? tr("جارِ التأكد من السعر…", "Checking the price…") : <>
                       <span>{tr("بيع", "Sell")}</span>
                       <span className="whitespace-nowrap" dir="ltr"><span className="num">{formatMinor(total, ctx.decimals)}</span> <span className="cur-code text-base font-bold">{ctx.currency}</span></span>
                     </>}
                   </button>
-                  <button onClick={() => void startScan()} className="btn btn-soft flex w-full items-center justify-center gap-2 !min-h-12">
+                  <button onClick={() => void startScan()} disabled={busy} className="btn btn-soft flex w-full items-center justify-center gap-2 !min-h-12">
                     <ScanLine className="h-5 w-5" /> {tr("امسح قطعة أخرى", "Scan another item")}
                   </button>
                 </div>

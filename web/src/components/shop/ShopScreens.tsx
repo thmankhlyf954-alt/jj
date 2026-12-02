@@ -332,7 +332,8 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   useEffect(() => { startScanRef.current = startScan; });
   useEffect(() => {
     // Open the camera at once; the items load behind it.
-    if (!autoScan || autoScanned.current) return;
+    if (!autoScan) { autoScanned.current = false; return; } // the next request may scan again
+    if (autoScanned.current) return;
     autoScanned.current = true;
     onAutoScanned?.();
     void startScanRef.current();
