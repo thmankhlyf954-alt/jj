@@ -22,7 +22,18 @@ export type StatementInvoice = {
   /** Paid at the time of the sale/purchase (later payments are movements). */
   paid: bigint;
   lines: StatementLine[];
+  /** Sales returns of this invoice (مرتجع), oldest first. */
+  returns?: StatementReturn[];
 };
+
+export type StatementReturn = { number: string; date: string; total: bigint; refund: bigint; credit: bigint };
+
+/** Value returned from the invoice, and the part of it taken off the customer's debt. */
+export function invoiceReturned(inv: Pick<StatementInvoice, "returns">): { returned: bigint; credited: bigint } {
+  let returned = 0n, credited = 0n;
+  for (const r of inv.returns ?? []) { returned += r.total; credited += r.credit; }
+  return { returned, credited };
+}
 
 export type StatementMovement = {
   id: string;
@@ -48,6 +59,8 @@ export type StatementTotals = {
   balance: bigint;
   /** Opening balances carried in from before the app (ledger only, 0 otherwise). */
   opening: bigint;
+  /** Value of sales returns on the listed invoices. */
+  returned?: bigint;
 };
 
 export type Statement = {
@@ -58,6 +71,8 @@ export type Statement = {
   movementsFailed: boolean;
   /** More invoices exist than the page cap; the oldest ones are not listed. */
   truncated: boolean;
+  /** Returns could not be read: invoices show without them (the ledger balance stays exact). */
+  returnsFailed?: boolean;
 };
 
 export const STATEMENT_PAGE_SIZE = 1000;
@@ -81,8 +96,9 @@ export function statementLineTotal(l: { qtyMilli: bigint; unitMinor: bigint; dis
   try { return lineTotal({ name: "", ...l }); } catch { return roundDiv(l.qtyMilli * l.unitMinor, 1000n); }
 }
 
-export function invoiceRemaining(inv: Pick<StatementInvoice, "total" | "paid">): bigint {
-  return inv.total - inv.paid;
+/** Still owed on the invoice: total - paid at the invoice - returns credited to the customer. */
+export function invoiceRemaining(inv: Pick<StatementInvoice, "total" | "paid" | "returns">): bigint {
+  return inv.total - inv.paid - invoiceReturned(inv).credited;
 }
 
 /** "2026-12-01" → local Date at midnight (no UTC shift). */
@@ -112,10 +128,14 @@ export function filterInvoices(invoices: StatementInvoice[], period: StatementPe
   });
 }
 
-export function sumInvoices(invoices: StatementInvoice[]): { invoiced: bigint; paid: bigint; remaining: bigint } {
-  let invoiced = 0n, paid = 0n;
-  for (const i of invoices) { invoiced += i.total; paid += i.paid; }
-  return { invoiced, paid, remaining: invoiced - paid };
+export function sumInvoices(invoices: StatementInvoice[]): { invoiced: bigint; paid: bigint; remaining: bigint; returned: bigint } {
+  let invoiced = 0n, paid = 0n, returned = 0n, credited = 0n;
+  for (const i of invoices) {
+    invoiced += i.total; paid += i.paid;
+    const r = invoiceReturned(i);
+    returned += r.returned; credited += r.credited;
+  }
+  return { invoiced, paid, remaining: invoiced - paid - credited, returned };
 }
 
 const KINDS: Record<string, [string, string]> = {
@@ -195,6 +215,22 @@ async function loadLinesFor(sb: SupabaseClient, ctx: ShopContext, ids: string[])
   }
 }
 
+async function loadReturnsFor(sb: SupabaseClient, ctx: ShopContext, ids: string[]): Promise<Array<Record<string, unknown>>> {
+  const rows: Array<Record<string, unknown>> = [];
+  for (let page = 0; ; page++) {
+    const start = page * STATEMENT_PAGE_SIZE;
+    const { data, error } = await sb.from("sales_returns")
+      .select("invoice_id, number, return_date, total_minor::text, refund_minor::text, credit_minor::text")
+      .in("invoice_id", ids).eq("org_id", ctx.orgId)
+      .order("created_at").order("number")
+      .range(start, start + STATEMENT_PAGE_SIZE - 1);
+    if (error) throw new Error(error.message);
+    const got = (data ?? []) as Array<Record<string, unknown>>;
+    rows.push(...got);
+    if (got.length < STATEMENT_PAGE_SIZE) return rows;
+  }
+}
+
 export async function loadStatement(sb: SupabaseClient, ctx: ShopContext, contactId: string, side: StatementSide): Promise<Statement> {
   if (!contactId) fail("اختر الزبون أو المورد");
   const kind = side === "receivable" ? "sales" : "purchase";
@@ -233,10 +269,27 @@ export async function loadStatement(sb: SupabaseClient, ctx: ShopContext, contac
   };
   await Promise.all(Array.from({ length: Math.min(LINE_CONCURRENCY, chunks.length) }, worker));
 
+  // Returns exist for sales only. If they cannot be read the statement still shows (flagged).
+  const returnsBy = new Map<string, StatementReturn[]>();
+  let returnsFailed = false;
+  if (kind === "sales") {
+    try {
+      for (const chunk of chunks) {
+        for (const r of await loadReturnsFor(sb, ctx, chunk)) {
+          const key = String(r.invoice_id);
+          const list = returnsBy.get(key) ?? [];
+          list.push({ number: String(r.number ?? ""), date: String(r.return_date ?? "").slice(0, 10), total: big(r.total_minor), refund: big(r.refund_minor), credit: big(r.credit_minor) });
+          returnsBy.set(key, list);
+        }
+      }
+    } catch { returnsBy.clear(); returnsFailed = true; }
+  }
+
   const invoices: StatementInvoice[] = heads.rows.map((r) => ({
     id: String(r.id), number: String(r.number ?? ""), kind: (r.kind as "sales" | "purchase") ?? kind,
     date: String(r.issue_date ?? r.created_at ?? "").slice(0, 10), createdAt: String(r.created_at ?? ""),
     total: big(r.total_minor), paid: big(r.paid_minor), lines: byInvoice.get(String(r.id)) ?? [],
+    returns: returnsBy.get(String(r.id)) ?? [],
   }));
 
   let movements: StatementMovement[] = [];
@@ -255,7 +308,10 @@ export async function loadStatement(sb: SupabaseClient, ctx: ShopContext, contac
     paid = movements.filter((m) => PAYMENT_KINDS.has(m.kind)).reduce((t, m) => t + m.amount, 0n);
     opening = movements.filter((m) => m.kind === "opening_balance").reduce((t, m) => (m.direction === 1 ? t + m.amount : t - m.amount), 0n);
   }
-  return { invoices, movements, totals: { invoiced: sums.invoiced, paid, balance, opening }, movementsFailed, truncated: heads.truncated };
+  return {
+    invoices, movements, totals: { invoiced: sums.invoiced, paid, balance, opening, returned: sums.returned },
+    movementsFailed, truncated: heads.truncated, returnsFailed,
+  };
 }
 
 /* ---------------- نص المشاركة ---------------- */
@@ -296,6 +352,9 @@ export function statementText(s: StatementTextInput): string {
     for (const l of inv.lines) out.push(`  ${l.name} × ${qtyText(l.qtyMilli)} @ ${m(l.unitMinor)} = ${m(l.total)}`);
     out.push(`  المجموع: ${m(inv.total)} ${c}`);
     out.push(`  المدفوع: ${m(inv.paid)} ${c}`);
+    for (const r of inv.returns ?? []) {
+      out.push(`  مرتجع ${r.number} — ${arabicDate(parseIssueDate(r.date))}: ${m(r.total)} ${c}`);
+    }
     out.push(`  الباقي: ${m(invoiceRemaining(inv))} ${c}`);
     out.push(rule);
   }
@@ -313,6 +372,7 @@ export function statementText(s: StatementTextInput): string {
   const sums = sumInvoices(s.invoices);
   out.push(`عدد الفواتير: ${s.invoices.length}`);
   out.push(`إجمالي الفواتير: ${m(sums.invoiced)} ${c}`);
+  if (sums.returned > 0n) out.push(`إجمالي المرتجع: ${m(sums.returned)} ${c}`);
   if (s.totals.opening !== 0n) out.push(`رصيد افتتاحي: ${m(s.totals.opening)} ${c}`);
   if (s.periodLabel) out.push(`المدفوع على هذه الفواتير: ${m(sums.paid)} ${c}`);
   else out.push(`إجمالي المدفوع: ${m(s.totals.paid)} ${c}`);

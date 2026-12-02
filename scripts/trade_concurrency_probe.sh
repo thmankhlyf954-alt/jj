@@ -3,6 +3,8 @@
 #  A) 8 simultaneous requests with the SAME idempotency key  -> exactly 1 invoice, 7 replays.
 #  B) 30 simultaneous requests with different keys           -> 30 invoices, gap-free unique numbers.
 #  Then: stock moved exactly once per invoice and every journal entry is balanced.
+#  C) Sales returns (0055): 10 simultaneous 1-unit returns of a 5-unit sale -> exactly 5 accepted,
+#     never more than sold; 6 simultaneous returns with one key -> 1 return, 5 replays.
 # Usage: DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres bash scripts/trade_concurrency_probe.sh
 set -euo pipefail
 : "${DB_URL:?DB_URL is required}"
@@ -70,3 +72,43 @@ echo "invoices=$inv distinct_numbers=$distinct range=$mn..$mx stock_milli=$stock
 [ "$inv" = "31" ] && [ "$distinct" = "31" ] && [ "$mn" = "S2026-000001" ] && [ "$mx" = "S2026-000031" ] \
   && [ "$stock" = "969000" ] && [ "$unbalanced" = "0" ] || { echo "FAIL: concurrency invariants broken"; exit 1; }
 echo "PASS: no duplicates, gap-free numbering, exact stock, balanced ledger"
+
+# ---------------------------------------------------------------- C) sales returns
+as_user() { printf "begin;\nselect set_config('request.jwt.claims', '{\"sub\":\"%s\",\"role\":\"authenticated\"}', true);\nselect set_config('request.jwt.claim.sub', '%s', true);\nset local role authenticated;\n" "$USR" "$USR"; }
+sell_n() { { as_user; cat <<SQL
+select public.record_shop_trade('$ORG','e5300000-0000-0000-0000-000000000001','sales',null,'USD',
+ '[{"product_id":"f5300000-0000-0000-0000-000000000001","qty_milli":"$2","unit_minor":"1000"}]','$(( $2 ))',
+ 'f5310000-0000-0000-0000-000000000001','$1','2026-04-02')->>'invoice_id';
+commit;
+SQL
+} | q | tail -1; }
+ret_one() { { as_user; cat <<SQL
+select public.record_sales_return('$ORG','$1',
+ jsonb_build_array(jsonb_build_object('invoice_line_id', (select id from invoice_lines where invoice_id='$1')::text, 'qty_milli', '1000')),
+ '1000','f5310000-0000-0000-0000-000000000001','$2','2026-04-03')->>'replayed';
+select pg_sleep(0.2);
+commit;
+SQL
+} | q 2>/dev/null | grep -E '^(true|false)$' || echo refused; }
+
+inv5=$(sell_n probe-ret-sale-five 5000)
+for i in $(seq -w 1 10); do ret_one "$inv5" "probe-ret-diff-00$i" > "$tmp/ret$i" & done; wait
+accepted=$(cat "$tmp"/ret* | grep -c '^false$' || true)
+returned=$(q -c "select coalesce(sum(rl.qty_milli),0) from sales_return_lines rl join sales_returns r on r.id = rl.return_id where r.invoice_id='$inv5'")
+echo "10 concurrent returns of a 5-unit sale: accepted=$accepted returned_milli=$returned"
+[ "$accepted" = "5" ] && [ "$returned" = "5000" ] || { echo "FAIL: concurrent returns exceeded the sold quantity"; exit 1; }
+
+inv1=$(sell_n probe-ret-sale-one 1000)
+for i in 1 2 3 4 5 6; do ret_one "$inv1" probe-ret-same-key-01 > "$tmp/rsame$i" & done; wait
+rc=$(cat "$tmp"/rsame* | grep -c '^false$' || true); rr=$(cat "$tmp"/rsame* | grep -c '^true$' || true)
+echo "same return key x6: created=$rc replayed=$rr"
+[ "$rc" = "1" ] && [ "$rr" = "5" ] || { echo "FAIL: same-key returns were not deduplicated"; exit 1; }
+
+read -r nret dret rmn rmx < <(q -F ' ' -c "select count(*), count(distinct number), min(number), max(number) from sales_returns where org_id='$ORG'")
+stock=$(q -c "select sum(qty_milli) from stock_movements where org_id='$ORG'")
+unbalanced=$(q -c "select count(*) from (select 1 from journal_lines where org_id='$ORG' group by entry_id, currency having sum(debit) <> sum(credit)) x")
+cogs=$(q -c "select sum(debit) - sum(credit) from journal_lines where account_id='d5300000-0000-0000-0000-000000000005'")
+echo "returns=$nret distinct=$dret range=$rmn..$rmx stock_milli=$stock unbalanced_entries=$unbalanced cogs_net=$cogs"
+[ "$nret" = "6" ] && [ "$dret" = "6" ] && [ "$rmn" = "R2026-000001" ] && [ "$rmx" = "R2026-000006" ] \
+  && [ "$stock" = "969000" ] && [ "$unbalanced" = "0" ] && [ "$cogs" = "18600" ] || { echo "FAIL: return invariants broken"; exit 1; }
+echo "PASS: returns never exceed the sale, no duplicates, gap-free numbers, stock and cost restored exactly"

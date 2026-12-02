@@ -5,6 +5,7 @@ import { computeInvoice } from "./invoice.ts";
 import type { Receipt } from "./share.ts";
 import { operationKey, settleOperation, isNetworkError, pendingOperations } from "./op-key.ts";
 import { resolveBranchSelection } from "./branch-selection.ts";
+import { parseReturnContext, previewReturn, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
 
 export type ShopContext = {
   userId: string;
@@ -346,6 +347,41 @@ export async function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<T
     iOwe: balances.filter((b) => b.side === "payable").reduce((t, b) => t + b.amount, 0n),
     lowStock,
     profit,
+  };
+}
+
+/* ---------------- مرتجع المبيعات ---------------- */
+export async function loadReturnContext(sb: SupabaseClient, invoiceId: string): Promise<ReturnContext> {
+  const { data, error } = await sb.rpc("sales_return_context", { p_invoice: invoiceId });
+  if (error) fail("تعذر تحميل أصناف الفاتورة للمرتجع", error.message);
+  return parseReturnContext(data);
+}
+
+/**
+ * Records a return of the selected quantities. The value is split between a cash refund and a
+ * credit to the customer (splitRefund); the server checks the split, posts the entry, puts the
+ * goods back in stock and replays the first result when retried with the same key.
+ */
+export async function recordSalesReturn(
+  sb: SupabaseClient, ctx: ShopContext, rc: ReturnContext, selection: ReturnSelection, mode: RefundMode, reason: string,
+): Promise<{ returnId: string; number: string; total: bigint; refund: bigint; credit: bigint; replayed: boolean }> {
+  const preview = previewReturn(rc, selection);
+  if (!preview.lines.length || preview.total <= 0n) fail("اختر الكمية المرتجعة");
+  const { refund, credit } = splitRefund(preview.total, rc, mode);
+  if (refund > 0n && !ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل لرد المبلغ");
+  const wire = preview.lines.map((l) => ({ invoice_line_id: l.line.invoiceLineId, qty_milli: l.qtyMilli.toString() }));
+  const cashbox = refund > 0n ? ctx.cashboxId : null;
+  const why = reason.trim().slice(0, 300);
+  const payload = { org: ctx.orgId, invoice: rc.invoiceId, lines: wire, refund, cashbox, why };
+  const { data } = await keyed(ctx, `return:${ctx.orgId}:${rc.invoiceId}`, payload, "shop-return", (key, date) => sb.rpc("record_sales_return", {
+    p_org: ctx.orgId, p_invoice: rc.invoiceId, p_lines: wire, p_refund_minor: refund.toString(), p_cashbox: cashbox,
+    p_key: key, p_date: date, p_reason: why || null,
+  }), "لم يُسجَّل المرتجع");
+  const r = data as { return_id?: string; number?: string; total_minor?: string; refund_minor?: string; credit_minor?: string; replayed?: boolean } | null;
+  if (!r?.return_id || !r.number) fail("لم يُسجَّل المرتجع");
+  return {
+    returnId: r.return_id, number: r.number, total: BigInt(r.total_minor ?? preview.total.toString()),
+    refund: BigInt(r.refund_minor ?? refund.toString()), credit: BigInt(r.credit_minor ?? credit.toString()), replayed: r.replayed === true,
   };
 }
 
