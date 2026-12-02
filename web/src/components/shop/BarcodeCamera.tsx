@@ -4,17 +4,37 @@
 // and with the bundled ZXing decoder otherwise (Safari, Firefox, older Chrome).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { Flashlight, X } from "lucide-react";
 import { isNativeApp, scanNative } from "@/lib/scanner";
 import { useTr } from "@/components/premium/i18n";
 
 type Detector = { detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>> };
+type DetectorClass = { new (opts?: { formats: string[] }): Detector; getSupportedFormats?: () => Promise<string[]> };
 
-const CAMERA = { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false } as const;
+// Full HD: a small barcode keeps enough pixels to be read from a comfortable distance.
+const CAMERA = { video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false } as const;
+// Only the codes shops use: fewer formats to try means a faster answer on every frame.
+const FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "code_93", "itf", "codabar", "qr_code", "data_matrix"];
+
+type Caps = MediaTrackCapabilities & { focusMode?: string[]; zoom?: { min: number; max: number }; torch?: boolean };
+
+/** Continuous autofocus and a slight zoom where the phone allows: the code is sharp without holding it close. */
+async function tuneTrack(stream: MediaStream): Promise<MediaStreamTrack | null> {
+  const track = stream.getVideoTracks()[0];
+  if (!track?.getCapabilities) return track ?? null;
+  const caps = track.getCapabilities() as Caps;
+  const advanced: Record<string, unknown>[] = [];
+  if (caps.focusMode?.includes("continuous")) advanced.push({ focusMode: "continuous" });
+  if (caps.zoom && caps.zoom.max >= 1.5) advanced.push({ zoom: Math.min(caps.zoom.max, Math.max(caps.zoom.min, 1.8)) });
+  for (const c of advanced) await track.applyConstraints({ advanced: [c] } as MediaTrackConstraints).catch(() => undefined);
+  return track;
+}
 
 function WebCamera({ onCode, onClose, onError }: { onCode: (code: string) => void; onClose: () => void; onError: (msg: string) => void }) {
   const tr = useTr();
   const video = useRef<HTMLVideoElement | null>(null);
+  const track = useRef<MediaStreamTrack | null>(null);
+  const [torch, setTorch] = useState<boolean | null>(null);
   const handlers = useRef({ onCode, onError, tr });
   useEffect(() => { handlers.current = { onCode, onError, tr }; }, [onCode, onError, tr]);
 
@@ -27,13 +47,18 @@ function WebCamera({ onCode, onClose, onError }: { onCode: (code: string) => voi
       try {
         const el = video.current;
         if (!el) return;
-        const Native = (window as unknown as { BarcodeDetector?: new () => Detector }).BarcodeDetector;
+        const Native = (window as unknown as { BarcodeDetector?: DetectorClass }).BarcodeDetector;
         if (Native) {
           stream = await navigator.mediaDevices.getUserMedia(CAMERA);
-          if (stop) return;
+          if (stop) { stream.getTracks().forEach((t) => t.stop()); return; }
           el.srcObject = stream;
           await el.play();
-          const detector = new Native();
+          const t = await tuneTrack(stream);
+          track.current = t;
+          if (!stop && t?.getCapabilities && (t.getCapabilities() as Caps).torch) setTorch(false);
+          const supported = await Native.getSupportedFormats?.().catch(() => [] as string[]) ?? [];
+          const formats = FORMATS.filter((f) => supported.includes(f));
+          const detector = formats.length ? new Native({ formats }) : new Native();
           // Read every animation frame: answers as soon as a code is in view.
           const tick = async () => {
             if (stop) return;
@@ -45,15 +70,27 @@ function WebCamera({ onCode, onClose, onError }: { onCode: (code: string) => voi
           return;
         }
         const { BrowserMultiFormatReader } = await import("@zxing/browser");
-        const reader = new BrowserMultiFormatReader(undefined, { delayBetweenScanAttempts: 60, delayBetweenScanSuccess: 300 });
+        const { BarcodeFormat, DecodeHintType } = await import("@zxing/library");
+        const hints = new Map<number, unknown>([
+          [DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E,
+            BarcodeFormat.CODE_128, BarcodeFormat.CODE_39, BarcodeFormat.ITF, BarcodeFormat.QR_CODE]],
+          [DecodeHintType.TRY_HARDER, true],
+        ]);
+        const reader = new BrowserMultiFormatReader(hints as never, { delayBetweenScanAttempts: 40, delayBetweenScanSuccess: 300 });
         const controls = await reader.decodeFromConstraints(CAMERA, el, (result) => { if (result) done(result.getText()); });
         zxingStop = () => controls.stop();
-        if (stop) zxingStop();
+        if (stop) { zxingStop(); return; }
+        const src = el.srcObject instanceof MediaStream ? el.srcObject : null;
+        if (src) {
+          const t = await tuneTrack(src);
+          track.current = t;
+          if (!stop && t?.getCapabilities && (t.getCapabilities() as Caps).torch) setTorch(false);
+        }
       } catch {
         if (!stop) handlers.current.onError(handlers.current.tr("تعذر فتح الكاميرا. اسمح للتطبيق باستخدامها، أو اكتب رقم الباركود.", "Couldn't open the camera. Allow camera access, or type the barcode number."));
       }
     })();
-    return () => { stop = true; zxingStop?.(); stream?.getTracks().forEach((t) => t.stop()); };
+    return () => { stop = true; zxingStop?.(); stream?.getTracks().forEach((t) => t.stop()); track.current = null; };
   }, []);
 
   return (
@@ -63,6 +100,17 @@ function WebCamera({ onCode, onClose, onError }: { onCode: (code: string) => voi
         <div className="h-44 w-72 max-w-[80vw] rounded-3xl border-4 border-white/90 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]" />
       </div>
       <p className="absolute inset-x-0 top-[max(env(safe-area-inset-top),16px)] px-6 text-center text-sm font-semibold text-white">{tr("وجّه الكاميرا نحو الباركود", "Point the camera at the barcode")}</p>
+      {torch !== null && (
+        <button type="button" aria-pressed={torch} aria-label={tr("الكشّاف", "Torch")}
+          onClick={() => {
+            const next = !torch;
+            void track.current?.applyConstraints({ advanced: [{ torch: next } as Record<string, unknown>] } as MediaTrackConstraints).then(() => setTorch(next)).catch(() => setTorch(null));
+          }}
+          className={`absolute bottom-[max(env(safe-area-inset-bottom),28px)] end-6 flex h-14 w-14 items-center justify-center rounded-full ${torch ? "bg-yellow-300 text-black" : "bg-white/25 text-white"}`}>
+          <Flashlight className="h-6 w-6" />
+        </button>
+      )}
+      <p className="absolute inset-x-0 bottom-[calc(max(env(safe-area-inset-bottom),24px)+76px)] px-6 text-center text-xs text-white/80">{tr("إن لم يقرأ: أبعد الهاتف قليلاً حتى يصبح الباركود واضحاً.", "If it doesn't read: move the phone a little farther until the barcode is sharp.")}</p>
       <button type="button" onClick={onClose} className="absolute bottom-[max(env(safe-area-inset-bottom),24px)] left-1/2 flex h-16 w-16 -translate-x-1/2 items-center justify-center rounded-full bg-white/90 text-black" aria-label={tr("إغلاق", "Close")}>
         <X className="h-7 w-7" />
       </button>

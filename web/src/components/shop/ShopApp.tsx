@@ -534,23 +534,65 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  // Shown when the account exists but its email is not confirmed yet: lets the user ask again.
+  const [unconfirmed, setUnconfirmed] = useState("");
+  const [resendAt, setResendAt] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (resendAt <= now) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [resendAt, now]);
+  const wait = Math.max(0, Math.ceil((resendAt - now) / 1000));
+  const authError = (message: string, code?: string) => {
+    if (/invalid login/i.test(message)) return tr("البريد أو كلمة المرور غير صحيحة.", "Wrong email or password.");
+    if (code === "over_email_send_rate_limit" || /email rate limit|rate limit exceeded|for security purposes/i.test(message)) {
+      return tr("أُرسلت رسائل كثيرة في وقت قصير. انتظر دقيقة ثم أعد المحاولة.", "Too many emails in a short time. Wait a minute and try again.");
+    }
+    if (/user already registered/i.test(message)) return tr("هذا البريد مسجّل من قبل. سجّل الدخول، أو اضغط «نسيت كلمة المرور؟».", "This email is already registered. Sign in, or tap “Forgot password?”.");
+    if (/error sending|smtp|confirmation email/i.test(message)) return tr("تعذر إرسال رسالة البريد الآن. أعد المحاولة بعد قليل.", "Couldn't send the email right now. Try again shortly.");
+    return message;
+  };
+  const redirectTo = () => `${window.location.origin}${withBasePath("/", basePath)}`;
+  async function resend() {
+    const e = unconfirmed || email.trim().toLowerCase();
+    if (!e || wait > 0) return;
+    setBusy(true);
+    const { error } = await supabase.auth.resend({ type: "signup", email: e, options: { emailRedirectTo: redirectTo() } });
+    setBusy(false);
+    const at = Date.now() + 60_000;
+    setResendAt(at); setNow(Date.now());
+    if (error) return notify("err", authError(error.message, (error as { code?: string }).code));
+    notify("ok", tr(`أعدنا إرسال رسالة التفعيل إلى ${e}. افتح البريد (وانظر في «الرسائل غير المرغوب فيها» أيضاً).`, `We sent the confirmation email again to ${e}. Check your inbox (and spam).`));
+  }
   async function go() {
     const e = email.trim().toLowerCase();
     if (!e || password.length < 6) return notify("err", tr("اكتب البريد وكلمة مرور من 6 أحرف على الأقل.", "Enter your email and a password of at least 6 characters."));
     setBusy(true);
     const { data, error } = mode === "in"
       ? await supabase.auth.signInWithPassword({ email: e, password })
-      : await supabase.auth.signUp({ email: e, password, options: { emailRedirectTo: `${window.location.origin}${withBasePath("/", basePath)}` } });
+      : await supabase.auth.signUp({ email: e, password, options: { emailRedirectTo: redirectTo() } });
     setBusy(false);
-    if (error) return notify("err", /invalid login/i.test(error.message) ? tr("البريد أو كلمة المرور غير صحيحة.", "Wrong email or password.") : error.message);
-    if (mode === "up" && !data.session) return notify("ok", tr("أرسلنا لك رسالة تأكيد على البريد. افتحها ثم سجّل الدخول.", "We sent you a confirmation email. Open it, then sign in."));
+    if (error) {
+      const code = (error as { code?: string }).code;
+      if (code === "email_not_confirmed" || /email not confirmed/i.test(error.message)) {
+        setUnconfirmed(e);
+        return notify("err", tr("لم يُفعَّل هذا الحساب بعد. افتح رسالة التفعيل في بريدك، أو اضغط «أعد إرسال رسالة التفعيل».", "This account isn't confirmed yet. Open the confirmation email, or tap “Resend confirmation email”."));
+      }
+      return notify("err", authError(error.message, code));
+    }
+    if (mode === "up" && !data.session) {
+      setUnconfirmed(e);
+      setResendAt(Date.now() + 60_000); setNow(Date.now());
+      return notify("ok", tr("أرسلنا لك رسالة تفعيل على البريد. افتحها ثم سجّل الدخول. لم تصل؟ انظر في «الرسائل غير المرغوب فيها».", "We sent you a confirmation email. Open it, then sign in. Not there? Check spam."));
+    }
     onIn();
   }
   async function forgot() {
     const e = email.trim().toLowerCase();
     if (!e) return notify("err", tr("اكتب بريدك أولاً.", "Enter your email first."));
-    const { error } = await supabase.auth.resetPasswordForEmail(e, { redirectTo: `${window.location.origin}${withBasePath("/", basePath)}` });
-    if (error) notify("err", error.message); else notify("ok", tr("إن كان البريد مسجلاً ستصلك رسالة لتغيير كلمة المرور.", "If this email is registered you'll receive a reset link."));
+    const { error } = await supabase.auth.resetPasswordForEmail(e, { redirectTo: redirectTo() });
+    if (error) notify("err", authError(error.message, (error as { code?: string }).code)); else notify("ok", tr("إن كان البريد مسجلاً ستصلك رسالة لتغيير كلمة المرور.", "If this email is registered you'll receive a reset link."));
   }
   return (
     <AuthFrame lang={lang} setLang={setLang}>
@@ -565,13 +607,21 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
         </div>
         <label className="block">
           <span className="mb-1 block text-[13px] font-semibold text-[var(--p-muted)]">{tr("البريد الإلكتروني", "Email")}</span>
-          <input className="field !min-h-12" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" dir="ltr" />
+          <input className="field !min-h-12" type="email" autoComplete="email" value={email} onChange={(e) => { setEmail(e.target.value); setUnconfirmed(""); }} placeholder="name@example.com" dir="ltr" />
         </label>
         <label className="block">
           <span className="mb-1 block text-[13px] font-semibold text-[var(--p-muted)]">{tr("كلمة المرور", "Password")}</span>
           <input className="field !min-h-12" type="password" autoComplete={mode === "in" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" dir="ltr" />
         </label>
         <button type="submit" disabled={busy} className="btn btn-primary w-full !min-h-12 text-base">{busy ? "…" : mode === "in" ? tr("دخول", "Sign in") : tr("إنشاء حساب", "Create account")}</button>
+        {unconfirmed && (
+          <div className="rounded-2xl bg-[var(--p-surface,#F3F5FA)] p-3 text-center">
+            <p className="text-[13px] text-[var(--p-muted)]">{tr("لم تصلك رسالة التفعيل على", "Didn't get the confirmation email at")}<span className="mx-1.5 break-all font-semibold" dir="ltr">{unconfirmed}</span></p>
+            <button type="button" onClick={() => void resend()} disabled={busy || wait > 0} className="btn btn-soft mt-2 w-full">
+              {wait > 0 ? <>{tr("أعد الإرسال بعد", "Resend in")}<span className="num mx-1.5" dir="ltr">{wait}</span>{tr("ثانية", "s")}</> : tr("أعد إرسال رسالة التفعيل", "Resend confirmation email")}
+            </button>
+          </div>
+        )}
         {mode === "in" && <button type="button" onClick={() => void forgot()} className="w-full text-center text-[14px] font-semibold text-[var(--p-royal)]">{tr("نسيت كلمة المرور؟", "Forgot password?")}</button>}
       </form>
     </AuthFrame>
