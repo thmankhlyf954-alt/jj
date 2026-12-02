@@ -1,4 +1,5 @@
 "use client";
+import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Camera, Home, Minus, MoreHorizontal, Package, Phone, Plus, Printer, RefreshCw, RotateCcw, ScanSearch, Share2, ShoppingCart,
@@ -56,6 +57,7 @@ function Initial({ name, size = 40 }: { name: string; size?: number }) {
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const tr = useTr();
+  useBackLayer(true, onClose); // the phone's Back button closes the sheet
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);

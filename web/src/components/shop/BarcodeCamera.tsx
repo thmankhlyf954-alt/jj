@@ -2,6 +2,7 @@
 // One barcode camera for the whole app. In the Android app it opens Google's native scanner; in a
 // browser it reads the live camera with the built-in BarcodeDetector when the browser has one,
 // and with the bundled ZXing decoder otherwise (Safari, Firefox, older Chrome).
+import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Flashlight, X } from "lucide-react";
@@ -37,6 +38,7 @@ async function tuneTrack(stream: MediaStream): Promise<MediaStreamTrack | null> 
 
 function WebCamera({ onCode, onClose, onError }: { onCode: (code: string) => void; onClose: () => void; onError: (msg: string) => void }) {
   const tr = useTr();
+  useBackLayer(true, onClose);
   const video = useRef<HTMLVideoElement | null>(null);
   const track = useRef<MediaStreamTrack | null>(null);
   const [torch, setTorch] = useState<boolean | null>(null);

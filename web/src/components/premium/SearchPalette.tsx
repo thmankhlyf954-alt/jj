@@ -1,6 +1,7 @@
 "use client";
 // Global search palette opened from the Premium top bar ("ابحث في الأقسام...").
 // Searches sections, products, customers/suppliers and recent invoices. Read-only.
+import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import {
@@ -190,7 +191,12 @@ export function SearchPalette(props: Props): React.JSX.Element | null {
   return <Palette {...props} data={data} loading={load !== "done"} />;
 }
 
-function Palette({
+function Palette(p: Props & { data: Data; loading: boolean }) {
+  useBackLayer(true, p.onClose);
+  return <PaletteBody {...p} />;
+}
+
+function PaletteBody({
   onClose,
   ctx,
   fullAccess,

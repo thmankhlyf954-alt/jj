@@ -2,6 +2,7 @@
 // البيع بالكاميرا: بعد مسح الباركود تظهر نافذة بنصف الشاشة فوراً، فيها اسم القطعة وسعرها
 // بالعملتين وكميتها في المخزون، وزر بيع كبير. لا انتقال إلى قسم المبيعات ولا إشعارات منبثقة.
 // البيع يمر بنفس الدالة المختبرة (recordTrade)، ودون إنترنت يُحفظ على الجهاز كما في شاشة البيع.
+import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, Minus, PackageX, Plus, Receipt, ScanLine, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -113,6 +114,8 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
 
   // Nothing closes the sheet while a sale is being sent, so its result is always seen.
   const close = () => { if (busyRef.current) return; setState(null); setError(""); };
+  // Back closes the sheet, except while a sale is being sent (its result must be seen).
+  useBackLayer(state !== null, () => { if (!busyRef.current) { setState(null); setError(""); } });
 
   let qtyMilli = 0n;
   try { qtyMilli = parseMinor(qty || "0", 3); } catch { qtyMilli = 0n; }

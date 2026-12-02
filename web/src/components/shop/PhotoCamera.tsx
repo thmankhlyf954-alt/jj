@@ -2,6 +2,7 @@
 // Taking photos of an item for recognition. A full-screen camera with a square frame and a
 // shutter; each photo is the square inside the frame, drawn at the model's input size. Where the
 // live camera is not available, the phone's own camera app is used through a file input.
+import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Camera, X } from "lucide-react";
@@ -46,6 +47,7 @@ function LiveCamera({ count, title, hint, onDone, onClose, onFail }: {
   onDone: (shots: HTMLCanvasElement[]) => void; onClose: () => void; onFail: () => void;
 }) {
   const tr = useTr();
+  useBackLayer(true, onClose);
   const video = useRef<HTMLVideoElement | null>(null);
   const [shots, setShots] = useState<HTMLCanvasElement[]>([]);
   const [ready, setReady] = useState(false);
