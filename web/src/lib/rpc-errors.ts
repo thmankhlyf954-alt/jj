@@ -32,6 +32,7 @@ const MESSAGES: Array<[RegExp, string]> = [
   [/PGRST202.*(save_product_image_prints|list_product_image_prints|product_image_prints_signature|clear_product_image_prints)|(save_product_image_prints|list_product_image_prints|product_image_prints_signature|clear_product_image_prints).*(could not find|schema cache)/i, "قاعدة البيانات تحتاج تحديث 0059 قبل استخدام التعرّف بالصورة. تواصل مع الدعم."],
   [/set the exchange rate first/i, "حدّد سعر صرف الدولار أولاً من «سعر الصرف»."],
   [/invalid list price/i, "اكتب سعر الدولار بشكل صحيح."],
+  [/an item counted in cartons cannot have a carton size/i, "الصنف المعدود بالكرتونة لا يحتاج عدد قطع؛ غيّر وحدته إلى قطعة أولاً."],
   [/invalid pack size|a carton holds between/i, "عدد القطع في الكرتونة يكون رقماً صحيحاً من 2 إلى 100000."],
   [/PGRST202.*set_product_pack|set_product_pack.*(could not find|schema cache)/i, "قاعدة البيانات تحتاج تحديث 0060 قبل استخدام الكرتونة. تواصل مع الدعم."],
   [/list currency must differ from the product currency/i, "عملة المحل نفسها دولار؛ لا حاجة لتثبيت السعر بالدولار."],

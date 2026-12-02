@@ -30,6 +30,7 @@ returns jsonb language plpgsql security definer set search_path = public, extens
 declare
   v_old integer;
   v_new integer;
+  v_unit text;
 begin
   if auth.uid() is null or not public.has_role(p_org, array['owner','admin','accountant']::public.member_role[]) then
     raise exception 'forbidden' using errcode = '42501';
@@ -41,8 +42,12 @@ begin
   if v_new is not null and v_new not between 2 and 100000 then
     raise exception 'a carton holds between 2 and 100000 pieces' using errcode = '22023';
   end if;
-  select pack_size into v_old from public.products where id = p_product and org_id = p_org for update;
+  select pack_size, unit into v_old, v_unit from public.products where id = p_product and org_id = p_org for update;
   if not found then raise exception 'product not found' using errcode = 'P0002'; end if;
+  -- An item counted in cartons has no pieces-per-carton: its stock would be multiplied.
+  if v_new is not null and v_unit = 'carton' then
+    raise exception 'an item counted in cartons cannot have a carton size' using errcode = '22023';
+  end if;
 
   if v_old is distinct from v_new then
     update public.products set pack_size = v_new where id = p_product and org_id = p_org;

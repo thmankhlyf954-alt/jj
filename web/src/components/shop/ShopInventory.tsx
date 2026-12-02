@@ -94,7 +94,7 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
                   <span className={`text-end ${low(i) ? "text-[var(--pome)]" : ""}`}>
                     <span className="num block text-lg font-bold leading-6">{qtyText(i.qtyMilli)}</span>
                     <span className="text-xs">{unitText(i.unit, lang)}</span>
-                    {packText(i.qtyMilli, i.pack_size, lang) && <span dir={lang === "en" ? "ltr" : "rtl"} className="block text-[11px] text-[var(--muted)]">{packText(i.qtyMilli, i.pack_size, lang)}</span>}
+                    {packText(i.qtyMilli, i.pack_size, lang, i.unit) && <span dir={lang === "en" ? "ltr" : "rtl"} className="block text-[11px] text-[var(--muted)]">{packText(i.qtyMilli, i.pack_size, lang, i.unit)}</span>}
                   </span>
                 ) : <span className="text-xs text-[var(--muted)]">{tr("بلا عدّ", "Not counted")}</span>}
               </button>
@@ -173,7 +173,8 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
       if (qtyMilli !== null && qtyMilli > 0n && costMinor <= 0n && (!item || qtyMilli > item.qtyMilli)) {
         throw new Error(tr("اكتب سعر الشراء حتى تُحسب قيمة البضاعة وربحك بدقة.", "Enter the cost price so your stock value and profit are calculated accurately."));
       }
-      const pack = parsePackSize(packSize);
+      // An item counted in cartons has no pieces-per-carton: its stock is already cartons.
+      const pack = unit === "carton" ? null : parsePackSize(packSize);
       const id = await saveProduct(supabase, ctx, {
         id: item?.id ?? null, name, sku, category, unit, priceMinor, costMinor, trackStock: track,
         minQtyMilli: track && minQty.trim() ? parseMinor(minQty, 3) : null, listUsdMinor,
@@ -216,11 +217,11 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
           <div className="mb-1 text-sm text-[var(--muted)]">{tr("الوحدة", "Unit")}</div>
           <div className="seg">{UNITS.map((u) => <button key={u.id} aria-pressed={unit === u.id} onClick={() => setUnit(u.id)}>{lang === "en" ? unitText(u.id, lang) : u.name /* Arabic keeps the lib label */}</button>)}</div>
         </div>
-        <label className="block">
-          <span className="mb-1 block text-sm text-[var(--muted)]">{tr(`كم ${unitText(unit === "carton" ? "unit" : unit, lang)} في الكرتونة؟ (اختياري)`, `${unitText(unit === "carton" ? "unit" : unit, lang)} per carton (optional)`)}</span>
+        {unit !== "carton" && <label className="block">
+          <span className="mb-1 block text-sm text-[var(--muted)]">{tr(`كم ${unitText(unit, lang)} في الكرتونة؟ (اختياري)`, `${unitText(unit, lang)} per carton (optional)`)}</span>
           <input className="field num" inputMode="numeric" value={packSize} onChange={(e) => setPackSize(e.target.value)} placeholder={tr("مثلاً 24", "e.g. 24")} />
           {packSize.trim() && <span className="mt-1 block text-xs text-[var(--muted)]">{tr("تشتري بالكرتونة ويُعدّ المخزون ويُباع بالقطعة. الأسعار هنا للقطعة الواحدة.", "Buy by the carton; stock is counted and sold by the piece. Prices here are per piece.")}</span>}
-        </label>
+        </label>}
         <div className="grid grid-cols-2 gap-2">
           {pinUsd && canPinUsd ? (
             <div>

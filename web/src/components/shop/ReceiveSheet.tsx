@@ -22,7 +22,7 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
   const tr = useTr();
   const lang = useLang();
   const dual = useDual(ctx);
-  const pack = isPack(item.pack_size) ? item.pack_size : null;
+  const pack = isPack(item.pack_size) && item.unit !== "carton" ? item.pack_size : null;
   const pieceCost = BigInt(item.cost_minor);
   const priceFor = (byCarton: boolean) => {
     const v = byCarton && pack ? pieceCost * BigInt(pack) : pieceCost;
@@ -58,16 +58,24 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
     }
   }, [qty, price, byCarton, pack, ctx.decimals, item.id, item.name, tr]);
 
+  // What was typed in each mode is kept and restored exactly; a price is never divided and re-multiplied.
+  const [other, setOther] = useState<{ qty: string; price: string } | null>(null);
   function switchUnit(toCarton: boolean) {
     if (toCarton === byCarton || !pack) return;
-    // Keep what was typed meaningful: a piece price becomes the carton price and back.
-    try {
-      const v = parseMinor(price || "0", ctx.decimals);
-      if (v > 0n) {
-        const next = toCarton ? v * BigInt(pack) : (v * 2n + BigInt(pack)) / (2n * BigInt(pack));
-        setPrice(formatMinor(next, ctx.decimals).replace(/,/g, ""));
-      }
-    } catch { /* leave the field as typed */ }
+    const saved = { qty, price };
+    if (other) { setQty(other.qty); setPrice(other.price); }
+    else {
+      let q = "1";
+      try {
+        const v = parseMinor(qty || "0", 3);
+        const per = BigInt(pack) * 1000n;
+        if (!toCarton && v > 0n) q = qtyText(v * BigInt(pack));
+        if (toCarton && v > 0n && v % per === 0n) q = qtyText(v / BigInt(pack));
+      } catch { /* default 1 */ }
+      setQty(q);
+      setPrice(priceFor(toCarton));
+    }
+    setOther(saved);
     setByCarton(toCarton);
   }
 
@@ -76,7 +84,12 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
     setBusy(true);
     try {
       let contactId: string | null = credit ? personId || null : null;
-      if (credit && !contactId && newPerson.trim()) contactId = await addContact(supabase, ctx, newPerson, "supplier", "");
+      if (credit && !contactId && newPerson.trim()) {
+        // Keep the new supplier, so a retry after a lost reply reuses it (same trade key, no duplicate).
+        contactId = await addContact(supabase, ctx, newPerson, "supplier", "");
+        setPersonId(contactId); setNewPerson("");
+        setPeople((ps) => (ps.some((p) => p.id === contactId) ? ps : [...ps, { id: contactId!, name: newPerson.trim(), kind: "supplier", phone: null, currency: ctx.currency }]));
+      }
       const paid = credit ? parseMinor(paidNow || "0", ctx.decimals) : calc.total;
       const done = await recordTrade(supabase, ctx, "purchase", [{
         productId: item.id, name: item.name, qtyMilli: calc.qtyMilli, unitMinor: calc.unitMinor, pack: byCarton ? pack : null,

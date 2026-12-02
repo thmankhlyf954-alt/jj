@@ -46,7 +46,8 @@ export function cartonsText(n: bigint, lang: Lang): string {
 }
 
 /** Stock in pieces as cartons and loose pieces, e.g. "3 كراتين + 5"; "" when it has no carton size. */
-export function packText(qtyMilli: bigint, pack: number | null | undefined, lang: Lang): string {
+export function packText(qtyMilli: bigint, pack: number | null | undefined, lang: Lang, unit?: string): string {
+  if (unit === "carton") return "";
   const b = packBreakdown(qtyMilli, pack);
   if (!b || b.cartons === 0n) return "";
   const loose = b.looseMilli > 0n ? ` + ${qtyText(b.looseMilli)}` : "";

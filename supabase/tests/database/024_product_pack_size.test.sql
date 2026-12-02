@@ -49,6 +49,8 @@ insert into org_settings(org_id, receivable_account_id, sales_account_id, tax_ac
 insert into products(id, org_id, sku, name, currency, price_minor, cost_minor, tax_bp, track_stock) values
  ('f6000000-0000-0000-0000-000000000001', 'a6000000-0000-0000-0000-000000000001', 'W-1', 'Water', 'USD', 60, 0, 0, true),
  ('f6000000-0000-0000-0000-000000000009', 'b6000000-0000-0000-0000-000000000001', 'B-1', 'Foreign', 'USD', 100, 0, 0, true);
+insert into products(id, org_id, sku, name, currency, price_minor, cost_minor, tax_bp, track_stock, unit) values
+ ('f6000000-0000-0000-0000-000000000002', 'a6000000-0000-0000-0000-000000000001', 'C-1', 'Juice box', 'USD', 900, 0, 0, true, 'carton');
 insert into contacts(id, org_id, name, kind, currency, created_by, creation_key, request_hash) values
  ('96000000-0000-0000-0000-000000000001', 'a6000000-0000-0000-0000-000000000001', 'Wholesaler', 'supplier', 'USD', 'c6000000-0000-0000-0000-000000000001', 'fixture-wholesaler', '\x00');
 
@@ -75,6 +77,8 @@ select throws_ok($$select public.set_product_pack('a6000000-0000-0000-0000-00000
   '22023', null, 'negative sizes are rejected');
 select throws_ok($$select public.set_product_pack('a6000000-0000-0000-0000-000000000001','f6000000-0000-0000-0000-000000000001','100001')$$,
   '22023', null, 'more than 100000 pieces is rejected');
+select throws_ok($$select public.set_product_pack('a6000000-0000-0000-0000-000000000001','f6000000-0000-0000-0000-000000000002','12')$$,
+  '22023', 'an item counted in cartons cannot have a carton size', 'an item counted in cartons gets no carton size');
 select throws_ok($$select public.set_product_pack('a6000000-0000-0000-0000-000000000001','f6000000-0000-0000-0000-000000000009','6')$$,
   'P0002', null, 'a product of another organization is not found');
 

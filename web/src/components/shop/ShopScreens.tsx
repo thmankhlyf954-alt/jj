@@ -209,6 +209,8 @@ type DraftLine = {
   key: number; productId: string | null; name: string; qty: string; price: string; barcode?: string; cur?: FxCur;
   /** Pieces per carton of the item (purchases), and whether this line is bought by the carton. */
   pack?: number | null; byPack?: boolean;
+  /** Quantity and price last typed in the other mode, restored exactly when switching back. */
+  alt?: { qty: string; price: string; cur?: FxCur };
 };
 
 export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, onAutoScanned }: Base & {
@@ -264,7 +266,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const exact = products.some((p) => p.name.trim().toLowerCase() === q);
   const priceOf = (p: ShopProduct) => BigInt(sales ? p.price_minor : p.cost_minor);
   // A purchase of an item with a carton size starts by the carton, at the carton price.
-  const buysByPack = (p: ShopProduct) => !sales && isPack(p.pack_size);
+  const buysByPack = (p: ShopProduct) => !sales && p.unit !== "carton" && isPack(p.pack_size);
   const priceText = (p: ShopProduct) => {
     const v = buysByPack(p) ? priceOf(p) * BigInt(p.pack_size!) : priceOf(p);
     return v > 0n ? fmt(ctx, v).replace(/,/g, "") : "";
@@ -324,17 +326,29 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     void startScanRef.current();
   }, [autoScan, onAutoScanned]);
   const edit = (key: number, patch: Partial<DraftLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
-  // Switching carton/piece converts the typed price (× or ÷ the carton size) and keeps the count.
+  // Switching carton/piece: what was typed in the other mode comes back exactly. The first switch
+  // converts the count; the price is converted only to a carton (× size, exact), never divided.
   const togglePack = (l: DraftLine, toPack: boolean) => {
     if (!l.pack || !!l.byPack === toPack) return;
-    const pack = BigInt(l.pack);
-    let price = l.price;
+    const saved = { qty: l.qty, price: l.price, cur: l.cur };
+    if (l.alt) { edit(l.key, { byPack: toPack, qty: l.alt.qty, price: l.alt.price, cur: l.alt.cur, alt: saved }); return; }
+    const p = toPack ? convertToCarton(l.qty, l.price, l.cur, l.pack) : convertToPieces(l.qty, l.pack);
+    edit(l.key, { byPack: toPack, qty: p.qty, price: p.price, alt: saved });
+  };
+  const convertToPieces = (qty: string, pack: number) => {
+    try { const q = parseMinor(qty || "0", 3); return { qty: q > 0n ? qtyText(q * BigInt(pack)) : "1", price: "" }; }
+    catch { return { qty: "1", price: "" }; }
+  };
+  const convertToCarton = (qty: string, price: string, cur: FxCur | undefined, pack: number) => {
+    const per = BigInt(pack) * 1000n;
+    let q = "1", pr = "";
+    try { const v = parseMinor(qty || "0", 3); if (v > 0n && v % per === 0n) q = qtyText(v / BigInt(pack)); } catch { /* default 1 */ }
     try {
-      const d = l.cur === "other" ? dual.otherDecimals : ctx.decimals;
-      const v = parseMinor(l.price || "0", d);
-      if (v > 0n) price = formatMinor(toPack ? v * pack : (v * 2n + pack) / (2n * pack), d).replace(/,/g, "");
-    } catch { /* keep the price as typed */ }
-    edit(l.key, { byPack: toPack, price });
+      const d = cur === "other" ? dual.otherDecimals : ctx.decimals;
+      const v = parseMinor(price || "0", d);
+      if (v > 0n) pr = formatMinor(v * BigInt(pack), d).replace(/,/g, "");
+    } catch { /* leave empty */ }
+    return { qty: q, price: pr };
   };
   const packPiecesText = (l: DraftLine) => {
     try {
@@ -368,7 +382,13 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     setBusy(true);
     try {
       let contactId: string | null = personId || null;
-      if (credit && !contactId && newPerson.trim()) contactId = await addContact(supabase, ctx, newPerson, sales ? "customer" : "supplier", newPhone);
+      if (credit && !contactId && newPerson.trim()) {
+        // Keep the new name, so a retry after a lost reply reuses it (same trade key, no duplicate).
+        contactId = await addContact(supabase, ctx, newPerson, sales ? "customer" : "supplier", newPhone);
+        const added: ShopContact = { id: contactId, name: newPerson.trim(), kind: sales ? "customer" : "supplier", phone: newPhone.trim() || null, currency: ctx.currency };
+        setPersonId(contactId); setNewPerson(""); setNewPhone("");
+        setPeople((ps) => (ps.some((p) => p.id === added.id) ? ps : [...ps, added]));
+      }
       const paid = credit ? parseMinor(paidNow || "0", ctx.decimals) : total;
       const offlineOk = sales && cart.every((l) => l.productId) && (!credit || !!personId);
       const queue = () => {
