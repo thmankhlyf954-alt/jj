@@ -87,6 +87,12 @@ const SECTIONS: Array<{ tab: Tab; ar: string; en: string; icon: Icon3DName; full
   { tab: "help", ar: "الدعم الفني", en: "Support", icon: "support" },
 ];
 
+/** Time-of-day greeting in the shop's language. */
+function greeting(tr: (ar: string, en: string) => string): string {
+  const h = new Date().getHours();
+  return h < 12 ? tr("صباح الخير", "Good morning") : h < 18 ? tr("نهارك سعيد", "Good afternoon") : tr("مساء الخير", "Good evening");
+}
+
 export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullAccess, go, openReceipt, openPro, userName, reloadKey, shortcuts, learned }: {
   ctx: ShopContext; notify: Notify; today: TodayFigures | null; todayBusy: boolean; onRefreshToday: () => void;
   fullAccess: boolean; go: (t: Tab) => void; openReceipt: (id: string) => void; openPro: ((section: string) => void) | null;
@@ -153,12 +159,21 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
       {/* Phone welcome + quick sections (mirrors the mobile mockup) */}
       <section className="space-y-4 lg:hidden">
         <div className="p-welcome p-rise">
-          <div className="relative z-[1] flex items-center gap-3">
-            <span className="p-avatar h-14 w-14 text-[22px] !shadow-none ring-2 ring-white/40">{(userName.trim()[0] ?? "S").toUpperCase()}</span>
-            <div className="min-w-0">
-              <div className="text-[13px] text-white/80">{tr("مرحباً بك مجدداً", "Welcome back")}</div>
-              <div className="truncate text-[20px] font-bold">{userName}</div>
-              <div className="truncate text-[12px] text-white/70">{ctx.orgName}</div>
+          <div className="relative z-[1]">
+            <div className="text-[13px] font-medium text-white/80">{greeting(tr)}{userName ? `، ${userName.split(/[@._\s]/)[0]}` : ""}</div>
+            <h1 className="mt-1 line-clamp-2 text-[32px] font-extrabold leading-[1.15] tracking-tight">{ctx.orgName}</h1>
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              {[
+                { ar: "مبيعات اليوم", en: "Sales today", v: today?.salesToday, sub: today ? tr(`${today.salesCount} فاتورة`, `${today.salesCount} invoices`) : "" },
+                { ar: "في الصندوق", en: "Cash", v: today?.cash, sub: ctx.currency },
+                { ar: "لي عند الناس", en: "Owed to me", v: today?.owedToMe, sub: ctx.currency },
+              ].map((k) => (
+                <div key={k.ar} className="min-w-0 rounded-2xl bg-white/12 px-2.5 py-2 ring-1 ring-white/15">
+                  <div className="truncate text-[11px] text-white/75">{tr(k.ar, k.en)}</div>
+                  <div className="num truncate text-[17px] font-extrabold" dir="ltr">{k.v === undefined || k.v === null ? (todayBusy ? "…" : "—") : formatMinor(k.v, ctx.decimals)}</div>
+                  <div className="truncate text-[10.5px] text-white/65">{k.sub}</div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
@@ -177,8 +192,8 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
               className={`p-tile !min-h-[88px] !flex-row !justify-start !gap-3 !px-3 text-start ${i === 0 ? "!border-[var(--p-royal)] ring-1 ring-[var(--p-royal)]" : ""}`}>
               <Icon3D name={a.icon} tile={a.tile} size={44} />
               <span className="min-w-0">
-                <span className="block truncate text-[14.5px] font-bold">{tr(a.ar, a.en)}</span>
-                <span className="block truncate text-[11.5px] font-medium text-[var(--p-muted)]">{tr(a.hintAr, a.hintEn)}</span>
+                <span className="block text-[14.5px] font-bold leading-snug">{tr(a.ar, a.en)}</span>
+                <span className="line-clamp-2 block text-[11.5px] font-medium leading-snug text-[var(--p-muted)]">{tr(a.hintAr, a.hintEn)}</span>
               </span>
             </button>
           ))}
@@ -187,7 +202,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
 
       <section className="lg:hidden">
         <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
-          {visibleSections.slice(0, 6).map((s, i) => (
+          {visibleSections.filter((s) => !shortcuts.some((a) => a.id === s.tab)).slice(0, 6).map((s, i) => (
             <button key={s.tab} type="button" className={`p-tile p-rise p-rise-${(i % 4) + 1}`} onClick={() => go(s.tab)}>
               <Icon3D name={s.icon} size={46} />
               <span>{tr(s.ar, s.en)}</span>

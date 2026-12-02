@@ -843,9 +843,11 @@ export function SamaLogo(props: {
   size?: number;
   withText?: boolean;
   textTone?: "dark" | "light";
+  /** "Sama Business" on one line beside the mark (default: two stacked lines). */
+  oneLine?: boolean;
   className?: string;
 }): React.JSX.Element {
-  const { size = 40, withText = false, textTone = "dark", className } = props;
+  const { size = 40, withText = false, textTone = "dark", oneLine = false, className } = props;
   const uid = useUid("sl");
   const g = (n: string) => `url(#${uid}${n})`;
 
@@ -921,7 +923,9 @@ export function SamaLogo(props: {
 
   const light = textTone === "light";
   const wrap: CSSProperties = { display: "inline-flex", alignItems: "center", gap: Math.round(size * 0.22), lineHeight: 1 };
-  const words: CSSProperties = { display: "flex", flexDirection: "column", fontWeight: 800, fontSize: Math.round(size * 0.44), letterSpacing: "-0.01em", lineHeight: 1.02 };
+  const words: CSSProperties = oneLine
+    ? { display: "flex", flexDirection: "row", alignItems: "baseline", gap: "0.28em", whiteSpace: "nowrap", fontWeight: 800, fontSize: Math.round(size * 0.6), letterSpacing: "-0.015em", lineHeight: 1 }
+    : { display: "flex", flexDirection: "column", fontWeight: 800, fontSize: Math.round(size * 0.44), letterSpacing: "-0.01em", lineHeight: 1.02 };
 
   return (
     <span dir="ltr" className={joinClass("sama-logo", className)} style={wrap} role="img" aria-label="Sama Business">
