@@ -57,7 +57,7 @@ export function trialBalance(accounts: ReportAccount[], lines: ReportLine[]) {
   }
   // سطور لحساب غير معروف للواجهة (غير محمّل): لا نُسقطها بصمت، تدخل في المجاميع.
   const orphanAccounts: string[] = [];
-  for (const [accId, m] of byAcc) {
+  for (const accId of byAcc.keys()) {
     if (known.has(accId)) continue;
     orphanAccounts.push(accId);
   }

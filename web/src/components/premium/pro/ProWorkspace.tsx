@@ -10,34 +10,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import {
   AlertCircle,
-  Building2,
   CheckCircle2,
   Download,
-  Languages,
   Printer,
   Lock,
-  LogOut,
   Plus,
-  RefreshCw,
   RotateCcw,
-  Home,
-  Calculator,
-  ShoppingCart,
-  ShoppingBasket,
-  Boxes,
-  UsersRound,
-  Wallet,
-  GitBranch,
-  ChartNoAxesCombined,
-  Sparkles,
-  Settings,
-  Crown,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import schema from "@/lib/schema.json";
 import { translate, type Lang } from "@/lib/i18n";
-import { ACCOUNT_MODES, CAN, navFor, roleAllows, type AccountMode, type NavId } from "@/lib/nav";
+import { CAN, navFor, roleAllows, type AccountMode, type NavId } from "@/lib/nav";
 import { deriveAlerts, statements, toCSV, trialBalance } from "@/lib/reports";
 import { InventoryView } from "@/components/InventoryView";
 import { SmartAiHub } from "@/components/SmartAiHub";
@@ -49,7 +33,6 @@ import { InvoicesView } from "@/components/InvoicesView";
 import { resolveBranchSelection } from "@/lib/branch-selection";
 import { createAuthSessionGate } from "@/lib/auth-session-gate";
 import { buildCashboxTransfer } from "@/lib/cashbox-transfer";
-import { withBasePath } from "@/lib/base-path";
 
 type Currency = { code: string; decimals: number; display_name?: string; symbol?: string; is_active?: boolean };
 type Org = { id: string; name: string; base_currency: string; default_currency?: string; created_at: string };
@@ -74,21 +57,6 @@ type JournalLine = {
 };
 type AuditLog = { id: number; action: string; entity: string; at: string };
 type DraftLine = { account_id: string; currency: string; debit: string; credit: string };
-
-const NAV_ICONS: Record<NavId, typeof Home> = {
-  home: Home,
-  accounting: Calculator,
-  sales: ShoppingCart,
-  purchases: ShoppingBasket,
-  inventory: Boxes,
-  contacts: UsersRound,
-  cash: Wallet,
-  hr: UsersRound,
-  branches: GitBranch,
-  reports: ChartNoAxesCombined,
-  ai: Sparkles,
-  settings: Settings,
-};
 
 const ACC_TYPE_AR: Record<string, string> = {
   asset: "أصول",
@@ -117,12 +85,6 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp, onSe
   const orgDataContextRef = useRef("");
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
-  const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmNewPassword, setConfirmNewPassword] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
 
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -142,9 +104,8 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp, onSe
   const [orgs, setOrgs] = useState<Org[]>([]);
   const [activeOrgId, setActiveOrgId] = useState<string>("");
   const section = sectionProp as NavId;
-  const setSection = (s: NavId) => onSection(s as ProSection);
   const lang = langProp;
-  const [mode, setMode] = useState<AccountMode>("enterprise");
+  const [mode] = useState<AccountMode>("enterprise");
   const [role, setRole] = useState<string | null>(null);
   const [isOwner, setIsOwner] = useState(false);
   const [confirmReq, setConfirmReq] = useState<{ title: string; msg: string; run: () => void } | null>(null);
@@ -154,7 +115,6 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp, onSe
   const [codePlan, setCodePlan] = useState("shop");
   const [codeMonths, setCodeMonths] = useState("12");
   const t = (key: string, params?: Record<string, string>) => translate(lang, key, params);
-  const dir = lang === "en" ? "ltr" : "rtl";
 
   const [branches, setBranches] = useState<Branch[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -301,8 +261,6 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp, onSe
     // wins the race, a late getSession() response must not overwrite that newer state.
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       if (!sessionGate.registerAuthEvent()) return;
-      if (event === "PASSWORD_RECOVERY") setIsPasswordRecovery(true);
-      if (event === "SIGNED_IN" || event === "SIGNED_OUT") setIsPasswordRecovery(false);
       setUser(session?.user ?? null);
       setAuthLoading(false);
     });
@@ -456,124 +414,6 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp, onSe
     setTransferDate(todayISO());
     setTransferRequestKey("");
   }, [activeOrgId]);
-
-  function authErrorMessage(error: { message: string; code?: string }) {
-    const code = error.code ?? "";
-    const message = error.message.toLowerCase();
-    if (code === "invalid_credentials" || message.includes("invalid login credentials")) {
-      return "البريد الإلكتروني أو كلمة المرور غير صحيحة. تحقق منهما ثم حاول مجدداً.";
-    }
-    if (code === "email_not_confirmed" || message.includes("email not confirmed")) {
-      return "لم يتم تأكيد بريدك الإلكتروني بعد. افتح رسالة التأكيد أو أعد إرسالها من هنا.";
-    }
-    if (code === "user_already_exists" || message.includes("already registered")) {
-      return "هذا البريد مسجل مسبقاً. انتقل إلى تسجيل الدخول أو استخدم استعادة كلمة المرور.";
-    }
-    if (code === "too_many_requests" || message.includes("rate limit")) {
-      return "محاولات كثيرة خلال وقت قصير. انتظر قليلاً ثم أعد المحاولة.";
-    }
-    if (message.includes("failed to fetch") || message.includes("network")) {
-      return "تعذر الاتصال بخدمة الدخول. تحقق من الإنترنت وإعدادات ربط Supabase.";
-    }
-    return error.message || "تعذر إكمال عملية المصادقة. حاول مجدداً.";
-  }
-
-  async function handleAuth(e: React.FormEvent) {
-    e.preventDefault();
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail || !password) return notify("err", "أدخل البريد الإلكتروني وكلمة المرور.");
-    setMsg(null);
-    setBusy(true);
-    try {
-      if (authMode === "login") {
-        const { error } = await supabase.auth.signInWithPassword({
-          email: normalizedEmail,
-          password,
-        });
-        if (error) notify("err", authErrorMessage(error));
-      } else {
-        const { data, error } = await supabase.auth.signUp({
-          email: normalizedEmail,
-          password,
-          options: { emailRedirectTo: window.location.origin },
-        });
-        if (error) {
-          notify("err", authErrorMessage(error));
-        } else if (data.session) {
-          setUser(data.session.user);
-          notify("ok", "تم إنشاء الحساب وتسجيل الدخول بنجاح.");
-        } else {
-          notify("ok", "تم إنشاء الحساب. أرسلنا رابط تأكيد إلى بريدك الإلكتروني. افتح الرسالة واضغط رابط التأكيد، ثم ارجع إلى التطبيق وسجّل الدخول.");
-          setAuthMode("login");
-        }
-      }
-    } catch (error) {
-      notify("err", error instanceof Error ? authErrorMessage({ message: error.message }) : "حدث خطأ غير متوقع أثناء تسجيل الدخول.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleResendConfirmation() {
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail) return notify("err", "أدخل بريدك الإلكتروني أولاً.");
-    setBusy(true);
-    setMsg(null);
-    try {
-      const { error } = await supabase.auth.resend({
-        type: "signup",
-        email: normalizedEmail,
-        options: { emailRedirectTo: window.location.origin },
-      });
-      if (error) notify("err", authErrorMessage(error));
-      else notify("ok", "تم إرسال رسالة تأكيد جديدة إذا كان الحساب بحاجة إلى التأكيد. تحقق من الوارد والرسائل غير المرغوب فيها.");
-    } catch (error) {
-      notify("err", error instanceof Error ? error.message : "تعذر إرسال رسالة التأكيد.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleForgotPassword() {
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail) return notify("err", "أدخل بريدك الإلكتروني أولاً.");
-    setBusy(true);
-    setMsg(null);
-    try {
-      const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
-        redirectTo: window.location.origin,
-      });
-      if (error) notify("err", authErrorMessage(error));
-      else notify("ok", "إذا كان البريد مسجلاً، فستصلك رسالة لاستعادة كلمة المرور. افتح الرابط للعودة إلى التطبيق وتعيين كلمة مرور جديدة.");
-    } catch (error) {
-      notify("err", error instanceof Error ? error.message : "تعذر إرسال رابط الاستعادة.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handlePasswordUpdate(e: React.FormEvent) {
-    e.preventDefault();
-    if (newPassword.length < 8) return notify("err", "يجب أن تتكون كلمة المرور الجديدة من 8 أحرف على الأقل.");
-    if (newPassword !== confirmNewPassword) return notify("err", "كلمتا المرور غير متطابقتين.");
-    setBusy(true);
-    setMsg(null);
-    try {
-      const { error } = await supabase.auth.updateUser({ password: newPassword });
-      if (error) notify("err", authErrorMessage(error));
-      else {
-        setIsPasswordRecovery(false);
-        setNewPassword("");
-        setConfirmNewPassword("");
-        setPassword("");
-        notify("ok", "تم تحديث كلمة المرور بنجاح. يمكنك الآن استخدام كلمة المرور الجديدة.");
-      }
-    } catch (error) {
-      notify("err", error instanceof Error ? error.message : "تعذر تحديث كلمة المرور.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function handleCreateOrg(e: React.FormEvent) {
     e.preventDefault();

@@ -1,0 +1,106 @@
+// تشغيل سريع على أضعف إنترنت:
+// - يفتح التطبيق فوراً من آخر بيانات محل محفوظة على هذا الجهاز لهذا المستخدم، ثم يتحقق منها
+//   من الخادم في الخلفية (الخادم يبقى المرجع الوحيد للصلاحيات: RLS وفحوص الأدوار).
+// - أرقام «اليوم» الأخيرة تظهر فوراً بدل «…» حتى تصل الأرقام الحديثة.
+// - لكل طلب مهلة، فلا يبقى زر أو شاشة معلّقة بلا نهاية عند انقطاع الشبكة.
+// كل ما يُحفظ هنا يُمسح عند تسجيل الخروج (clearDeviceCaches).
+
+export type KV = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void; key(i: number): string | null; readonly length: number };
+
+function store(): KV | null {
+  try { return typeof window !== "undefined" ? window.localStorage : null; } catch { return null; }
+}
+
+export const CTX_KEY = "sama-ctx";
+const TODAY_PREFIX = "sama-today:";
+/** Device copies of shop data (not the unsent-sales queue, which must survive a sign-out). */
+const CACHE_PREFIXES = [CTX_KEY, TODAY_PREFIX, "sama-cache:"];
+
+/** JSON that keeps bigint exactly: {"$b":"123"}. */
+export function toJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? { $b: x.toString() } : x));
+}
+export function fromJson<T>(text: string): T {
+  return JSON.parse(text, (_k, x) => (x && typeof x === "object" && typeof x.$b === "string" && /^-?\d+$/.test(x.$b) && Object.keys(x).length === 1 ? BigInt(x.$b) : x)) as T;
+}
+
+type SavedCtx = { userId?: string; orgId?: string; needsOrgChoice?: boolean; branchId?: string };
+
+/** The last shop context of this user on this device, only if it was a complete, usable one. */
+export function readSavedContext<T extends SavedCtx>(userId: string, kv: KV | null = store()): T | null {
+  if (!userId) return null;
+  try {
+    const raw = kv?.getItem(CTX_KEY);
+    if (!raw) return null;
+    const c = JSON.parse(raw) as T;
+    if (!c || c.userId !== userId || !c.orgId || c.needsOrgChoice || !c.branchId) return null;
+    return c;
+  } catch { return null; }
+}
+
+export function saveContext(c: SavedCtx, kv: KV | null = store()): void {
+  try { kv?.setItem(CTX_KEY, JSON.stringify(c)); } catch { /* storage is optional */ }
+}
+
+/** Same shop, branch, role and currency: a background check found nothing to change on screen. */
+export function sameContext(a: unknown, b: unknown): boolean {
+  try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; }
+}
+
+const todayKey = (orgId: string, userId: string, branchId: string, currency: string, day: string) =>
+  `${TODAY_PREFIX}${orgId}:${userId}:${branchId}:${currency}:${day}`;
+
+/** Last figures of today for this shop, user and branch; yesterday's are never shown as today's. */
+export function readSavedToday<T>(orgId: string, userId: string, branchId: string, currency: string, day: string, kv: KV | null = store()): T | null {
+  try {
+    const raw = kv?.getItem(todayKey(orgId, userId, branchId, currency, day));
+    return raw ? fromJson<T>(raw) : null;
+  } catch { return null; }
+}
+
+export function saveToday(orgId: string, userId: string, branchId: string, currency: string, day: string, figures: unknown, kv: KV | null = store()): void {
+  if (!kv) return;
+  try {
+    // Keep only the latest day: older copies are removed.
+    for (let i = kv.length - 1; i >= 0; i--) {
+      const k = kv.key(i);
+      if (k?.startsWith(TODAY_PREFIX)) kv.removeItem(k);
+    }
+    kv.setItem(todayKey(orgId, userId, branchId, currency, day), toJson(figures));
+  } catch { /* storage is optional */ }
+}
+
+/** On sign-out: removes every device copy of shop data (keeps the unsent-sales queue). */
+export function clearDeviceCaches(kv: KV | null = store()): void {
+  if (!kv) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < kv.length; i++) { const k = kv.key(i); if (k) keys.push(k); }
+    for (const k of keys) if (CACHE_PREFIXES.some((p) => k === p || k.startsWith(p))) kv.removeItem(k);
+  } catch { /* storage is optional */ }
+}
+
+/**
+ * fetch with a time limit. A request that gets no answer in time is aborted with a "timeout"
+ * error, which the money operations already treat as a lost connection (the key is kept, so a
+ * retry is answered from the first attempt and never duplicated).
+ */
+export function fetchWithTimeout(ms: number | ((method: string) => number), base: typeof fetch = (...a) => fetch(...a)): typeof fetch {
+  return (input, init) => {
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const limit = typeof ms === "number" ? ms : ms(method);
+    const ctl = new AbortController();
+    const outer = init?.signal;
+    if (outer) {
+      if (outer.aborted) ctl.abort(outer.reason);
+      else outer.addEventListener("abort", () => ctl.abort(outer.reason), { once: true });
+    }
+    const timer = setTimeout(() => ctl.abort(new Error(`timeout after ${limit} ms`)), limit);
+    return base(input, { ...init, signal: ctl.signal })
+      .catch((e: unknown) => {
+        if (ctl.signal.aborted && !outer?.aborted) throw new TypeError(`Network request timeout after ${limit} ms`);
+        throw e;
+      })
+      .finally(() => clearTimeout(timer));
+  };
+}

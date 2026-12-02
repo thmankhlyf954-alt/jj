@@ -8,13 +8,12 @@ import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { localizeErrorText } from "@/lib/rpc-errors";
 import { withBasePath } from "@/lib/base-path";
 import type { Receipt } from "@/lib/share";
-import { createShop, loadContext, loadReceipt, loadToday, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
+import { CTX_KEY, clearDeviceCaches, readSavedContext, readSavedToday, sameContext, saveContext, saveToday } from "@/lib/fast-start";
+import { isNetworkError } from "@/lib/op-key";
+import { createShop, loadContext, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { parseMinor } from "@/lib/money";
 import { canManage, CodesSheet, StaffSheet, SubscriptionSheet, subscriptionLine } from "./ShopAdmin";
-import { InventoryScreen } from "./ShopInventory";
 import { ScanSell } from "./ScanSell";
-import { ContactsScreen } from "./ContactsScreen";
-import { StatementSheet } from "./StatementSheet";
 import { ReturnSheet, canReturn } from "./ReturnSheet";
 import { OutboxBar } from "./OutboxBar";
 import { outboxKey, readOutbox, writeOutbox, type OutboxSale } from "@/lib/outbox";
@@ -24,7 +23,8 @@ import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } fro
 import { dateText, planName } from "./ShopBits";
 import { LangContext, LANG_KEY, daysText, dirFor, useTr, type Lang } from "@/components/premium/i18n";
 import { isProTab, tabAllowed, type Tab } from "@/components/premium/types";
-import { ProWorkspace, type ProSection } from "@/components/premium/pro/ProWorkspace";
+import type { ProSection } from "@/components/premium/pro/ProWorkspace";
+import dynamic from "next/dynamic";
 import { entriesFor, type NavEntry } from "@/components/premium/nav";
 import { AddSheet, BottomNav, MenuButton, MoreSheet, NotificationsList, PSheet, Sidebar, Topbar, type Note, type QuickAction } from "@/components/premium/Chrome";
 import { Dashboard } from "@/components/premium/Dashboard";
@@ -50,10 +50,28 @@ const TITLES: Record<Tab, [string, string]> = {
   company: ["الشركة والعملات والإقفال", "Company, currencies & closing"], owner: ["لوحة مالك المنصة", "Platform owner"],
 };
 const ORG_KEY = "sama-org";
-const CTX_KEY = "sama-ctx";
+// Screens that are not needed to open the app or to sell load on first use, so the first
+// download on a weak connection is smaller. They are fetched quietly once the app is idle
+// (see warmUp below), so they still open without internet later.
+const loadPro = () => import("@/components/premium/pro/ProWorkspace");
+const loadInventory = () => import("./ShopInventory");
+const loadContacts = () => import("./ContactsScreen");
+const loadStatement = () => import("./StatementSheet");
+const Loading = () => <div className="grid min-h-[40vh] place-items-center text-[var(--p-muted)]">…</div>;
+const ProWorkspace = dynamic(() => loadPro().then((m) => m.ProWorkspace), { ssr: false, loading: Loading });
+const InventoryScreen = dynamic(() => loadInventory().then((m) => m.InventoryScreen), { ssr: false, loading: Loading });
+const ContactsScreen = dynamic(() => loadContacts().then((m) => m.ContactsScreen), { ssr: false, loading: Loading });
+const StatementSheet = dynamic(() => loadStatement().then((m) => m.StatementSheet), { ssr: false });
+function warmUp() {
+  const go = () => { for (const f of [loadInventory, loadContacts, loadStatement, loadPro]) void f().catch(() => undefined); };
+  const w = window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void };
+  if (w.requestIdleCallback) w.requestIdleCallback(go, { timeout: 8000 }); else window.setTimeout(go, 4000);
+}
+
+// CTX_KEY lives in fast-start.ts with the other device copies (all cleared on sign-out).
 /** Sign out and forget the shop context saved for offline use on this device. */
 function signOutClean() {
-  try { localStorage.removeItem(CTX_KEY); } catch { /* optional */ }
+  clearDeviceCaches();
   return supabase.auth.signOut();
 }
 const BRANCH_KEY = "sama-branch:";
@@ -135,19 +153,29 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     timer.current = setTimeout(() => setMsg(null), type === "ok" ? 3000 : 9000);
   }, []);
 
-  const refresh = useCallback(async () => {
+  // background: the app is already open from the saved copy; only a real change is applied.
+  const refresh = useCallback(async (background = false) => {
     try {
       const c = await loadContext(supabase, readStore(ORG_KEY), (org) => readStore(`${BRANCH_KEY}${org}`));
       if (!c) {
-        if (resumeOffline()) return;
+        // The server no longer accepts this sign-in: never keep showing the saved shop.
+        if (!background && resumeOffline()) return;
+        clearDeviceCaches();
         setPhase("login"); setCtx(null); return;
+      }
+      if (background && c.orgId && !c.needsOrgChoice && c.branchId) {
+        setCtx((cur) => (sameContext(cur, c) ? cur : c));
+        saveContext(c);
+        return;
       }
       setCtx(c);
       if (c.needsOrgChoice) setPhase("chooseOrg");
       else if (!c.orgId) setPhase("setup");
       else if (!c.branchId && (c.branches?.length ?? 0) > 1) setPhase("chooseBranch");
-      else { setPhase("ready"); try { localStorage.setItem(CTX_KEY, JSON.stringify(c)); } catch { /* optional */ } }
+      else { setPhase("ready"); saveContext(c); }
     } catch (e) {
+      // Weak or no connection while already open from the saved copy: keep working.
+      if (background) return;
       if (resumeOffline()) return;
       notify("err", e instanceof Error ? e.message : tr("تعذر التحميل", "Could not load")); setPhase("login");
     }
@@ -155,7 +183,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     function resumeOffline(): boolean {
       if (typeof navigator === "undefined" || navigator.onLine !== false) return false;
       try {
-        const saved = JSON.parse(localStorage.getItem(CTX_KEY) ?? "null") as ShopContext | null;
+        const saved = JSON.parse(readStore(CTX_KEY) ?? "null") as ShopContext | null;
         if (!saved?.orgId || !saved.userId) return false;
         setCtx(saved); setPhase("ready");
         notify("ok", tr("لا يوجد اتصال: يمكنك البيع، وتُرسل المبيعات عند عودة الإنترنت.", "Offline: you can sell; sales are sent when the internet is back."));
@@ -167,21 +195,38 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   useEffect(() => {
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
       if (event === "PASSWORD_RECOVERY") setPhase("recovery");
-      else if (event === "SIGNED_OUT") { setCtx(null); setPhase("login"); }
+      else if (event === "SIGNED_OUT") { clearDeviceCaches(); setCtx(null); setPhase("login"); }
     });
+    // getSession reads this device only (no network). With a saved shop for the same user the app
+    // opens at once and the server check runs behind it; otherwise it waits for the server.
     void supabase.auth.getSession().then(({ data }) => {
-      if (data.session) void refresh(); else setPhase("login");
+      if (!data.session) { setPhase("login"); return; }
+      const saved = readSavedContext<ShopContext>(data.session.user.id);
+      if (saved) { setCtx(saved); setPhase("ready"); void refresh(true); }
+      else void refresh();
     });
     return () => sub.subscription.unsubscribe();
   }, [refresh]);
 
   const loadTodayFigures = useCallback(async () => {
     if (!ctx?.orgId) return;
+    const day = todayISO();
+    // Last figures of today show at once; the fresh ones replace them when they arrive.
+    setToday((cur) => cur ?? readSavedToday<TodayFigures>(ctx.orgId, ctx.userId, ctx.branchId, ctx.currency, day));
     setTodayBusy(true);
-    try { setToday(await loadToday(supabase, ctx)); } catch (e) { notify("err", e instanceof Error ? e.message : String(e)); }
+    try {
+      const fresh = await loadToday(supabase, ctx);
+      setToday(fresh);
+      saveToday(ctx.orgId, ctx.userId, ctx.branchId, ctx.currency, day, fresh);
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      // A weak connection is not an error to shout about: the saved figures stay on screen.
+      if (!isNetworkError(m)) notify("err", m);
+    }
     setTodayBusy(false);
   }, [ctx, notify]);
   useEffect(() => { if (phase === "ready") void loadTodayFigures(); }, [phase, loadTodayFigures, todayKey]);
+  useEffect(() => { if (phase === "ready") warmUp(); }, [phase]);
   const changed = useCallback(() => setTodayKey((k) => k + 1), []);
   // Sales/purchases sent before a restart or a dropped connection: tell the user which committed.
   useEffect(() => {

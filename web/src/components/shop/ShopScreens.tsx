@@ -243,10 +243,25 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const autoScanned = useRef(false);
 
   const load = useCallback(async () => {
+    // The saved copy shows at once (weak connection); the fresh list replaces it when it arrives.
+    const saved = loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency));
+    if (saved.length) {
+      setProducts((cur) => (cur.length ? cur : saved));
+      if (sales) setPeople((cur) => (cur.length ? cur : loadCache<ShopContact>(cacheKey("customers", ctx.orgId, ctx.currency))));
+      setLoaded(true);
+    }
     try {
       const [p, c] = await Promise.all([listProducts(supabase, ctx), listContacts(supabase, ctx, sales ? "customer" : "supplier")]);
       setProducts(p); setPeople(c);
-      if (sales) { saveCache(cacheKey("products", ctx.orgId, ctx.currency), p); saveCache(cacheKey("customers", ctx.orgId, ctx.currency), c); }
+      // Lines added from the saved copy follow the current price, unless the seller typed one.
+      if (saved.length) setLines((ls) => ls.map((l) => {
+        const was = l.productId ? saved.find((x) => x.id === l.productId) : undefined;
+        const now = l.productId ? p.find((x) => x.id === l.productId) : undefined;
+        if (!was || !now || (l.cur ?? "shop") !== "shop" || l.byPack || l.price !== priceTextRef.current(was)) return l;
+        return { ...l, price: priceTextRef.current(now) };
+      }));
+      saveCache(cacheKey("products", ctx.orgId, ctx.currency), p);
+      if (sales) saveCache(cacheKey("customers", ctx.orgId, ctx.currency), c);
     } catch (e) {
       // Without a connection the sale screen works from the last saved copy of the items.
       const cp = sales ? loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency)) : [];
@@ -274,6 +289,8 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     const v = buysByPack(p) ? priceOf(p) * BigInt(p.pack_size!) : priceOf(p);
     return v > 0n ? fmt(ctx, v).replace(/,/g, "") : "";
   };
+  const priceTextRef = useRef(priceText);
+  useEffect(() => { priceTextRef.current = priceText; });
   const inCart = (id: string) => lines.find((l) => l.productId === id);
 
   const add = (p: ShopProduct | null) => {
@@ -788,6 +805,4 @@ export function ReceiptView({ ctx, receipt, fresh, onClose, notify, onReturn }: 
   );
 }
 
-/* ================= ماسح المتصفح ================= */
-type Detector = { detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>> };
 

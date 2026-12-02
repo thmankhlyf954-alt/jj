@@ -2,7 +2,7 @@
 
 import { operationKey, settleOperation } from "@/lib/op-key";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Clock, CreditCard, FileText, MessageCircle, Plus, RefreshCw, Users, X } from "lucide-react";
+import { AlertTriangle, Clock, FileText, MessageCircle, Plus, RefreshCw, Users, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { resolveBranchSelection } from "@/lib/branch-selection";

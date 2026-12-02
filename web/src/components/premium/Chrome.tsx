@@ -2,7 +2,7 @@
 // Premium chrome: navy sidebar (desktop), top bar, notifications, profile menu,
 // bottom navigation with the prominent "add" button (phones), and the add / more sheets.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bell, ChevronsLeft, ChevronsRight, Home, LogOut, Menu, Moon, Plus, ScanLine, Search, Sun, X } from "lucide-react";
+import { Bell, ChevronsLeft, ChevronsRight, Home, LogOut, Menu, Moon, ScanLine, Search, Sun, X } from "lucide-react";
 import { Icon3D, SamaLogo, type Icon3DName, type Icon3DTone } from "./Icon3D";
 import { useLang, useTr } from "./i18n";
 import type { NavEntry } from "./nav";
