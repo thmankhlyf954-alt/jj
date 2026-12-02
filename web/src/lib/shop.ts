@@ -5,7 +5,9 @@ import { computeInvoice } from "./invoice.ts";
 import type { Receipt } from "./share.ts";
 import { operationKey, settleOperation, isNetworkError, pendingOperations } from "./op-key.ts";
 import { resolveBranchSelection } from "./branch-selection.ts";
+import { localizeErrorText } from "./rpc-errors.ts";
 import { parseCashShift, type CashShift } from "./till.ts";
+import { flushOutbox, makeOfflineSale, outboxKey, readOutbox, writeOutbox, type OutboxSale, type SendResult } from "./outbox.ts";
 import { parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
 import { parseReturnContext, previewReturn, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
 
@@ -263,6 +265,62 @@ export async function recordTrade(
   const r = data as { invoice_id?: string; number?: string; replayed?: boolean } | null;
   if (!r?.invoice_id || !r.number) fail("لم تُسجَّل العملية");
   return { invoiceId: r.invoice_id, number: r.number, replayed: r.replayed === true };
+}
+
+/* ---------------- البيع دون إنترنت ---------------- */
+export const LOST_CONNECTION = "انقطع الاتصال قبل وصول الرد";
+
+/**
+ * Puts a sale in the device queue. When the online attempt was lost in transit, the queued sale
+ * keeps that attempt's key and date, so if it did reach the server it is replayed, never doubled.
+ */
+export function queueOfflineSale(ctx: ShopContext, lines: CartLine[], paidMinor: bigint, contactId: string | null): OutboxSale {
+  const active = lines.filter((l) => l.qtyMilli > 0n);
+  const total = cartTotal(active);
+  const cashbox = paidMinor > 0n ? ctx.cashboxId : null;
+  const wire = active.map((l) => ({ product_id: l.productId ?? "", qty_milli: l.qtyMilli.toString(), unit_minor: l.unitMinor.toString() }));
+  const payload = { org: ctx.orgId, branch: ctx.branchId, kind: "sales", contact: contactId, currency: ctx.currency, lines: wire, paid: paidMinor, cashbox };
+  const slot = `${ctx.userId}:trade:${ctx.orgId}:sales`;
+  const sale = makeOfflineSale({
+    orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, cashboxId: ctx.cashboxId, contactId,
+    lines: active.map((l) => ({ productId: l.productId, name: l.name, qtyMilli: l.qtyMilli, unitMinor: l.unitMinor })),
+    paidMinor, totalMinor: total, date: todayISO(),
+  });
+  const pending = operationKey(slot, payload, "shop-sale", todayISO());
+  const queued = pending.reused ? { ...sale, key: pending.key, date: pending.date } : sale;
+  settleOperation(slot);
+  const box = outboxKey(ctx.orgId, ctx.userId);
+  writeOutbox(box, [...readOutbox(box), queued]);
+  return queued;
+}
+
+/** Sends one queued sale with its own key and date; tells a network failure from a refusal. */
+export async function sendOfflineSale(sb: SupabaseClient, s: OutboxSale): Promise<SendResult> {
+  try {
+    const { data, error } = await sb.rpc("record_shop_trade", {
+      p_org: s.orgId, p_branch: s.branchId, p_kind: "sales", p_contact: s.contactId, p_currency: s.currency,
+      p_lines: s.lines.map(({ product_id, qty_milli, unit_minor }) => ({ product_id, qty_milli, unit_minor })),
+      p_paid_minor: s.paidMinor, p_cashbox: s.cashboxId, p_key: s.key, p_issue_date: s.date,
+    });
+    if (error) return { ok: false, network: isNetworkError(error.message), message: localizeErrorText(error.message) };
+    return (data as { invoice_id?: string } | null)?.invoice_id ? { ok: true } : { ok: false, network: false, message: "لم تُسجَّل العملية" };
+  } catch (e) {
+    const m = e instanceof Error ? e.message : String(e);
+    return { ok: false, network: true, message: m };
+  }
+}
+
+/** Sends everything queued on this device for this user; safe to call often. */
+export async function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | "userId">): Promise<{ sent: number; failed: number; pending: number }> {
+  const box = outboxKey(ctx.orgId, ctx.userId);
+  const items = readOutbox(box);
+  if (!items.some((s) => s.status === "pending")) return { sent: 0, failed: 0, pending: 0 };
+  const r = await flushOutbox(items, (s) => sendOfflineSale(sb, s));
+  // Re-read before writing: a sale queued meanwhile must not be lost.
+  const now = readOutbox(box);
+  const handled = new Set(items.map((s) => s.key));
+  writeOutbox(box, [...r.left, ...now.filter((s) => !handled.has(s.key))]);
+  return { sent: r.sent, failed: r.failed, pending: r.left.filter((s) => s.status === "pending").length };
 }
 
 export async function recordExpense(sb: SupabaseClient, ctx: ShopContext, amountMinor: bigint, what: string, note: string): Promise<{ replayed: boolean }> {

@@ -10,6 +10,7 @@ import { browserCanScan, isNativeApp, scanNative } from "@/lib/scanner";
 import { CategoryChips, dateText, matchCategory } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { amountDueToday, type LinkedDebt } from "@/lib/linked-debt";
+import { cacheKey, loadCache, saveCache } from "@/lib/outbox";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
 import { DualPrice, FxBadge, FxCurToggle, FxHint, useDual, type FxCur } from "@/components/premium/fx";
 import {
@@ -17,7 +18,7 @@ import {
   type Receipt,
 } from "@/lib/share";
 import {
-  addContact, cartTotal, categoriesOf, listBalances, listContacts, listLinkedDebts, receiveLinkedPayment, listProducts, loadRecent, loadToday, recordExpense, recordTrade, settleBalance,
+  addContact, cartTotal, categoriesOf, listBalances, listContacts, listLinkedDebts, receiveLinkedPayment, queueOfflineSale, LOST_CONNECTION, listProducts, loadRecent, loadToday, recordExpense, recordTrade, settleBalance,
   type Balance, type CartLine, type RecentItem, type ShopContact, type ShopContext, type ShopProduct, type TodayFigures,
 } from "@/lib/shop";
 
@@ -233,7 +234,15 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan }
     try {
       const [p, c] = await Promise.all([listProducts(supabase, ctx), listContacts(supabase, ctx, sales ? "customer" : "supplier")]);
       setProducts(p); setPeople(c);
-    } catch (e) { notify("err", errText(e, tr)); }
+      if (sales) { saveCache(cacheKey("products", ctx.orgId, ctx.currency), p); saveCache(cacheKey("customers", ctx.orgId, ctx.currency), c); }
+    } catch (e) {
+      // Without a connection the sale screen works from the last saved copy of the items.
+      const cp = sales ? loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency)) : [];
+      if (cp.length) {
+        setProducts(cp); setPeople(loadCache<ShopContact>(cacheKey("customers", ctx.orgId, ctx.currency)));
+        notify("ok", tr("لا يوجد اتصال: تعمل الآن من آخر نسخة محفوظة، والمبيعات تُرسل عند عودة الإنترنت.", "Offline: working from the last saved copy; sales are sent when the internet is back."));
+      } else notify("err", errText(e, tr));
+    }
     setLoaded(true);
   }, [ctx, notify, sales, tr]);
   useEffect(() => { void load(); }, [load]);
@@ -308,7 +317,20 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan }
       let contactId: string | null = personId || null;
       if (credit && !contactId && newPerson.trim()) contactId = await addContact(supabase, ctx, newPerson, sales ? "customer" : "supplier", newPhone);
       const paid = credit ? parseMinor(paidNow || "0", ctx.decimals) : total;
-      const done = await recordTrade(supabase, ctx, kind, cart, paid, credit ? contactId : null);
+      const offlineOk = sales && cart.every((l) => l.productId) && (!credit || !!personId);
+      const queue = () => {
+        queueOfflineSale(ctx, cart, paid, credit ? contactId : null);
+        notify("ok", tr("حُفظ البيع على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Sale saved on this device; it will be sent when the internet is back."));
+        setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPaidNow(""); setCheckout(false);
+        onDone();
+      };
+      if (offlineOk && typeof navigator !== "undefined" && navigator.onLine === false) { queue(); setBusy(false); return; }
+      let done: Awaited<ReturnType<typeof recordTrade>>;
+      try { done = await recordTrade(supabase, ctx, kind, cart, paid, credit ? contactId : null); }
+      catch (e) {
+        if (offlineOk && e instanceof Error && e.message.includes(LOST_CONNECTION)) { queue(); setBusy(false); return; }
+        throw e;
+      }
       notify("ok", done.replayed
         ? tr(`هذه العملية سُجّلت من المحاولة السابقة برقم ${done.number} ولم تتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
         : sales ? tr("تم البيع", "Sale recorded") : tr("تم الشراء", "Purchase recorded"));
