@@ -7,7 +7,8 @@ import { supabase } from "@/lib/supabase";
 import { formatMinor } from "@/lib/money";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
 import { clock, dialCodeFor, normalizePhone, qtyText, whatsappLink } from "@/lib/share";
-import type { ShopContext } from "@/lib/shop";
+import { getLinkedDebt, setDebtLink, type ShopContext } from "@/lib/shop";
+import type { LinkedDebt } from "@/lib/linked-debt";
 import {
   filterInvoices, invoiceRemaining, invoiceReturned, loadStatement, movementLabel, parseIssueDate, statementText, sumInvoices,
   type Statement, type StatementPeriod,
@@ -80,6 +81,27 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
   useEffect(() => { notifyRef.current = notify; }, [notify]);
 
   const sales = contact.side === "receivable";
+  // Dollar link (0058): customers only, in a shop that does not already keep its books in dollars.
+  const canLink = sales && ctx.currency !== "USD";
+  const mayLink = canLink && ["owner", "admin", "accountant"].includes(ctx.role);
+  const [linked, setLinked] = useState<LinkedDebt | null>(null);
+  const [linkBusy, setLinkBusy] = useState(false);
+  useEffect(() => {
+    if (!canLink) return;
+    let live = true;
+    getLinkedDebt(supabase, ctx, contact.id).then((d) => { if (live) setLinked(d); }).catch(() => { if (live) setLinked(null); });
+    return () => { live = false; };
+  }, [canLink, ctx, contact.id, reload, version]);
+  const toggleLink = async () => {
+    setLinkBusy(true);
+    try {
+      await setDebtLink(supabase, ctx, contact.id, linked ? null : "USD");
+      notify("ok", linked ? tr("أُلغي ربط الدَّين؛ بقي الرصيد بقيمته بسعر اليوم.", "Unlinked; the balance stays at today's value.")
+        : tr("رُبط الدَّين بالدولار بسعر اليوم.", "The debt is now linked to the dollar at today's rate."));
+      setReload((n) => n + 1);
+    } catch (e) { notify("err", e instanceof Error ? e.message : tr("حدث خطأ", "Something went wrong")); }
+    setLinkBusy(false);
+  };
 
   useEffect(() => {
     let live = true;
@@ -171,6 +193,31 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
                 <Money ctx={ctx} value={data.totals.balance} className="mt-0.5 block text-[15px] font-bold" style={{ color: balanceColor }} />
               </div>
             </div>
+            {canLink && (linked || mayLink) && (
+              <div className="stmt-card mt-3 rounded-xl border px-3 py-2.5 text-sm" style={{ borderColor: linked ? GREEN : LINE, background: SURFACE }}>
+                {linked ? (
+                  <>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-semibold" style={{ color: GREEN }}>{tr("دَين مربوط بالدولار", "Dollar-linked debt")}</span>
+                      <span className="text-lg font-bold">$<span className="num" dir="ltr">{formatMinor(linked.linked, 2)}</span></span>
+                    </div>
+                    {linked.due !== null && (
+                      <div className="mt-1 flex items-baseline justify-between gap-2">
+                        <span style={{ color: MUTED }}>{tr("المطلوب اليوم", "Due today")} <span className="num text-xs" dir="ltr">(1$ = {linked.rate})</span></span>
+                        <Money ctx={ctx} value={linked.due} className="font-bold" style={{ color: GOLD_TEXT }} />
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-xs leading-5" style={{ color: MUTED }}>{tr("اربط دَين هذا الزبون بالدولار حتى لا تخسر إن تغيّر سعر الصرف قبل أن يدفع.", "Link this customer's debt to the dollar so you don't lose if the rate changes before they pay.")}</p>
+                )}
+                {mayLink && (
+                  <button type="button" className="stmt-noprint btn btn-soft mt-2 w-full !min-h-9 text-sm" disabled={linkBusy} onClick={() => void toggleLink()}>
+                    {linkBusy ? "…" : linked ? tr("إلغاء الربط بالدولار", "Unlink from the dollar") : tr("اربط الدَّين بالدولار", "Link the debt to the dollar")}
+                  </button>
+                )}
+              </div>
+            )}
             {data.totals.opening !== 0n && (
               <p className="mt-2 text-center text-xs" style={{ color: MUTED }}>
                 {tr("يشمل رصيداً افتتاحياً", "Includes an opening balance of")} <Money ctx={ctx} value={data.totals.opening} className="font-semibold" />

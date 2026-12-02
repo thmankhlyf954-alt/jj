@@ -6,6 +6,7 @@ import type { Receipt } from "./share.ts";
 import { operationKey, settleOperation, isNetworkError, pendingOperations } from "./op-key.ts";
 import { resolveBranchSelection } from "./branch-selection.ts";
 import { parseCashShift, type CashShift } from "./till.ts";
+import { parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
 import { parseReturnContext, previewReturn, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
 
 export type ShopContext = {
@@ -297,6 +298,54 @@ export async function settleBalance(sb: SupabaseClient, ctx: ShopContext, b: Bal
     p_currency: ctx.currency, p_amount_minor: amountMinor.toString(), p_date: date, p_key: key,
   }), "لم تُسجَّل الدفعة");
   return { replayed: reused };
+}
+
+/* ---------------- الدَّين المربوط بالدولار ---------------- */
+/** Linked customers of the organization; empty on a database without 0058. */
+export async function listLinkedDebts(sb: SupabaseClient, ctx: ShopContext): Promise<Map<string, LinkedDebt>> {
+  const { data, error } = await sb.rpc("list_linked_debts", { p_org: ctx.orgId });
+  if (error) {
+    if (/PGRST202|could not find the function/i.test(`${(error as { code?: string }).code ?? ""} ${error.message}`)) return new Map();
+    fail("تعذر تحميل الديون المربوطة بالدولار", error.message);
+  }
+  return parseLinkedDebts(data);
+}
+
+export async function getLinkedDebt(sb: SupabaseClient, ctx: ShopContext, contactId: string): Promise<LinkedDebt | null> {
+  const { data, error } = await sb.rpc("get_linked_debt", { p_org: ctx.orgId, p_contact: contactId });
+  if (error) {
+    if (/PGRST202|could not find the function/i.test(`${(error as { code?: string }).code ?? ""} ${error.message}`)) return null;
+    fail("تعذر تحميل الدَّين المربوط", error.message);
+  }
+  return parseLinkedDebt(data);
+}
+
+/** Payment from a dollar-linked customer: revalued at today's rate, then received, in one call. */
+export async function receiveLinkedPayment(
+  sb: SupabaseClient, ctx: ShopContext, contactId: string, amountMinor: bigint, dueMinor: bigint,
+): Promise<{ replayed: boolean; revaluation: bigint; dueLeft: bigint }> {
+  if (amountMinor <= 0n) fail("اكتب المبلغ");
+  if (amountMinor > dueMinor) fail("المبلغ أكبر من الدين بسعر اليوم");
+  if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
+  const payload = { contact: contactId, branch: ctx.branchId, cashbox: ctx.cashboxId, amount: amountMinor, linked: true };
+  const { data, reused } = await keyed(ctx, `pay:${ctx.orgId}:${contactId}`, payload, "shop-pay-usd", (key, date) => sb.rpc("receive_linked_payment", {
+    p_org: ctx.orgId, p_contact: contactId, p_branch: ctx.branchId, p_cashbox: ctx.cashboxId,
+    p_amount_minor: amountMinor.toString(), p_date: date, p_key: key,
+  }), "لم تُسجَّل الدفعة");
+  const r = (data ?? {}) as { revaluation_minor?: string; due_left_minor?: string; replayed?: boolean };
+  return { replayed: reused || r.replayed === true, revaluation: BigInt(r.revaluation_minor ?? "0"), dueLeft: BigInt(r.due_left_minor ?? "0") };
+}
+
+/** Links a customer's debt to the dollar (currency "USD") or unlinks it (null, revalued first). */
+export async function setDebtLink(sb: SupabaseClient, ctx: ShopContext, contactId: string, currency: "USD" | null): Promise<void> {
+  if (currency) {
+    const { error } = await sb.rpc("set_contact_debt_link", { p_org: ctx.orgId, p_contact: contactId, p_currency: currency, p_key: null });
+    if (error) fail("لم يُربط الدَّين بالدولار", error.message);
+    return;
+  }
+  await keyed(ctx, `unlink:${ctx.orgId}:${contactId}`, { contact: contactId }, "shop-unlink", (key) => sb.rpc("set_contact_debt_link", {
+    p_org: ctx.orgId, p_contact: contactId, p_currency: null, p_key: key,
+  }), "لم يُلغَ ربط الدَّين");
 }
 
 export type TodayFigures = {
