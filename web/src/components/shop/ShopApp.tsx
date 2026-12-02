@@ -28,7 +28,7 @@ import { LangContext, LANG_KEY, daysText, dirFor, useTr, type Lang } from "@/com
 import { isProTab, tabAllowed, type Tab } from "@/components/premium/types";
 import type { ProSection } from "@/components/premium/pro/ProWorkspace";
 import type { ComponentType } from "react";
-import { entriesFor, type NavEntry } from "@/components/premium/nav";
+import { entriesFor, groupOf, type NavEntry } from "@/components/premium/nav";
 import { AddSheet, BottomNav, MenuButton, MoreSheet, NotificationsList, PSheet, Sidebar, Topbar, type Note, type QuickAction } from "@/components/premium/Chrome";
 import { Dashboard } from "@/components/premium/Dashboard";
 import { SearchPalette } from "@/components/premium/SearchPalette";
@@ -437,8 +437,11 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const branchName = (ctx.branches?.length ?? 0) > 1 ? ctx.branches?.find((b) => b.id === ctx.branchId)?.name ?? "" : "";
   const planTitle = planName(ctx.planCode, lang);
   const planLine = subscriptionLine(ctx, lang);
-  // Buying lives inside the inventory section.
-  const activeEntry = tab === "buy" ? "stock" : tab;
+  // Screens of one section (SECTION_GROUPS) share its menu entry, title and a tab switch.
+  const group = groupOf(tab);
+  const groupTabs = group ? group.tabs.filter((t) => tabAllowed(t.tab, fullAccess, platformOwner)) : [];
+  const lead = group?.tabs[0].tab ?? tab;
+  const activeEntry = lead;
   const pickEntry = (e: NavEntry) => {
     if (e.tab) go(e.tab);
     else if (e.id === "staff") setSheet("staff");
@@ -508,7 +511,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
           onToggle={() => setCollapsed((c) => { writeStore("sama-sidebar", c ? "open" : "collapsed"); return !c; })}
           planTitle={planTitle} planLine={planLine} onPlan={() => setSheet("subscription")} />
         <div className="p-main">
-          <Topbar title={tr(...TITLES[tab])} subtitle={`${ctx.orgName}${branchName ? ` · ${branchName}` : ""}${tab === "home" ? ` · ${dateText(new Date(), lang)}` : ""}`}
+          <Topbar title={group ? tr(...group.title) : tr(...TITLES[tab])} subtitle={`${ctx.orgName}${branchName ? ` · ${branchName}` : ""}${tab === "home" ? ` · ${dateText(new Date(), lang)}` : ""}`}
             onSearch={() => setSearchOpen(true)} notes={notes} userName={userName} orgName={ctx.orgName} email={ctx.email}
             currency={ctx.currency} onCurrency={fullAccess ? () => openPro("settings") : undefined}
             lang={lang} onLang={() => setLang(lang === "ar" ? "en" : "ar")} dark={dark} onTheme={() => setAppearance(dark ? "light" : "dark")}
@@ -543,16 +546,17 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
 
             {tab !== "home" && (
               <div className={`mb-3 flex items-center gap-3 lg:hidden ${screenWidth}`}>
-                <Icon3D name={entries.find((e) => e.tab === (tab === "buy" ? "stock" : tab))?.icon ?? "home"} size={36} />
-                <h1 className="text-[20px] font-bold">{tr(...TITLES[tab])}</h1>
+                <Icon3D name={entries.find((e) => e.tab === lead)?.icon ?? "home"} size={36} />
+                <h1 className="text-[20px] font-bold">{group ? tr(...group.title) : tr(...TITLES[tab])}</h1>
               </div>
             )}
 
             <div className={screenWidth}>
-              {(tab === "stock" || tab === "buy") && (
-                <div className="p-seg mb-1 !flex w-full" role="tablist" aria-label={tr("المخزون والمشتريات", "Inventory & purchases")}>
-                  <button role="tab" className="flex-1 !min-h-11 !text-[15px]" aria-selected={tab === "stock"} aria-pressed={tab === "stock"} onClick={() => go("stock")}>{tr("الأصناف والكميات", "Items & quantities")}</button>
-                  <button role="tab" className="flex-1 !min-h-11 !text-[15px]" aria-selected={tab === "buy"} aria-pressed={tab === "buy"} onClick={() => go("buy")}>{tr("شراء بضاعة", "Buy stock")}</button>
+              {groupTabs.length > 1 && (
+                <div className="p-seg mb-3 !flex w-full overflow-x-auto [scrollbar-width:none]" role="tablist" aria-label={group ? tr(...group.title) : ""}>
+                  {groupTabs.map((t) => (
+                    <button key={t.tab} role="tab" className="flex-1 shrink-0 !min-h-11 !text-[14.5px]" aria-selected={tab === t.tab} aria-pressed={tab === t.tab} onClick={() => go(t.tab)}>{tr(t.ar, t.en)}</button>
+                  ))}
                 </div>
               )}
               {tab === "home" && <Dashboard shortcuts={shortcuts} learned={learned} ctx={ctx} notify={notify} today={today} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
