@@ -37,3 +37,42 @@ test("subscription state: unlimited, trial, active and expired", () => {
 test("activation codes are grouped by four", () => {
   assert.equal(formatCode("A1B2C3D4E5F6A7B8"), "A1B2-C3D4-E5F6-A7B8");
 });
+
+import { recordTrade, type ShopContext } from "../src/lib/shop.ts";
+
+const ctx = { userId: "u", email: "", orgId: "o", orgName: "", role: "owner", currency: "USD", decimals: 2, branchId: "b", cashboxId: "cb", planCode: "", periodEnd: null, isPlatformOwner: false } as ShopContext;
+function fakeSb() {
+  const calls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+  const sb = { rpc: async (fn: string, args: Record<string, unknown>) => {
+    calls.push({ fn, args });
+    return { data: { invoice_id: "i1", number: "P2026-000001", replayed: false }, error: null };
+  } };
+  return { sb: sb as unknown as Parameters<typeof recordTrade>[0], calls };
+}
+
+test("a carton purchase is sent as pieces at an exact piece price", async () => {
+  const { sb, calls } = fakeSb();
+  await recordTrade(sb, ctx, "purchase", [
+    { productId: "p1", name: "Water", qtyMilli: 3000n, unitMinor: 1000n, pack: 24 },
+    { productId: "p2", name: "Soap", qtyMilli: 2000n, unitMinor: 150n },
+  ], 3300n, null);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].fn, "record_shop_trade");
+  assert.deepEqual(calls[0].args.p_lines, [
+    { product_id: "p1", qty_milli: "24000", unit_minor: "41" },
+    { product_id: "p1", qty_milli: "48000", unit_minor: "42" },
+    { product_id: "p2", qty_milli: "2000", unit_minor: "150" },
+  ]);
+  assert.equal(calls[0].args.p_paid_minor, "3300");
+});
+
+test("cartons are refused in a sale, for a new item, or as a fraction, before any write", async () => {
+  const { sb, calls } = fakeSb();
+  await assert.rejects(recordTrade(sb, ctx, "sales", [{ productId: "p1", name: "W", qtyMilli: 1000n, unitMinor: 1000n, pack: 24 }], 1000n, null));
+  await assert.rejects(recordTrade(sb, ctx, "purchase", [{ productId: null, name: "New", qtyMilli: 1000n, unitMinor: 1000n, pack: 24 }], 1000n, null));
+  await assert.rejects(recordTrade(sb, ctx, "purchase", [
+    { productId: null, name: "Other new", qtyMilli: 1000n, unitMinor: 500n },
+    { productId: "p1", name: "W", qtyMilli: 1500n, unitMinor: 1000n, pack: 24 },
+  ], 2000n, null), /عدداً صحيحاً/);
+  assert.equal(calls.length, 0);
+});

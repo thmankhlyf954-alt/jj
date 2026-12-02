@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
+import { isPack } from "@/lib/pack";
 import { useBarcodeScan } from "./BarcodeCamera";
 import { useImageMatch } from "./ImageMatch";
 import { CategoryChips, dateText, matchCategory } from "./ShopBits";
@@ -204,7 +205,13 @@ export function TodayScreen({ ctx, notify, openReceipt, go, quick }: Base & { op
 }
 
 /* ================= بيع / شراء ================= */
-type DraftLine = { key: number; productId: string | null; name: string; qty: string; price: string; barcode?: string; cur?: FxCur };
+type DraftLine = {
+  key: number; productId: string | null; name: string; qty: string; price: string; barcode?: string; cur?: FxCur;
+  /** Pieces per carton of the item (purchases), and whether this line is bought by the carton. */
+  pack?: number | null; byPack?: boolean;
+  /** Quantity and price last typed in the other mode, restored exactly when switching back. */
+  alt?: { qty: string; price: string; cur?: FxCur };
+};
 
 export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, onAutoScanned }: Base & {
   kind: "sales" | "purchase"; onDone: () => void; openReceipt: (id: string, fresh?: boolean) => void;
@@ -258,7 +265,12 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   );
   const exact = products.some((p) => p.name.trim().toLowerCase() === q);
   const priceOf = (p: ShopProduct) => BigInt(sales ? p.price_minor : p.cost_minor);
-  const priceText = (p: ShopProduct) => (priceOf(p) > 0n ? fmt(ctx, priceOf(p)).replace(/,/g, "") : "");
+  // A purchase of an item with a carton size starts by the carton, at the carton price.
+  const buysByPack = (p: ShopProduct) => !sales && p.unit !== "carton" && isPack(p.pack_size);
+  const priceText = (p: ShopProduct) => {
+    const v = buysByPack(p) ? priceOf(p) * BigInt(p.pack_size!) : priceOf(p);
+    return v > 0n ? fmt(ctx, v).replace(/,/g, "") : "";
+  };
   const inCart = (id: string) => lines.find((l) => l.productId === id);
 
   const add = (p: ShopProduct | null) => {
@@ -266,7 +278,10 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     if (!name) return;
     const existing = p ? inCart(p.id) : undefined;
     if (existing) setLines((ls) => ls.map((l) => (l.key === existing.key ? { ...l, qty: qtyText(parseMinor(l.qty || "0", 3) + 1000n) } : l)));
-    else setLines((ls) => [...ls, { key: seq.current++, productId: p?.id ?? null, name, qty: "1", price: p ? priceText(p) : "" }]);
+    else setLines((ls) => [...ls, {
+      key: seq.current++, productId: p?.id ?? null, name, qty: "1", price: p ? priceText(p) : "",
+      pack: p && buysByPack(p) ? p.pack_size : null, byPack: !!p && buysByPack(p),
+    }]);
     setQuery("");
   };
   const onCode = (code: string) => {
@@ -311,6 +326,36 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     void startScanRef.current();
   }, [autoScan, onAutoScanned]);
   const edit = (key: number, patch: Partial<DraftLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  // Switching carton/piece: what was typed in the other mode comes back exactly. The first switch
+  // converts the count; the price is converted only to a carton (× size, exact), never divided.
+  const togglePack = (l: DraftLine, toPack: boolean) => {
+    if (!l.pack || !!l.byPack === toPack) return;
+    const saved = { qty: l.qty, price: l.price, cur: l.cur };
+    if (l.alt) { edit(l.key, { byPack: toPack, qty: l.alt.qty, price: l.alt.price, cur: l.alt.cur, alt: saved }); return; }
+    const p = toPack ? convertToCarton(l.qty, l.price, l.cur, l.pack) : convertToPieces(l.qty, l.pack);
+    edit(l.key, { byPack: toPack, qty: p.qty, price: p.price, alt: saved });
+  };
+  const convertToPieces = (qty: string, pack: number) => {
+    try { const q = parseMinor(qty || "0", 3); return { qty: q > 0n ? qtyText(q * BigInt(pack)) : "1", price: "" }; }
+    catch { return { qty: "1", price: "" }; }
+  };
+  const convertToCarton = (qty: string, price: string, cur: FxCur | undefined, pack: number) => {
+    const per = BigInt(pack) * 1000n;
+    let q = "1", pr = "";
+    try { const v = parseMinor(qty || "0", 3); if (v > 0n && v % per === 0n) q = qtyText(v / BigInt(pack)); } catch { /* default 1 */ }
+    try {
+      const d = cur === "other" ? dual.otherDecimals : ctx.decimals;
+      const v = parseMinor(price || "0", d);
+      if (v > 0n) pr = formatMinor(v * BigInt(pack), d).replace(/,/g, "");
+    } catch { /* leave empty */ }
+    return { qty: q, price: pr };
+  };
+  const packPiecesText = (l: DraftLine) => {
+    try {
+      const q = parseMinor(l.qty || "0", 3);
+      return q > 0n && l.pack ? tr(`${qtyText(q * BigInt(l.pack))} قطعة`, `${qtyText(q * BigInt(l.pack))} pcs`) : "";
+    } catch { return ""; }
+  };
   const step = (key: number, d: bigint) => setLines((ls) => ls.map((l) => {
     if (l.key !== key) return l;
     let v = 0n;
@@ -324,7 +369,10 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   let parseError = "";
   try {
     // Prices typed in the other currency are converted exactly into shop-currency minor units.
-    cart = lines.map((l) => ({ productId: l.productId, name: l.name, barcode: l.barcode ?? null, qtyMilli: parseMinor(l.qty || "0", 3), unitMinor: dual.toShopMinor(l.price || "0", l.cur ?? "shop") }));
+    cart = lines.map((l) => ({
+      productId: l.productId, name: l.name, barcode: l.barcode ?? null, qtyMilli: parseMinor(l.qty || "0", 3),
+      unitMinor: dual.toShopMinor(l.price || "0", l.cur ?? "shop"), pack: l.byPack && l.pack ? l.pack : null,
+    }));
     total = cartTotal(cart);
   } catch (e) { parseError = errText(e, tr); }
   const count = lines.length;
@@ -334,7 +382,13 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     setBusy(true);
     try {
       let contactId: string | null = personId || null;
-      if (credit && !contactId && newPerson.trim()) contactId = await addContact(supabase, ctx, newPerson, sales ? "customer" : "supplier", newPhone);
+      if (credit && !contactId && newPerson.trim()) {
+        // Keep the new name, so a retry after a lost reply reuses it (same trade key, no duplicate).
+        contactId = await addContact(supabase, ctx, newPerson, sales ? "customer" : "supplier", newPhone);
+        const added: ShopContact = { id: contactId, name: newPerson.trim(), kind: sales ? "customer" : "supplier", phone: newPhone.trim() || null, currency: ctx.currency };
+        setPersonId(contactId); setNewPerson(""); setNewPhone("");
+        setPeople((ps) => (ps.some((p) => p.id === added.id) ? ps : [...ps, added]));
+      }
       const paid = credit ? parseMinor(paidNow || "0", ctx.decimals) : total;
       const offlineOk = sales && cart.every((l) => l.productId) && (!credit || !!personId);
       const queue = () => {
@@ -447,6 +501,15 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                   <FxCurToggle ctx={ctx} dual={dual} cur={l.cur ?? "shop"} onCur={(c) => edit(l.key, { cur: c, price: dual.convertText(l.price, l.cur ?? "shop", c) })} />
                 </div>
                 <FxHint ctx={ctx} dual={dual} text={l.price} cur={l.cur ?? "shop"} className="text-end" />
+                {!sales && l.pack && (
+                  <div className="mt-2 flex items-center gap-2">
+                    <div className="seg flex-1" role="group" aria-label={tr("الشراء بـ", "Buy by")}>
+                      <button aria-pressed={!!l.byPack} onClick={() => togglePack(l, true)}>{tr(`كرتونة (${l.pack})`, `Carton (${l.pack})`)}</button>
+                      <button aria-pressed={!l.byPack} onClick={() => togglePack(l, false)}>{tr("قطعة", "Piece")}</button>
+                    </div>
+                    {l.byPack && <span className="num shrink-0 text-xs text-[var(--muted)]">{packPiecesText(l)}</span>}
+                  </div>
+                )}
               </div>
             ))}
           </div>

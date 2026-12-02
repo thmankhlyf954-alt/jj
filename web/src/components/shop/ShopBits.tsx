@@ -1,6 +1,7 @@
 "use client";
 // Small shared pieces with no dependency on the screens, to keep imports one-directional.
-import { arabicDate } from "@/lib/share";
+import { arabicDate, qtyText } from "@/lib/share";
+import { packBreakdown } from "@/lib/pack";
 import { PLAN_NAMES, ROLE_NAMES, unitName } from "@/lib/shop";
 import { useTr, type Lang } from "@/components/premium/i18n";
 
@@ -33,6 +34,24 @@ export function roleName(role: string, lang: Lang): string {
 export function unitText(id: string | null | undefined, lang: Lang): string {
   if (lang !== "en") return unitName(id);
   return (id ? UNIT_EN[id] : undefined) ?? (id && id !== "unit" ? id : UNIT_EN.unit);
+}
+
+/** "3 cartons" with Arabic number agreement. */
+export function cartonsText(n: bigint, lang: Lang): string {
+  if (lang === "en") return `${n} ${n === 1n ? "carton" : "cartons"}`;
+  if (n === 1n) return "كرتونة واحدة";
+  if (n === 2n) return "كرتونتان";
+  if (n >= 3n && n <= 10n) return `${n} كراتين`;
+  return `${n} كرتونة`;
+}
+
+/** Stock in pieces as cartons and loose pieces, e.g. "3 كراتين + 5"; "" when it has no carton size. */
+export function packText(qtyMilli: bigint, pack: number | null | undefined, lang: Lang, unit?: string): string {
+  if (unit === "carton") return "";
+  const b = packBreakdown(qtyMilli, pack);
+  if (!b || b.cartons === 0n) return "";
+  const loose = b.looseMilli > 0n ? ` + ${qtyText(b.looseMilli)}` : "";
+  return `${cartonsText(b.cartons, lang)}${loose}`;
 }
 
 export function CategoryChips({ cats, value, onChange, withNone }: { cats: string[]; value: string; onChange: (c: string) => void; withNone?: boolean }) {
