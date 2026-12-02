@@ -40,6 +40,18 @@ jobs:
       - name: Install dependencies
         run: npm --prefix web ci
 
+      - name: Cache the on-device image model
+        uses: actions/cache@v4
+        with:
+          path: web/public/models
+          key: image-model-mobilenet_v2_100_224-v1
+
+      - name: Download the on-device image model
+        # Ships inside the app so recognising items by photo works offline (cached between runs).
+        # If Google's storage is down the build still succeeds; the app then loads the model online.
+        continue-on-error: true
+        run: node scripts/fetch_image_model.mjs web/public/models/mobilenet_v2_100_224
+
       - name: Build static app
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || vars.NEXT_PUBLIC_SUPABASE_URL }}
