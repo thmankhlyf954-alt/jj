@@ -13,7 +13,8 @@ const SHELL = assetUrl("");
 const NAV_WAIT_MS = 3500;
 const NEXT_STATIC_PREFIX = assetUrl("_next/static/");
 const ICONS_PREFIX = assetUrl("icons/");
-// The on-device image model (~14 MB): kept once, so recognising by photo works offline.
+// The on-device image model (4.4 MB, shipped in /models/): kept after its first use, so
+// recognising by photo then works offline in the browser (the Android app bundles it).
 const MODELS_PREFIX = assetUrl("models/");
 
 self.addEventListener("install", (event) => {

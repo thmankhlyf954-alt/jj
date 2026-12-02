@@ -89,3 +89,25 @@ test("only a refusal from the server signs out; a weak connection never does", (
   assert.equal(sessionRefused({ name: "AuthApiError", status: 429 }), false);
   assert.equal(sessionRefused({ name: "AuthUnknownError" }), false);
 });
+
+import { averageCost, stockByProduct } from "../src/lib/shop.ts";
+
+test("stock and its value are summed for the shop's branch, legacy rows included", () => {
+  const rows = [
+    { product_id: "p1", branch_id: "b1", qty_milli: "16000", value_minor: "8800" },
+    { product_id: "p1", branch_id: "b2", qty_milli: "3000", value_minor: "2100" },
+    { product_id: "p1", branch_id: null, qty_milli: "1000", value_minor: "500" },
+    { product_id: "p2", branch_id: "b1", qty_milli: "2000", value_minor: null },
+  ];
+  const by = stockByProduct(rows, "b1");
+  // Shown: branch + legacy rows. Averaged: the branch alone, as the server does (0011, 0034, 0037).
+  assert.deepEqual(by.get("p1"), { qty: 17000n, value: 9300n, ownQty: 16000n, ownValue: 8800n });
+  assert.deepEqual(by.get("p2"), { qty: 2000n, value: null, ownQty: 2000n, ownValue: null });
+  const avg = (q: bigint, v: bigint | null) => averageCost({ ownQtyMilli: q, ownValueMinor: v });
+  assert.equal(avg(16000n, 8800n), 550n, "the legacy row at 5.00 does not lower the branch average");
+  assert.equal(avg(3000n, 1000n), 333n); // 333.33 -> 333
+  assert.equal(avg(3000n, 1001n), 334n); // 333.67 -> 334
+  assert.equal(avg(0n, 0n), null);
+  assert.equal(avg(5n, null), null);
+  assert.equal(avg(5000n, -100n), null, "a negative carrying value never becomes a cost");
+});

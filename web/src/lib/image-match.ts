@@ -5,7 +5,7 @@
 // values with one scale (value ~= int8 * scale), about 1.3 KB for 1280 numbers.
 
 /** The model whose vectors are stored. Changing the model changes this name, so old and new vectors are never compared. */
-export const IMAGE_MODEL = "mobilenet_v2_100_224";
+export const IMAGE_MODEL = "mobilenet_v2_embed_f16_v1";
 
 export type ImagePrint = { productId: string; vec: Float32Array };
 export type ImageMatch = { productId: string; score: number };

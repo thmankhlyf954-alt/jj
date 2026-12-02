@@ -40,7 +40,7 @@ const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 const APPEARANCE_KEY = "sama-appearance";
 
 const TITLES: Record<Tab, [string, string]> = {
-  home: ["لوحة التحكم", "Dashboard"], sell: ["المبيعات", "Sales"], buy: ["المشتريات", "Purchases"], stock: ["المخزون", "Inventory"],
+  home: ["لوحة التحكم", "Dashboard"], sell: ["المبيعات", "Sales"], buy: ["المخزون والمشتريات", "Inventory & purchases"], stock: ["المخزون والمشتريات", "Inventory & purchases"],
   expense: ["المصروفات", "Expenses"], debts: ["الديون والحقوق", "Debts & receivables"], contacts: ["العملاء والموردون", "Customers & suppliers"],
   settings: ["الإعدادات", "Settings"], help: ["المساعدة والدعم", "Help & support"],
   invoices: ["الفواتير التفصيلية", "Detailed invoices"], accounting: ["القيود ودليل الحسابات", "Journal & accounts"],
@@ -418,7 +418,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const branchName = (ctx.branches?.length ?? 0) > 1 ? ctx.branches?.find((b) => b.id === ctx.branchId)?.name ?? "" : "";
   const planTitle = planName(ctx.planCode, lang);
   const planLine = subscriptionLine(ctx, lang);
-  const activeEntry = tab;
+  // Buying lives inside the inventory section.
+  const activeEntry = tab === "buy" ? "stock" : tab;
   const pickEntry = (e: NavEntry) => {
     if (e.tab) go(e.tab);
     else if (e.id === "staff") setSheet("staff");
@@ -478,7 +479,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     </>
   );
 
-  const screenWidth = tab === "home" || isProTab(tab) ? "" : tab === "stock" || tab === "contacts" ? "mx-auto max-w-5xl" : tab === "settings" || tab === "help" ? "" : "mx-auto max-w-3xl";
+  const screenWidth = tab === "home" || isProTab(tab) ? "" : tab === "stock" || tab === "buy" || tab === "contacts" ? "mx-auto max-w-5xl" : tab === "settings" || tab === "help" ? "" : "mx-auto max-w-3xl";
 
   return (
     <Shell>
@@ -513,12 +514,18 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
 
             {tab !== "home" && (
               <div className={`mb-3 flex items-center gap-3 lg:hidden ${screenWidth}`}>
-                <Icon3D name={entries.find((e) => e.tab === tab)?.icon ?? "home"} size={36} />
+                <Icon3D name={entries.find((e) => e.tab === (tab === "buy" ? "stock" : tab))?.icon ?? "home"} size={36} />
                 <h1 className="text-[20px] font-bold">{tr(...TITLES[tab])}</h1>
               </div>
             )}
 
             <div className={screenWidth}>
+              {(tab === "stock" || tab === "buy") && (
+                <div className="p-seg mb-1 !flex w-full" role="tablist" aria-label={tr("المخزون والمشتريات", "Inventory & purchases")}>
+                  <button role="tab" className="flex-1 !min-h-11 !text-[15px]" aria-selected={tab === "stock"} aria-pressed={tab === "stock"} onClick={() => go("stock")}>{tr("الأصناف والكميات", "Items & quantities")}</button>
+                  <button role="tab" className="flex-1 !min-h-11 !text-[15px]" aria-selected={tab === "buy"} aria-pressed={tab === "buy"} onClick={() => go("buy")}>{tr("شراء بضاعة", "Buy stock")}</button>
+                </div>
+              )}
               {tab === "home" && <Dashboard shortcuts={shortcuts} learned={learned} ctx={ctx} notify={notify} today={today} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
                 fullAccess={fullAccess} go={go} openReceipt={(id) => void openReceipt(id)} openPro={fullAccess ? openPro : null} userName={userName} reloadKey={todayKey} />}
               {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} />}

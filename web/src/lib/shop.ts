@@ -1,7 +1,7 @@
 // Data layer for the simple shop interface. The shop owner never sees accounts or journal entries:
 // every action below calls an existing, tested database function that writes the accounting itself.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { computeInvoice } from "./invoice.ts";
+import { computeInvoice, roundDiv } from "./invoice.ts";
 import type { Receipt } from "./share.ts";
 import { operationKey, settleOperation, isNetworkError, pendingOperations } from "./op-key.ts";
 import { resolveBranchSelection } from "./branch-selection.ts";
@@ -688,21 +688,67 @@ export function unitName(id: string | null | undefined): string {
   return UNITS.find((u) => u.id === id)?.name ?? (id && id !== "unit" ? id : "قطعة");
 }
 
-export type StockItem = ShopProduct & { qtyMilli: bigint };
+/**
+ * valueMinor: the stock's carrying value from the purchases actually recorded (moving average,
+ * the dashboard's formula), null on a database without 0061, where the card cost is the estimate.
+ */
+export type StockItem = ShopProduct & {
+  qtyMilli: bigint; valueMinor: bigint | null;
+  /** The branch's own rows only (legacy rows without a branch are a separate bucket on the
+   *  server, see 0011): the base of the average cost used for a count surplus. */
+  ownQtyMilli: bigint; ownValueMinor: bigint | null;
+};
 
-/** Products of the shop currency with the quantity on hand in the shop's branch. */
-export async function listInventory(sb: SupabaseClient, ctx: ShopContext): Promise<StockItem[]> {
-  const [products, stock] = await Promise.all([
-    listProducts(sb, ctx),
-    sb.from("v_stock_on_hand").select("product_id, qty_milli, branch_id").eq("org_id", ctx.orgId),
-  ]);
-  if (stock.error) fail("تعذر تحميل الكميات", stock.error.message);
-  const qty = new Map<string, bigint>();
-  for (const r of stock.data ?? []) {
-    if (ctx.branchId && r.branch_id && r.branch_id !== ctx.branchId) continue;
-    qty.set(r.product_id as string, (qty.get(r.product_id as string) ?? 0n) + BigInt(String(r.qty_milli ?? "0")));
+type StockRow = { product_id: string; branch_id: string | null; qty_milli: string | null; value_minor?: string | null };
+
+type StockSum = { qty: bigint; value: bigint | null; ownQty: bigint; ownValue: bigint | null };
+
+/**
+ * Sums per product: qty/value = the shop's branch plus unassigned legacy rows (what the screen
+ * shows, as before); ownQty/ownValue = the branch's rows only (what the server averages).
+ */
+export function stockByProduct(rows: StockRow[], branchId: string): Map<string, StockSum> {
+  const out = new Map<string, StockSum>();
+  const add = (a: bigint | null, b: bigint | null) => (a === null || b === null ? null : a + b);
+  for (const r of rows) {
+    if (branchId && r.branch_id && r.branch_id !== branchId) continue;
+    const cur = out.get(r.product_id) ?? { qty: 0n, value: 0n, ownQty: 0n, ownValue: 0n };
+    const q = BigInt(String(r.qty_milli ?? "0"));
+    const v = r.value_minor === undefined || r.value_minor === null ? null : BigInt(r.value_minor);
+    const own = !branchId || r.branch_id === branchId;
+    out.set(r.product_id, {
+      qty: cur.qty + q, value: add(cur.value, v),
+      ownQty: own ? cur.ownQty + q : cur.ownQty, ownValue: own ? add(cur.ownValue, v) : cur.ownValue,
+    });
   }
-  return products.map((p) => ({ ...p, qtyMilli: qty.get(p.id) ?? 0n }));
+  return out;
+}
+
+/** Average cost of one unit in the branch itself (half away from zero); null when unknown or not positive. */
+export function averageCost(item: Pick<StockItem, "ownQtyMilli" | "ownValueMinor">): bigint | null {
+  if (item.ownValueMinor === null || item.ownQtyMilli <= 0n || item.ownValueMinor <= 0n) return null;
+  return roundDiv(item.ownValueMinor * 1000n, item.ownQtyMilli);
+}
+
+/** Products of the shop currency with the quantity on hand (and its value) in the shop's branch. */
+export async function listInventory(sb: SupabaseClient, ctx: ShopContext): Promise<StockItem[]> {
+  const [products, valued] = await Promise.all([
+    listProducts(sb, ctx),
+    sb.from("v_stock_value_by_branch").select("product_id, qty_milli, branch_id, value_minor").eq("org_id", ctx.orgId),
+  ]);
+  let rows = valued.data as StockRow[] | null;
+  if (valued.error) {
+    // A database without 0061: quantities only, valued at the card cost as before.
+    const stock = await sb.from("v_stock_on_hand").select("product_id, qty_milli, branch_id").eq("org_id", ctx.orgId);
+    if (stock.error) fail("تعذر تحميل الكميات", stock.error.message);
+    rows = (stock.data ?? []).map((r) => ({ ...(r as StockRow), value_minor: null }));
+  }
+  const by = stockByProduct(rows ?? [], ctx.branchId);
+  return products.map((p) => {
+    const s = by.get(p.id);
+    const none = valued.error ? null : 0n;
+    return { ...p, qtyMilli: s?.qty ?? 0n, valueMinor: s ? s.value : none, ownQtyMilli: s?.ownQty ?? 0n, ownValueMinor: s ? s.ownValue : none };
+  });
 }
 
 export function categoriesOf(items: Array<{ category: string | null }>): string[] {

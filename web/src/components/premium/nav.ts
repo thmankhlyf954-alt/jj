@@ -20,8 +20,8 @@ export type NavEntry = {
 export const NAV_ENTRIES: NavEntry[] = [
   { id: "home", ar: "الرئيسية", en: "Dashboard", icon: "home", tab: "home", group: "main" },
   { id: "sell", ar: "المبيعات", en: "Sales", icon: "sales", tab: "sell", group: "main" },
-  { id: "buy", ar: "المشتريات", en: "Purchases", icon: "purchases", tab: "buy", full: true, group: "main" },
-  { id: "stock", ar: "المخزون", en: "Inventory", icon: "inventory", tab: "stock", full: true, group: "main" },
+  // One section for stock and buying: the "buy" screen opens inside it (see ShopApp, StockTabs).
+  { id: "stock", ar: "المخزون والمشتريات", en: "Inventory & purchases", icon: "inventory", tab: "stock", full: true, group: "main" },
   { id: "contacts", ar: "العملاء والموردون", en: "Customers & suppliers", icon: "customers", tab: "contacts", full: true, group: "main" },
   { id: "debts", ar: "الديون والحقوق", en: "Debts & receivables", icon: "debts", tab: "debts", group: "main" },
   { id: "expense", ar: "المصروفات", en: "Expenses", icon: "expenses", tab: "expense", full: true, group: "main" },

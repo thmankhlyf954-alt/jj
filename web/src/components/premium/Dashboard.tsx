@@ -78,8 +78,7 @@ const PERIODS: Array<{ id: Period; ar: string; en: string }> = [
 
 const SECTIONS: Array<{ tab: Tab; ar: string; en: string; icon: Icon3DName; full?: boolean }> = [
   { tab: "sell", ar: "المبيعات", en: "Sales", icon: "sales" },
-  { tab: "buy", ar: "المشتريات", en: "Purchases", icon: "purchases", full: true },
-  { tab: "stock", ar: "المخزون", en: "Inventory", icon: "inventory", full: true },
+  { tab: "stock", ar: "المخزون والمشتريات", en: "Stock & buying", icon: "inventory", full: true },
   { tab: "contacts", ar: "العملاء", en: "Customers", icon: "customers", full: true },
   { tab: "debts", ar: "الديون", en: "Debts", icon: "debts" },
   { tab: "expense", ar: "المصروفات", en: "Expenses", icon: "expenses", full: true },
