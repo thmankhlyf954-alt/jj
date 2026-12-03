@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type R
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import {
-  convertMinor, decimalsOf, FX_DEFAULT_LOCAL, FX_LOCALS, formatRate, fxStorageKey, normalizeRate, otherCurrency, parseFxSetting, parseRate,
+  cashOutcome, convertMinor, decimalsOf, FX_DEFAULT_LOCAL, FX_LOCALS, formatRate, fxStorageKey, normalizeRate, otherCurrency, parseFxSetting, parseRate,
   type DecimalsMap, type FxSetting,
 } from "@/lib/fx";
 import { getListPriceStep, listAllPricesInUsd, setListPriceStep, type ShopContext } from "@/lib/shop";
@@ -262,6 +262,95 @@ export function FxHint({ ctx, dual, text, cur, className = "" }: {
   );
 }
 
+/** ما كتبه البائع في خانتي الدفع: بعملة المحل وبالعملة الثانية. */
+export type PayText = { shop: string; other: string };
+export const EMPTY_PAY: PayText = { shop: "", other: "" };
+
+/** مجموع المقبوض بعملة المحل الصغرى (يرمي خطأ إن كان أحد الرقمين غير صالح). */
+export function payReceived(dual: Dual, p: PayText): bigint {
+  const a = p.shop.trim() ? dual.toShopMinor(p.shop, "shop") : 0n;
+  const b = p.other.trim() && dual.other ? dual.toShopMinor(p.other, "other") : 0n;
+  return a + b;
+}
+
+/** هل النقص فرق تقريب صرف فقط (أقل من نصف أصغر وحدة بالعملة الثانية)؟ */
+export function payDust(dual: Dual) {
+  return (short: bigint) => !!dual.other && dual.toOther(short) === 0n;
+}
+
+/**
+ * الدفع بعملتين: خانة لكل عملة، وأزرار «الكل بـ…»، وسطر الباقي للزبون أو الناقص بالعملتين.
+ * mode="full": اختياري لحساب الباقي. mode="credit": المدفوع الآن من دين.
+ * بلا سعر صرف: خانة واحدة بعملة المحل كما كان.
+ */
+export function TwoCurrencyPay({ ctx, dual, total, value, onChange, mode, sales = true }: {
+  ctx: ShopContext; dual: Dual; total: bigint; value: PayText; onChange: (v: PayText) => void; mode: "full" | "credit"; sales?: boolean;
+}) {
+  const tr = useTr();
+  const credit = mode === "credit";
+  const title = credit
+    ? (sales ? tr("قبضت منه الآن (اختياري)", "Received now (optional)") : tr("دفعت له الآن (اختياري)", "Paid now (optional)"))
+    : (sales ? tr("دفع الزبون (لحساب الباقي)", "Customer paid (to work out change)") : tr("دفعت للمورد", "Paid to supplier"));
+  if (!dual.other) {
+    if (!credit) return null;
+    return <input className="field num" inputMode="decimal" value={value.shop} onChange={(e) => onChange({ ...value, shop: e.target.value })} placeholder={title} aria-label={title} />;
+  }
+  const other = dual.other;
+  let received: bigint | null = null;
+  try { received = payReceived(dual, value); } catch { received = null; }
+  const both = (m: bigint) => {
+    const o = dual.toOther(m);
+    return (
+      <>
+        <span className="num" dir="ltr">{formatMinor(m, ctx.decimals)}</span><span className="mx-1">{ctx.currency}</span>
+        {o !== null && <span className="text-[var(--p-muted)]">= <span className="num" dir="ltr">{formatMinor(o, dual.otherDecimals)}</span> {other}</span>}
+      </>
+    );
+  };
+  const allIn = (c: FxCur) => {
+    if (c === "shop") onChange({ shop: formatMinor(total, ctx.decimals).replace(/,/g, ""), other: "" });
+    else {
+      const o = dual.toOther(total);
+      if (o !== null) onChange({ shop: "", other: formatMinor(o, dual.otherDecimals).replace(/,/g, "") });
+    }
+  };
+  const field = (c: FxCur, code: string) => (
+    <label className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-[var(--p-line)] bg-[var(--p-surface)] px-2" dir="ltr">
+      <input className="num h-12 min-w-0 flex-1 bg-transparent text-start text-lg font-semibold outline-none" inputMode="decimal" placeholder="0"
+        value={c === "shop" ? value.shop : value.other} aria-label={`${title} (${code})`}
+        onChange={(e) => onChange(c === "shop" ? { ...value, shop: e.target.value } : { ...value, other: e.target.value })} />
+      <span className="shrink-0 text-xs font-bold text-[var(--p-muted)]">{code}</span>
+    </label>
+  );
+  let outcome: ReactNode = null;
+  if (received === null) outcome = <span className="text-[var(--pome)]">{tr("رقم غير صالح", "Invalid number")}</span>;
+  else if (received > 0n) {
+    if (credit) {
+      outcome = received > total
+        ? <span className="text-[var(--pome)]">{tr("المدفوع أكبر من المجموع", "More than the total")}</span>
+        : <span>{tr("يبقى ديناً: ", "Left on credit: ")}{both(total - received)}</span>;
+    } else {
+      const r = cashOutcome(total, received, payDust(dual));
+      outcome = r.short > 0n && !r.covered
+        ? <span className="font-semibold text-[var(--pome)]">{tr("ناقص: ", "Short: ")}{both(r.short)}</span>
+        : <span className="font-semibold text-[var(--p-green,#18B879)]">{sales ? tr("الباقي للزبون: ", "Change to give: ") : tr("الباقي لك: ", "Change due: ")}{both(r.change)}</span>;
+    }
+  }
+  return (
+    <div className="space-y-2 rounded-2xl border border-[var(--p-line)] p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-semibold">{title}</span>
+        <span className="flex shrink-0 gap-1">
+          <button type="button" className="chip border border-[var(--p-line)] px-2 py-1 text-[11px] font-semibold" onClick={() => allIn("shop")}>{tr(`الكل ${ctx.currency}`, `All ${ctx.currency}`)}</button>
+          <button type="button" className="chip border border-[var(--p-line)] px-2 py-1 text-[11px] font-semibold" onClick={() => allIn("other")}>{tr(`الكل ${other}`, `All ${other}`)}</button>
+        </span>
+      </div>
+      <div className="flex gap-2">{field("other", other)}{field("shop", ctx.currency)}</div>
+      {outcome && <p className="text-[13px] leading-6">{outcome}</p>}
+    </div>
+  );
+}
+
 /** شارة سعر الصرف «1$ = 13,000 ل.س ✎» تفتح المحرر. cta=true يعرض دعوة «حدد سعر الصرف» إن لم يُحدد. */
 export function FxBadge({ ctx, cta = false, className = "" }: { ctx: ShopContext; cta?: boolean; className?: string }) {
   const tr = useTr();
@@ -308,7 +397,10 @@ export function FxEditor({ ctx, onClose }: { ctx: ShopContext; onClose: () => vo
   const { fx, setFx, clearFx, decimals } = useDual(ctx);
   const shop = ctx.currency.toUpperCase();
   const shopIsLocal = (FX_LOCALS as readonly string[]).includes(shop);
-  const [local, setLocal] = useState(fx?.local ?? (shopIsLocal ? shop : FX_DEFAULT_LOCAL));
+  const [localPick, setLocal] = useState(fx?.local ?? FX_DEFAULT_LOCAL);
+  // A local shop currency fixes the pair (shop + USD); only a dollar shop chooses its second currency.
+  const local = shopIsLocal ? shop : localPick;
+  const eligible = shop === "USD" || shopIsLocal;
   const [rate, setRate] = useState(fx ? formatRate(fx.rate) : "");
   const [err, setErr] = useState("");
 
@@ -332,7 +424,6 @@ export function FxEditor({ ctx, onClose }: { ctx: ShopContext; onClose: () => vo
       };
     } catch (e) { rateError = e instanceof Error ? e.message : tr("رقم غير صالح", "Invalid number"); }
   }
-  const mismatch = shop !== "USD" && shop !== local;
 
   const [saving, setSaving] = useState(false);
   const [savedLocalOnly, setSavedLocalOnly] = useState(false);
@@ -347,26 +438,32 @@ export function FxEditor({ ctx, onClose }: { ctx: ShopContext; onClose: () => vo
   }
 
   return (
-    <Sheet title={tr("سعر الصرف", "Exchange rate")} onClose={onClose}>
+    <Sheet title={tr("البيع بعملتين", "Two currencies")} onClose={onClose}>
       <div className="space-y-3">
         <p className="text-sm leading-6 text-[var(--p-muted)]">
           {tr(
-            `تبقى الأسعار والفواتير محفوظة بعملة المحل (${ctx.currency}). السعر الذي تكتبه بالعملة الأخرى يُحوَّل بدقة قبل الحفظ.`,
-            `Prices and invoices stay saved in the shop currency (${ctx.currency}). A price typed in the other currency is converted exactly before saving.`,
+            `بعد الحفظ: تظهر كل الأسعار بالعملتين، وتكتب السعر أو تقبض من الزبون بأي عملة أو بالاثنتين معاً، ويُحسب الباقي تلقائياً. الدفاتر تبقى بعملة المحل (${ctx.currency}) بتحويل دقيق.`,
+            `Once saved: every price shows in both currencies, and you can type prices or take payment in either or both, with change worked out. The books stay in the shop currency (${ctx.currency}), converted exactly.`,
           )}
         </p>
-        <label className="block">
-          <span className="mb-1 block text-sm text-[var(--p-muted)]">{tr("العملة المحلية", "Local currency")}</span>
-          <select className="field" value={local} onChange={(e) => setLocal(e.target.value)}>
-            {FX_LOCALS.map((c) => <option key={c} value={c}>{c} · {tr(NAME_AR[c] ?? c, NAME_EN[c] ?? c)}</option>)}
-          </select>
-        </label>
-        {mismatch && (
+        <div className="grid grid-cols-2 gap-2 text-center">
+          <div className="rounded-xl border border-[var(--p-line)] bg-[var(--p-surface)] px-2 py-2">
+            <div className="text-[11px] text-[var(--p-muted)]">{tr("العملة الأولى (المحل)", "First (shop) currency")}</div>
+            <div className="num text-base font-bold">{shop}</div>
+          </div>
+          <div className="rounded-xl border border-[var(--p-royal)] bg-[var(--p-surface)] px-2 py-2">
+            <div className="text-[11px] text-[var(--p-muted)]">{tr("العملة الثانية", "Second currency")}</div>
+            {shop === "USD" ? (
+              <select className="w-full bg-transparent text-center text-base font-bold outline-none" value={local} onChange={(e) => setLocal(e.target.value)} aria-label={tr("العملة الثانية", "Second currency")}>
+                {FX_LOCALS.map((c) => <option key={c} value={c}>{c} · {tr(NAME_AR[c] ?? c, NAME_EN[c] ?? c)}</option>)}
+              </select>
+            ) : <div className="num text-base font-bold">USD</div>}
+          </div>
+        </div>
+        {!eligible && (
           <p className="rounded-lg bg-[var(--p-gold-soft)] px-3 py-2 text-[13px] leading-6">
-            {tr(
-              `عملة المحل ${ctx.currency}، فلن يظهر السعر المزدوج إلا إن كانت العملة المحلية ${ctx.currency}.`,
-              `The shop currency is ${ctx.currency}, so dual prices only show when the local currency is ${ctx.currency}.`,
-            )}
+            {tr(`عملة المحل ${shop} غير مدعومة للبيع بعملتين بعد. المدعوم: الدولار مع ${FX_LOCALS.join("، ")}.`,
+              `The shop currency ${shop} is not supported for two currencies yet. Supported: USD with ${FX_LOCALS.join(", ")}.`)}
           </p>
         )}
         <label className="block">
@@ -394,13 +491,12 @@ export function FxEditor({ ctx, onClose }: { ctx: ShopContext; onClose: () => vo
               "Saved on this device only: you may not change the company rate, or you are offline. The shared rate is used when available.")}
           </p>
         )}
-        <button type="button" onClick={() => void save()} disabled={!parsedOk || saving} className="btn btn-primary w-full !min-h-12 text-base">
-          {saving ? "…" : tr("حفظ سعر الصرف لكل الأجهزة", "Save rate for all devices")}
+        <button type="button" onClick={() => void save()} disabled={!parsedOk || saving || !eligible} className="btn btn-primary w-full !min-h-12 text-base">
+          {saving ? "…" : fx ? tr("حفظ السعر الجديد لكل الأجهزة", "Save the new rate for all devices") : tr("تفعيل البيع بعملتين", "Turn on two currencies")}
         </button>
         {fx && (
-          <button type="button" onClick={() => { clearFx(); onClose(); }} className="btn btn-soft w-full text-[var(--pome)]">{tr("إزالة سعر الصرف", "Remove exchange rate")}</button>
+          <button type="button" onClick={() => { clearFx(); onClose(); }} className="btn btn-soft w-full text-[var(--pome)]">{tr("إيقاف العملة الثانية على هذا الجهاز", "Turn off the second currency on this device")}</button>
         )}
-        <p className="text-center text-xs text-[var(--p-muted)]">{tr("يُحفظ السعر على هذا الجهاز.", "The rate is saved on this device.")}</p>
         {shop !== "USD" && ["owner", "admin"].includes(ctx.role) && <DollarPricing ctx={ctx} />}
       </div>
     </Sheet>

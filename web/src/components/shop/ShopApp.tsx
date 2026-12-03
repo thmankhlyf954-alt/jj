@@ -22,7 +22,8 @@ import { ReturnSheet, canReturn } from "./ReturnSheet";
 import { OutboxBar } from "./OutboxBar";
 import { outboxKey, readOutbox, writeOutbox, type OutboxSale } from "@/lib/outbox";
 import { TillSheet, canCloseTill } from "./TillSheet";
-import { FxEditor } from "@/components/premium/fx";
+import { FxEditor, useFx } from "@/components/premium/fx";
+import { formatRate, otherCurrency } from "@/lib/fx";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } from "./ShopScreens";
 import { dateText, planName } from "./ShopBits";
 import { LangContext, LANG_KEY, daysText, dirFor, useTr, type Lang } from "@/components/premium/i18n";
@@ -171,6 +172,14 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [receipt, setReceipt] = useState<{ data: Receipt; fresh: boolean } | null>(null);
   const [statement, setStatement] = useState<{ id: string; name: string; phone: string | null; side: "receivable" | "payable" } | null>(null);
   const [fxOpen, setFxOpen] = useState(false);
+  const { fx: fxSetting } = useFx(ctx?.orgId ?? "");
+  const fxOther = ctx ? otherCurrency(ctx.currency, fxSetting) : null;
+  let fxLine = "";
+  if (ctx && fxSetting && fxOther) {
+    let rate = fxSetting.rate;
+    try { rate = formatRate(rate); } catch { /* shown raw */ }
+    fxLine = `${ctx.currency} + ${fxOther} · 1$ = ${rate} ${fxSetting.local}`;
+  }
   const [returning, setReturning] = useState<string | null>(null);
   const [statementVersion, setStatementVersion] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -586,7 +595,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {tab === "contacts" && <ContactsScreen ctx={ctx} notify={notify} onDone={changed} />}
               {tab === "settings" && <SettingsScreen appearance={appearance} setAppearance={setAppearance} lang={lang} setLang={setLang} planLine={planLine}
                 onSubscription={() => setSheet("subscription")} onStaff={manager ? () => setSheet("staff") : null} onCodes={ctx.isPlatformOwner ? () => setSheet("codes") : null}
-                onPro={fullAccess ? () => go("company") : null} onFx={fullAccess ? () => setFxOpen(true) : null} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
+                onPro={fullAccess ? () => go("company") : null} onFx={fullAccess ? () => setFxOpen(true) : null} fxLine={fxLine} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
               {tab === "help" && <HelpScreen />}
               {tab === "invoices" && (
                 <div className="p-seg mb-4" role="group" aria-label={tr("نوع الفواتير", "Invoice type")}>

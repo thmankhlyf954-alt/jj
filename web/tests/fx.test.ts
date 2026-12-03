@@ -113,3 +113,17 @@ test("parseFxSetting validates stored JSON and normalises it", () => {
   assert.equal(parseFxSetting('{"local":"SYP","rate":13000}'), null);
   assert.equal(parseFxSetting('{"local":"USD","rate":"1"}'), null);
 });
+
+test("cashOutcome: change, shortfall, and exchange-rounding dust", async () => {
+  const { cashOutcome, convertMinor } = await import("../src/lib/fx.ts");
+  assert.deepEqual(cashOutcome(1000n, 1500n), { change: 500n, short: 0n, covered: true });
+  assert.deepEqual(cashOutcome(1000n, 1000n), { change: 0n, short: 0n, covered: true });
+  assert.deepEqual(cashOutcome(1000n, 400n), { change: 0n, short: 600n, covered: false });
+  // $10 at 13,000 for a 130,050.00 SYP total: 50 SYP short is under half a cent, so it counts as paid.
+  const fx = { local: "SYP", rate: "13000" };
+  const dec = { USD: 2, SYP: 2 };
+  const ten = convertMinor(1000n, "USD", "SYP", fx, dec);
+  const dust = (s: bigint) => convertMinor(s, "SYP", "USD", fx, dec) === 0n;
+  assert.equal(cashOutcome(13005000n, ten, dust).covered, true);
+  assert.equal(cashOutcome(13100000n, ten, dust).covered, false);
+});
