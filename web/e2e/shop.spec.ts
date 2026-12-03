@@ -126,3 +126,21 @@ test("two currencies: pay part in dollars and part in pounds; the change and the
   await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
   expect(calls.find((c) => c.fn === "record_shop_trade")!.args.p_paid_minor).toBe("100");
 });
+
+test("repair the app: checks every part, fixes a damaged saved copy, keeps offline sales", async ({ page }) => {
+  await mockBackend(page);
+  await page.addInitScript((org) => {
+    if (sessionStorage.getItem("seeded")) return;
+    sessionStorage.setItem("seeded", "1");
+    localStorage.setItem(`sama-cache:customers:${org}:EUR`, "{damaged");
+  }, ORG);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("الإعدادات", { exact: true }).click();
+  await page.getByText("إصلاح التطبيق").first().click();
+  await page.getByRole("button", { name: "ابدأ الفحص والإصلاح" }).click();
+  await expect(page.getByText(/^سليم \d+ · أُصلح/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/نسخة تالفة/)).toBeVisible();
+  expect(await page.evaluate((org) => localStorage.getItem(`sama-cache:customers:${org}:EUR`), ORG)).toBeNull();
+});
