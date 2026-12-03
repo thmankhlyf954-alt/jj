@@ -109,3 +109,14 @@ export function convertMinor(amountMinor: bigint, from: string, to: string, fx: 
   }
   throw new Error(`لا يوجد سعر صرف بين ${src} و ${dst}`);
 }
+
+/**
+ * نتيجة القبض النقدي مقابل المجموع (كلاهما بعملة المحل): الباقي للزبون أو النقص.
+ * dust: النقص الذي يقل عن نصف أصغر وحدة من العملة الثانية (فرق تقريب الصرف) يُعدّ مدفوعاً بالكامل.
+ */
+export function cashOutcome(totalMinor: bigint, receivedMinor: bigint, isDust: (short: bigint) => boolean = () => false):
+  { change: bigint; short: bigint; covered: boolean } {
+  if (receivedMinor >= totalMinor) return { change: receivedMinor - totalMinor, short: 0n, covered: true };
+  const short = totalMinor - receivedMinor;
+  return { change: 0n, short, covered: isDust(short) };
+}

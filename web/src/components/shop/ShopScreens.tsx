@@ -15,7 +15,8 @@ import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { amountDueToday, type LinkedDebt } from "@/lib/linked-debt";
 import { cacheKey, loadCache, saveCache } from "@/lib/outbox";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
-import { DualPrice, FxBadge, FxCurToggle, FxHint, useDual, type FxCur } from "@/components/premium/fx";
+import { DualPrice, EMPTY_PAY, FxBadge, FxCurToggle, FxHint, payDust, payReceived, TwoCurrencyPay, useDual, type FxCur, type PayText } from "@/components/premium/fx";
+import { cashOutcome } from "@/lib/fx";
 import {
   clock, debtReminderText, dialCodeFor, lineTotal, normalizePhone, qtyText, receiptText, whatsappLink,
   type Receipt,
@@ -237,7 +238,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const [personId, setPersonId] = useState("");
   const [newPerson, setNewPerson] = useState("");
   const [newPhone, setNewPhone] = useState("");
-  const [paidNow, setPaidNow] = useState("");
+  const [pay, setPay] = useState<PayText>(EMPTY_PAY);
   const [busy, setBusy] = useState(false);
   const [manualCode, setManualCode] = useState<string | null>(null);
   const seq = useRef(1);
@@ -421,12 +422,20 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         setPersonId(contactId); setNewPerson(""); setNewPhone("");
         setPeople((ps) => (ps.some((p) => p.id === added.id) ? ps : [...ps, added]));
       }
-      const paid = credit ? parseMinor(paidNow || "0", ctx.decimals) : total;
+      // Cash may come in either currency or both; the books get its exact shop-currency value.
+      const received = payReceived(dual, pay);
+      let paid = total;
+      if (credit) {
+        if (received > total) throw new Error(tr("المدفوع أكبر من مجموع الفاتورة", "The amount paid is more than the total"));
+        paid = received;
+      } else if (received > 0n && !cashOutcome(total, received, payDust(dual)).covered) {
+        throw new Error(tr("المقبوض أقل من المجموع: أكمل المبلغ أو اختر «دَين».", "Less than the total: complete it or choose «On credit»."));
+      }
       const offlineOk = sales && cart.every((l) => l.productId) && (!credit || !!personId);
       const queue = () => {
         queueOfflineSale(ctx, cart, paid, credit ? contactId : null);
         notify("ok", tr("حُفظ البيع على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Sale saved on this device; it will be sent when the internet is back."));
-        setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPaidNow(""); setCheckout(false);
+        setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay(EMPTY_PAY); setCheckout(false);
         onDone();
       };
       if (offlineOk && typeof navigator !== "undefined" && navigator.onLine === false) { queue(); setBusy(false); return; }
@@ -439,7 +448,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       notify("ok", done.replayed
         ? tr(`هذه العملية سُجّلت من المحاولة السابقة برقم ${done.number} ولم تتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
         : sales ? tr("تم البيع", "Sale recorded") : tr("تم الشراء", "Purchase recorded"));
-      setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPaidNow(""); setCheckout(false);
+      setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay(EMPTY_PAY); setCheckout(false);
       void load();
       onDone();
       openReceipt(done.invoiceId, true);
@@ -552,8 +561,8 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
           </div>
 
           <div className="seg">
-            <button aria-pressed={!credit} onClick={() => setCredit(false)}>{sales ? tr("قبضت المبلغ كاملاً", "Paid in full") : tr("دفعت المبلغ كاملاً", "Paid in full")}</button>
-            <button aria-pressed={credit} onClick={() => setCredit(true)}>{tr("دَين", "On credit")}</button>
+            <button aria-pressed={!credit} onClick={() => { if (credit) setPay(EMPTY_PAY); setCredit(false); }}>{sales ? tr("قبضت المبلغ كاملاً", "Paid in full") : tr("دفعت المبلغ كاملاً", "Paid in full")}</button>
+            <button aria-pressed={credit} onClick={() => { if (!credit) setPay(EMPTY_PAY); setCredit(true); }}>{tr("دَين", "On credit")}</button>
           </div>
           {credit && (
             <div className="mt-3 space-y-2">
@@ -567,10 +576,10 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                   <input className="field num" inputMode="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder={tr("الهاتف (للتذكير)", "Phone (for reminders)")} />
                 </div>
               )}
-              <input className="field num" inputMode="decimal" value={paidNow} onChange={(e) => setPaidNow(e.target.value)} placeholder={sales ? tr("قبضت منه الآن (اختياري)", "Received now (optional)") : tr("دفعت له الآن (اختياري)", "Paid now (optional)")} />
-              <FxHint ctx={ctx} dual={dual} text={paidNow} cur="shop" />
+              <TwoCurrencyPay ctx={ctx} dual={dual} total={total} value={pay} onChange={setPay} mode="credit" sales={sales} />
             </div>
           )}
+          {!credit && <div className="mt-3 empty:hidden"><TwoCurrencyPay ctx={ctx} dual={dual} total={total} value={pay} onChange={setPay} mode="full" sales={sales} /></div>}
           <button onClick={() => void finish()} disabled={busy || total <= 0n} className="btn btn-primary mt-4 w-full !min-h-12 text-base">
             {busy ? tr("جارِ الحفظ…", "Saving…") : sales ? tr("إتمام البيع", "Complete sale") : tr("إتمام الشراء", "Complete purchase")}
           </button>
@@ -589,14 +598,16 @@ const EXPENSES: Array<{ label: string; en: string; icon: typeof Home }> = [
 
 export function ExpenseScreen({ ctx, notify, onDone }: Base & { onDone: () => void }) {
   const tr = useTr();
+  const dual = useDual(ctx);
   const [what, setWhat] = useState(EXPENSES[0].label);
   const [amount, setAmount] = useState("");
+  const [cur, setCur] = useState<FxCur>("shop");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   async function finish() {
     setBusy(true);
     try {
-      const v = parseMinor(amount || "0", ctx.decimals);
+      const v = dual.toShopMinor(amount || "0", cur);
       const exp = await recordExpense(supabase, ctx, v, what, note);
       const whatEn = EXPENSES.find((x) => x.label === what)?.en ?? what;
       if (exp.replayed) notify("ok", tr("هذا المصروف سُجّل من المحاولة السابقة ولم يتكرر.", "This expense was recorded by the previous attempt; not duplicated."));
@@ -617,8 +628,12 @@ export function ExpenseScreen({ ctx, notify, onDone }: Base & { onDone: () => vo
         ))}
       </div>
       <div className="tile p-4">
-        <label className="mb-1 block text-sm text-[var(--muted)]" htmlFor="exp-amount">{tr("المبلغ", "Amount")} ({ctx.currency})</label>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <label className="block text-sm text-[var(--muted)]" htmlFor="exp-amount">{tr("المبلغ", "Amount")} ({cur === "other" && dual.other ? dual.other : ctx.currency})</label>
+          <FxCurToggle ctx={ctx} dual={dual} cur={cur} onCur={(c) => { setAmount(dual.convertText(amount, cur, c)); setCur(c); }} />
+        </div>
         <input id="exp-amount" className="field num !min-h-14 !text-2xl font-bold" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" />
+        <FxHint ctx={ctx} dual={dual} text={amount} cur={cur} />
         <input className="field mt-2" value={note} onChange={(e) => setNote(e.target.value)} placeholder={tr("ملاحظة (اختياري)", "Note (optional)")} />
         <button onClick={() => void finish()} disabled={busy || !amount.trim()} className="btn btn-primary mt-3 w-full !min-h-12 text-base">{busy ? tr("جارِ الحفظ…", "Saving…") : tr("تسجيل المصروف", "Record expense")}</button>
       </div>
@@ -639,6 +654,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   const [linked, setLinked] = useState<Map<string, LinkedDebt>>(new Map());
   const [open, setOpen] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
+  const [amountCur, setAmountCur] = useState<FxCur>("shop");
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     try {
@@ -657,7 +673,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   async function settle(b: Balance) {
     setBusy(true);
     try {
-      const v = parseMinor(amount || "0", ctx.decimals);
+      const v = dual.toShopMinor(amount || "0", amountCur);
       const ld = b.side === "receivable" ? linked.get(b.contactId) : undefined;
       const paid = ld && ld.due !== null
         ? await receiveLinkedPayment(supabase, ctx, b.contactId, v, ld.due)
@@ -692,7 +708,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
         return (
           <div key={`${b.side}-${b.contactId}`} className="tile">
             <button className="flex w-full items-center gap-3 p-3 text-start" aria-expanded={isOpen}
-              onClick={() => { setOpen(isOpen ? null : b.contactId); setAmount(fmt(ctx, dueOf(b)).replace(/,/g, "")); }}>
+              onClick={() => { setOpen(isOpen ? null : b.contactId); setAmountCur("shop"); setAmount(fmt(ctx, dueOf(b)).replace(/,/g, "")); }}>
               <Initial name={b.name} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">{b.name}</span>
@@ -710,12 +726,13 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
             {isOpen && (
               <div className="space-y-2 border-t border-[var(--line)] p-3">
                 <div className="flex gap-2">
-                  <input className="field num flex-1" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label={tr("المبلغ", "Amount")} />
+                  <input className="field num min-w-0 flex-1" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label={`${tr("المبلغ", "Amount")} (${amountCur === "other" && dual.other ? dual.other : ctx.currency})`} />
+                  <FxCurToggle ctx={ctx} dual={dual} cur={amountCur} onCur={(c) => { setAmount(dual.convertText(amount, amountCur, c)); setAmountCur(c); }} className="self-center" />
                   <button onClick={() => void settle(b)} disabled={busy} className={`btn ${b.side === "receivable" ? "btn-mint" : "btn-pome"}`}>
                     {busy ? "…" : b.side === "receivable" ? tr("قبضت", "Received") : tr("دفعت", "Paid")}
                   </button>
                 </div>
-                <FxHint ctx={ctx} dual={dual} text={amount} cur="shop" className="!mt-0 px-1" />
+                <FxHint ctx={ctx} dual={dual} text={amount} cur={amountCur} className="!mt-0 px-1" />
                 {b.side === "receivable" && linked.get(b.contactId) && (() => {
                   const ld = linked.get(b.contactId)!;
                   const delta = ld.due !== null ? ld.due - ld.book : 0n;

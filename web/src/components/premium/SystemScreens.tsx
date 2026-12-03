@@ -25,10 +25,12 @@ function Row({ icon, tile, title, hint, onClick, end }: { icon: Icon3DName; tile
     : <div className="p-row !px-3 !py-3">{inner}</div>;
 }
 
-export function SettingsScreen({ appearance, setAppearance, lang, setLang, planLine, onSubscription, onStaff, onCodes, onPro, onFx, onSignOut, email, orgName, currency }: {
+export function SettingsScreen({ appearance, setAppearance, lang, setLang, planLine, onSubscription, onStaff, onCodes, onPro, onFx, fxLine, onSignOut, email, orgName, currency }: {
   appearance: Appearance; setAppearance: (a: Appearance) => void; lang: Lang; setLang: (l: Lang) => void;
   planLine: string; onSubscription: () => void; onStaff: (() => void) | null; onCodes: (() => void) | null; onPro: (() => void) | null; onFx: (() => void) | null;
   onSignOut: () => void; email: string; orgName: string; currency: string;
+  /** Current two-currency state, e.g. "SYP + USD · 1$ = 13,000"; empty when off. */
+  fxLine?: string;
 }) {
   const tr = useTr();
   const seg = <T extends string>(value: T, set: (v: T) => void, opts: Array<{ id: T; label: string }>, label: string) => (
@@ -55,12 +57,20 @@ export function SettingsScreen({ appearance, setAppearance, lang, setLang, planL
           end={seg(lang, setLang, [{ id: "ar", label: "العربية" }, { id: "en", label: "English" }], tr("اللغة", "Language"))} />
       </section>
 
+      {onFx && (
+        <section className="p-card p-rise p-rise-2 p-2">
+          <div className="px-3 pb-1 pt-2 text-[12px] font-bold text-[var(--p-muted)]">{tr("العملات", "Currencies")}</div>
+          <Row icon="revenue" tile="green" title={tr("البيع بعملتين", "Two currencies")}
+            hint={fxLine ? `${tr("مفعّل", "On")} · ${fxLine}` : tr(`غير مفعّل · ${currency} فقط. اضغط لإضافة الدولار أو الليرة`, `Off · ${currency} only. Tap to add a second currency`)}
+            onClick={onFx} end={<span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${fxLine ? "bg-[var(--p-green-soft,#E3F7EF)] text-[var(--p-green,#18B879)]" : "bg-[var(--p-surface)] text-[var(--p-muted)]"}`}>{fxLine ? tr("مفعّل", "On") : tr("مغلق", "Off")}</span>} />
+        </section>
+      )}
+
       <section className="p-card p-rise p-rise-3 p-2">
         <div className="px-3 pb-1 pt-2 text-[12px] font-bold text-[var(--p-muted)]">{tr("الحساب والاشتراك", "Account & subscription")}</div>
         <Row icon="subscription" tile="gold" title={tr("الاشتراك والتفعيل", "Subscription & activation")} hint={planLine} onClick={onSubscription} />
         {onStaff && <Row icon="employees" tile="blue" title={tr("الموظفون والصلاحيات", "Staff & roles")} hint={tr("أضف كاشير أو محاسب ببريده", "Add a cashier or accountant by email")} onClick={onStaff} />}
         {onCodes && <Row icon="crown" tile="purple" title={tr("إصدار أكواد للوكلاء", "Issue reseller codes")} hint={tr("لمالك المنصة فقط", "Platform owner only")} onClick={onCodes} />}
-        {onFx && <Row icon="revenue" tile="green" title={tr("سعر صرف الدولار", "Dollar exchange rate")} hint={tr("أدخل الأسعار بالدولار أو بالليرة واعرض السعرين", "Enter prices in USD or local currency and show both")} onClick={onFx} />}
         {onPro && <Row icon="settings" tile="navy" title={tr("الشركة والعملات والإقفال", "Company, currencies & closing")} hint={tr("العملات المفعلة، إقفال الفترة، فحص النظام", "Enabled currencies, period closing, system check")} onClick={onPro} />}
         <Row icon="logout" tile="red" title={tr("تسجيل الخروج", "Sign out")} onClick={onSignOut} />
       </section>

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { fakeScanner, mockBackend } from "./mock";
+import { fakeScanner, mockBackend, ORG } from "./mock";
 
 test("the app opens on the shop's dashboard", async ({ page }) => {
   await mockBackend(page);
@@ -98,4 +98,31 @@ test("errors and confirmations show at the top, on screen, above any sheet", asy
   await expect(alert).toContainText("لم تتم العملية");
   const box = await alert.boundingBox();
   expect(box && box.y >= 0 && box.y < 120).toBeTruthy();
+});
+
+test("two currencies: pay part in dollars and part in pounds; the change and the debt are worked out", async ({ page }) => {
+  const calls = await mockBackend(page);
+  await page.addInitScript((org) => localStorage.setItem(`sama-fx:${org}`, JSON.stringify({ local: "SYP", rate: "13000" })), ORG);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
+  await page.getByRole("tab", { name: "شراء بضاعة" }).click();
+  await page.getByText("مياه معدنية 500 مل").first().click();
+  await page.getByText("متابعة الشراء").click();
+  await page.getByPlaceholder("سعر الشراء").fill("10");
+  // $10.00 total: $5 + 52,000 SYP (= $4) is $1 short; adding 26,000 SYP more leaves $1 change.
+  await page.getByLabel("دفعت للمورد (USD)").fill("5");
+  await page.getByLabel("دفعت للمورد (SYP)").fill("52000");
+  await expect(page.getByText(/ناقص/)).toBeVisible();
+  await page.getByLabel("دفعت للمورد (SYP)").fill("78000");
+  await expect(page.getByText(/الباقي لك/)).toBeVisible();
+  // On credit, 13,000 SYP paid now is recorded as exactly $1.00.
+  await page.getByRole("button", { name: "دَين" }).click();
+  await page.getByLabel("المورد").selectOption("s1");
+  await page.getByLabel("دفعت له الآن (اختياري) (SYP)").fill("13000");
+  await expect(page.getByText(/يبقى ديناً/)).toBeVisible();
+  await page.getByRole("button", { name: "إتمام الشراء" }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
+  expect(calls.find((c) => c.fn === "record_shop_trade")!.args.p_paid_minor).toBe("100");
 });
