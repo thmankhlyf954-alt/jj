@@ -50,6 +50,7 @@ const MESSAGES: Array<[RegExp, string]> = [
   [/unit cost must be omitted for stock decreases|unit cost must be a nonnegative|unit cost is required/i, "تحقق من سعر الشراء."],
   [/active stock-tracked product not found/i, "هذا الصنف لا يُتتبَّع مخزونه. فعّل «تتبع الكمية» أولاً."],
   [/subscription expired/i, "انتهت مدة الاشتراك. اطلب كود التفعيل من الوكيل وأدخله من القائمة، ثم «الاشتراك»."],
+  [/this account already has a shop/i, "هذا البريد لديه محل مسجّل بالفعل. كل بريد إلكتروني يملك محلاً واحداً: ادخل بنفس الحساب على الويب والتطبيق، أو استخدم بريداً آخر لمحل جديد."],
   [/no account uses this email yet/i, "لا يوجد حساب بهذا البريد. اطلب من الموظف أن ينزّل التطبيق وينشئ حساباً أولاً."],
   [/already a member of this organization/i, "هذا الشخص موظف في المحل من قبل."],
   [/member limit of the plan reached/i, "وصلت إلى حد الموظفين في باقتك. فعّل باقة أكبر بكود."],

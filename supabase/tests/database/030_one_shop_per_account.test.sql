@@ -1,0 +1,20 @@
+-- pgTAP: one shop per account; the platform owner is exempt (0068).
+begin;
+create extension if not exists pgtap with schema extensions;
+select no_plan();
+insert into auth.users(id, email) values ('e3100000-0000-0000-0000-000000000001', 'one-030@test.local'), ('e3100000-0000-0000-0000-000000000002', 'owner-030@test.local');
+insert into public.platform_owners(user_id) values ('e3100000-0000-0000-0000-000000000002');
+select set_config('request.jwt.claims', '{"sub":"e3100000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select set_config('request.jwt.claim.sub', 'e3100000-0000-0000-0000-000000000001', true);
+set local role authenticated;
+select lives_ok($$select public.create_organization('First 030', 'USD')$$, 'an account creates its shop');
+select throws_ok($$select public.create_organization('Second 030', 'USD')$$, 'P0001', 'this account already has a shop', 'a second shop is refused');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"e3100000-0000-0000-0000-000000000002","role":"authenticated"}', true);
+select set_config('request.jwt.claim.sub', 'e3100000-0000-0000-0000-000000000002', true);
+set local role authenticated;
+select lives_ok($$select public.create_organization('Owner A 030', 'USD')$$, 'platform owner shop 1');
+select lives_ok($$select public.create_organization('Owner B 030', 'USD')$$, 'platform owner may create more');
+reset role;
+select * from finish();
+rollback;
