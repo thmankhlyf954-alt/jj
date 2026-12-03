@@ -699,7 +699,9 @@ function AuthFrame({ children, lang, setLang }: { children: React.ReactNode; lan
 function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => void; lang: Lang; setLang: (l: Lang) => void }) {
   const tr = useTr();
   const [mode, setMode] = useState<"in" | "up">("in");
-  const [email, setEmail] = useState("");
+  // The last e-mail used on this device is filled in again; the session itself stays signed in until «تسجيل الخروج».
+  const [email, setEmail] = useState(() => { try { return localStorage.getItem("sama-last-email") ?? ""; } catch { return ""; } });
+  const [remember, setRemember] = useState(true);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   // Shown when the account exists but its email is not confirmed yet: lets the user ask again.
@@ -738,7 +740,10 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
     if (!e || password.length < 6) return notify("err", tr("اكتب البريد وكلمة مرور من 6 أحرف على الأقل.", "Enter your email and a password of at least 6 characters."));
     setBusy(true);
     const { data, error } = mode === "in"
-      ? await supabase.auth.signInWithPassword({ email: e, password })
+      ? await supabase.auth.signInWithPassword({ email: e, password }).then((r) => {
+        try { if (!r.error && remember) localStorage.setItem("sama-last-email", e); else if (!remember) localStorage.removeItem("sama-last-email"); } catch { /* storage blocked */ }
+        return r;
+      })
       : await supabase.auth.signUp({ email: e, password, options: { emailRedirectTo: redirectTo() } });
     setBusy(false);
     if (error) {
@@ -775,11 +780,17 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
         </div>
         <label className="block">
           <span className="mb-1 block text-[13px] font-semibold text-[var(--p-muted)]">{tr("البريد الإلكتروني", "Email")}</span>
-          <input className="field !min-h-12" type="email" autoComplete="email" value={email} onChange={(e) => { setEmail(e.target.value); setUnconfirmed(""); }} placeholder="name@example.com" dir="ltr" />
+          <input className="field !min-h-12" type="email" name="email" id="login-email" autoComplete="username email" value={email} onChange={(e) => { setEmail(e.target.value); setUnconfirmed(""); }} placeholder="name@example.com" dir="ltr" />
         </label>
         <label className="block">
           <span className="mb-1 block text-[13px] font-semibold text-[var(--p-muted)]">{tr("كلمة المرور", "Password")}</span>
-          <input className="field !min-h-12" type="password" autoComplete={mode === "in" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" dir="ltr" />
+          <input className="field !min-h-12" type="password" name="password" id="login-password" autoComplete={mode === "in" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" dir="ltr" />
+          {mode === "in" && (
+            <label className="mt-2 flex items-center gap-2 text-[13px] text-[var(--p-muted)]">
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              {tr("تذكّر بريدي على هذا الجهاز (وكلمة المرور تحفظها «جوجل» إن أردت)", "Remember my e-mail on this device (Google can save the password)")}
+            </label>
+          )}
         </label>
         <button type="submit" disabled={busy} className="btn btn-primary w-full !min-h-12 text-base">{busy ? "…" : mode === "in" ? tr("دخول", "Sign in") : tr("إنشاء حساب", "Create account")}</button>
         {unconfirmed && (
