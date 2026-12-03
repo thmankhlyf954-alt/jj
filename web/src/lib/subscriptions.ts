@@ -96,11 +96,11 @@ export async function fetchPayments(sb: SupabaseClient, orgId: string): Promise<
 /* ---------------- مالك المنصة ---------------- */
 export type OwnerShop = {
   orgId: string; name: string; createdAt: string; planCode: string | null; periodEnd: string | null;
-  members: number; entries: number; lastPackage: string | null; lastPaidAt: string | null; paidMinor: bigint;
+  members: number; entries: number; lastPackage: string | null; lastPaidAt: string | null; paidMinor: bigint; ownerEmail: string | null;
 };
 export type SalesSummary = { monthMinor: bigint; yearMinor: bigint; totalMinor: bigint; payments: number; active: number; trial: number; expired: number; expiring7d: number; codesUnused: number };
 
-export async function ownerPackages(sb: SupabaseClient): Promise<{ packages: Package[]; plans: PlanLimit[]; whatsapp: string | null; note: string | null }> {
+export async function ownerPackages(sb: SupabaseClient): Promise<{ packages: Package[]; plans: PlanLimit[]; whatsapp: string | null; note: string | null; trialDays: number; ownerEmails: string[] }> {
   const { data, error } = await sb.rpc("owner_list_packages");
   if (error) fail("تعذر تحميل الباقات", error.message);
   const d = (data ?? {}) as Raw;
@@ -108,7 +108,14 @@ export async function ownerPackages(sb: SupabaseClient): Promise<{ packages: Pac
     packages: ((d.packages as Raw[]) ?? []).map(toPackage),
     plans: ((d.plans as Raw[]) ?? []).map((p) => ({ code: String(p.code), name: String(p.name), maxBranches: Number(p.max_branches), maxMembers: Number(p.max_members) })),
     whatsapp: str(d.whatsapp), note: str(d.note),
+    trialDays: Number(d.trial_days ?? 3), ownerEmails: Array.isArray(d.owner_emails) ? (d.owner_emails as unknown[]).map(String) : [],
   };
+}
+
+export async function ownerSetTrialDays(sb: SupabaseClient, days: number): Promise<void> {
+  if (!Number.isInteger(days) || days < 1 || days > 90) fail("مدة التجربة من 1 إلى 90 يوماً");
+  const { error } = await sb.rpc("owner_set_trial_days", { p_days: days });
+  if (error) fail("لم تُحفظ مدة التجربة", error.message);
 }
 
 export async function ownerSavePackage(sb: SupabaseClient, p: Package): Promise<void> {
@@ -138,7 +145,7 @@ export async function ownerShops(sb: SupabaseClient): Promise<OwnerShop[]> {
   return ((data ?? []) as Raw[]).map((r) => ({
     orgId: String(r.org_id), name: String(r.org_name ?? ""), createdAt: String(r.created_at), planCode: str(r.plan_code),
     periodEnd: str(r.period_end), members: Number(r.members ?? 0), entries: Number(r.entries ?? 0),
-    lastPackage: str(r.last_package), lastPaidAt: str(r.last_paid_at), paidMinor: BigInt(String(r.paid_minor ?? "0")),
+    lastPackage: str(r.last_package), lastPaidAt: str(r.last_paid_at), paidMinor: BigInt(String(r.paid_minor ?? "0")), ownerEmail: str(r.owner_email),
   }));
 }
 

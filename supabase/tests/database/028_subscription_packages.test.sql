@@ -57,7 +57,7 @@ select is((select p->>'price_minor' from jsonb_array_elements(public.get_subscri
 -- Redeeming a package code extends by its months and logs the price fixed at issue time.
 select diag(public.redeem_activation_code(current_setting('test.org')::uuid, split_part(current_setting('test.codes'), ',', 1))::text);
 select ok((select period_end from public.subscriptions where org_id = current_setting('test.org')::uuid)
-          between now() + interval '6 months' + interval '13 days' and now() + interval '6 months' + interval '15 days',
+          between now() + interval '6 months' + interval '2 days' and now() + interval '6 months' + interval '4 days',
   'a 6-month code adds 6 months on top of the trial');
 select is((select string_agg(package_code || ':' || price_minor || ':' || source, ',') from public.subscription_payments), 'half_year:1000:code',
   'the shop owner sees its payment history');
