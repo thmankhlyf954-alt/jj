@@ -2,7 +2,9 @@
 // Premium dashboard: real figures only. Period KPIs and charts come from lib/dashboard.ts (read-only);
 // "today" figures come from the existing loadToday (same numbers the old Today screen showed).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Clock3, RefreshCw } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Clock3, HandCoins, RefreshCw, Store, TrendingUp, Wallet } from "lucide-react";
+import { useFx } from "./fx";
+import { formatRate, otherCurrency } from "@/lib/fx";
 import { supabase } from "@/lib/supabase";
 import { formatMinor } from "@/lib/money";
 import { clock, qtyText } from "@/lib/share";
@@ -151,6 +153,11 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
   const Chevron = lang === "ar" ? ChevronLeft : ChevronRight;
   const visibleSections = SECTIONS.filter((s) => !s.full || fullAccess);
   const profitToday = today?.profit ?? null;
+  const { fx } = useFx(ctx.orgId);
+  let fxLine = "";
+  if (fx && otherCurrency(ctx.currency, fx)) {
+    try { fxLine = `1$ = ${formatRate(fx.rate)}`; } catch { fxLine = `1$ = ${fx.rate}`; }
+  }
 
   return (
     <div className="space-y-5">
@@ -158,18 +165,31 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
       <section className="space-y-4 lg:hidden">
         <div className="p-welcome p-rise">
           <div className="relative z-[1]">
-            <div className="text-[13px] font-medium text-white/80">{greeting(tr)}{userName ? `، ${userName.split(/[@._\s]/)[0]}` : ""}</div>
-            <h1 className="mt-1 line-clamp-2 text-[32px] font-extrabold leading-[1.15] tracking-tight">{ctx.orgName}</h1>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/20 ring-1 ring-white/30 backdrop-blur"><Store className="h-6 w-6" /></span>
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-medium text-white/80">{greeting(tr)}</div>
+                  <h1 className="truncate text-[26px] font-extrabold leading-tight tracking-tight">{ctx.orgName}</h1>
+                </div>
+              </div>
+              {fxLine && (
+                <span className="shrink-0 rounded-2xl bg-white px-3 py-1.5 text-center text-[#1E3A8A] shadow-lg" title={tr("سعر الصرف", "Exchange rate")}>
+                  <span className="block text-[10px] font-bold opacity-70">{tr("سعر الصرف", "Exchange rate")}</span>
+                  <span className="num block text-[15px] font-extrabold" dir="ltr">{fxLine}</span>
+                </span>
+              )}
+            </div>
             <div className="mt-4 grid grid-cols-3 gap-2">
               {[
-                { ar: "مبيعات اليوم", en: "Sales today", v: today?.salesToday, sub: today ? tr(`${today.salesCount} فاتورة`, `${today.salesCount} invoices`) : "", cur: false },
-                { ar: "في الصندوق", en: "Cash", v: today?.cash, sub: ctx.currency, cur: true },
-                { ar: "لي عند الناس", en: "Owed to me", v: today?.owedToMe, sub: ctx.currency, cur: true },
+                { ar: "مبيعات اليوم", en: "Sales today", v: today?.salesToday, sub: today ? tr(`${today.salesCount} فاتورة`, `${today.salesCount} invoices`) : ctx.currency, icon: <TrendingUp className="h-4 w-4" /> },
+                { ar: "في الصندوق", en: "Cash", v: today?.cash, sub: ctx.currency, icon: <Wallet className="h-4 w-4" /> },
+                { ar: "لي عند الناس", en: "Owed to me", v: today?.owedToMe, sub: ctx.currency, icon: <HandCoins className="h-4 w-4" /> },
               ].map((k) => (
-                <div key={k.ar} className="min-w-0 rounded-2xl bg-white/12 px-2.5 py-2 ring-1 ring-white/15">
-                  <div className="truncate text-[11px] text-white/75">{tr(k.ar, k.en)}</div>
-                  <div className="num truncate text-[17px] font-extrabold" dir="ltr">{k.v === undefined || k.v === null ? (todayBusy ? "…" : "—") : formatMinor(k.v, ctx.decimals)}</div>
-                  <div className={k.cur ? "cur-code truncate text-[13px] font-bold text-white/90" : "truncate text-[10.5px] text-white/65"}>{k.sub}</div>
+                <div key={k.ar} className="min-w-0 rounded-2xl bg-white/15 px-2.5 py-2.5 shadow-inner ring-1 ring-white/25 backdrop-blur">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/85"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/20">{k.icon}</span><span className="truncate">{tr(k.ar, k.en)}</span></div>
+                  <div className="num mt-1.5 truncate text-[19px] font-extrabold" dir="ltr">{k.v === undefined || k.v === null ? (todayBusy ? "…" : "—") : formatMinor(k.v, ctx.decimals)}</div>
+                  <div className="truncate text-[10.5px] font-bold text-white/70">{k.sub}</div>
                 </div>
               ))}
             </div>
