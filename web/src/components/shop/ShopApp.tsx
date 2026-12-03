@@ -16,7 +16,8 @@ import { installErrorReporting } from "@/lib/error-report";
 import { isNative, openExternal } from "@/lib/native-share";
 import { createShop, loadContext, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { parseMinor } from "@/lib/money";
-import { canManage, CodesSheet, StaffSheet, SubscriptionSheet, subscriptionLine } from "./ShopAdmin";
+import { canManage, StaffSheet, subscriptionLine } from "./ShopAdmin";
+import { PlatformScreen, SubscriptionSheet } from "./Subscriptions";
 import { ScanSell } from "./ScanSell";
 import { ReturnSheet, canReturn } from "./ReturnSheet";
 import { OutboxBar } from "./OutboxBar";
@@ -501,7 +502,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         <span className="min-w-0 flex-1"><span className="block">{tr("الاشتراك", "Subscription")}</span><span className={`block truncate text-xs font-medium ${sub?.kind === "expired" ? "text-[var(--p-red)]" : "text-[var(--p-muted)]"}`}>{planLine}</span></span>
       </MenuButton>
       {manager && <MenuButton icon={<Icon3D name="employees" size={26} />} onClick={() => { close(); setSheet("staff"); }}>{tr("الموظفون", "Staff")}</MenuButton>}
-      {ctx.isPlatformOwner && <MenuButton icon={<KeyRound className="h-5 w-5 text-[var(--p-gold)]" />} onClick={() => { close(); setSheet("codes"); }}>{tr("إصدار أكواد للوكلاء", "Issue reseller codes")}</MenuButton>}
+      {ctx.isPlatformOwner && <MenuButton icon={<KeyRound className="h-5 w-5 text-[var(--p-gold)]" />} onClick={() => { close(); go("owner"); }}>{tr("إدارة الاشتراكات", "Manage subscriptions")}</MenuButton>}
       {(ctx.branches?.length ?? 0) > 1 && (
         <div className="my-1 border-y border-[var(--p-line)] py-1">
           <div className="px-3 py-1 text-[12px] font-bold text-[var(--p-muted)]">{tr("تبديل الفرع", "Switch branch")}</div>
@@ -596,9 +597,10 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {tab === "debts" && <DebtsScreen ctx={ctx} notify={notify} onDone={changed} onStatement={(b) => setStatement({ id: b.contactId, name: b.name, phone: b.phone, side: b.side })} />}
               {tab === "contacts" && <ContactsScreen ctx={ctx} notify={notify} onDone={changed} />}
               {tab === "settings" && <SettingsScreen appearance={appearance} setAppearance={setAppearance} lang={lang} setLang={setLang} planLine={planLine}
-                onSubscription={() => setSheet("subscription")} onStaff={manager ? () => setSheet("staff") : null} onCodes={ctx.isPlatformOwner ? () => setSheet("codes") : null}
+                onSubscription={() => setSheet("subscription")} onStaff={manager ? () => setSheet("staff") : null} onCodes={ctx.isPlatformOwner ? () => go("owner") : null}
                 onPro={fullAccess ? () => go("company") : null} onFx={fullAccess ? () => setFxOpen(true) : null} fxLine={fxLine} onDoctor={() => setDoctorOpen(true)} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
               {tab === "help" && <HelpScreen />}
+              {tab === "owner" && ctx.isPlatformOwner && <PlatformScreen notify={notify} />}
               {tab === "invoices" && (
                 <div className="p-seg mb-4" role="group" aria-label={tr("نوع الفواتير", "Invoice type")}>
                   <button type="button" aria-pressed={invoiceKind === "sales"} onClick={() => setInvoiceKind("sales")}>{tr("فواتير المبيعات", "Sales invoices")}</button>
@@ -633,7 +635,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             <MenuButton icon={<Icon3D name="subscription" size={26} />} onClick={() => setSheet("subscription")}>
               <span className="min-w-0 flex-1"><span className="block">{tr("الاشتراك", "Subscription")}</span><span className="block truncate text-xs font-medium text-[var(--p-muted)]">{planLine}</span></span>
             </MenuButton>
-            {ctx.isPlatformOwner && <MenuButton icon={<KeyRound className="h-5 w-5 text-[var(--p-gold)]" />} onClick={() => setSheet("codes")}>{tr("إصدار أكواد للوكلاء", "Issue reseller codes")}</MenuButton>}
+            {ctx.isPlatformOwner && <MenuButton icon={<KeyRound className="h-5 w-5 text-[var(--p-gold)]" />} onClick={() => go("owner")}>{tr("إدارة الاشتراكات", "Manage subscriptions")}</MenuButton>}
             <MenuButton icon={<LogOut className="h-5 w-5" />} danger onClick={() => { setSheet(null); signOut(); }}>{tr("تسجيل الخروج", "Sign out")}</MenuButton>
           </>
         } />
@@ -641,7 +643,6 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       {sheet === "subscription" && <SubscriptionSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} onChanged={() => void refresh()} />}
       {sheet === "staff" && <StaffSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} />}
       {sheet === "till" && <TillSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} onDone={changed} />}
-      {sheet === "codes" && <CodesSheet notify={notify} onClose={() => setSheet(null)} />}
       {statement && <StatementSheet ctx={ctx} notify={notify} contact={statement} onClose={() => setStatement(null)} version={statementVersion}
         onReturn={canReturn(ctx) && statement.side === "receivable" ? setReturning : undefined} />}
       {fxOpen && <FxEditor ctx={ctx} onClose={() => setFxOpen(false)} />}
