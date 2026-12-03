@@ -144,3 +144,24 @@ test("repair the app: checks every part, fixes a damaged saved copy, keeps offli
   await expect(page.getByText(/نسخة تالفة/)).toBeVisible();
   expect(await page.evaluate((org) => localStorage.getItem(`sama-cache:customers:${org}:EUR`), ORG)).toBeNull();
 });
+
+test("subscription plans: $3 monthly, $10 for 6 months, $17 yearly; subscribe opens WhatsApp with the plan", async ({ page }) => {
+  await mockBackend(page);
+  await page.addInitScript(() => { (window as unknown as { __opened: string[] }).__opened = []; window.open = ((u: string) => { (window as unknown as { __opened: string[] }).__opened.push(String(u)); return null; }) as typeof window.open; });
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("الإعدادات", { exact: true }).click();
+  await page.getByText("الاشتراك والباقات").first().click();
+  await expect(page.getByText("$17", { exact: true })).toBeVisible();
+  await expect(page.getByText("$10", { exact: true })).toBeVisible();
+  await expect(page.getByText("$3", { exact: true })).toBeVisible();
+  await expect(page.getByText("وفّر 53%")).toBeVisible();
+  await expect(page.getByText("وفّر 44%")).toBeVisible();
+  // The yearly plan is preselected as the best value; pick 6 months and subscribe.
+  await page.getByRole("button", { name: /6 أشهر/ }).click();
+  await page.getByRole("button", { name: /اشترك في 6 أشهر/ }).click();
+  const opened = await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened);
+  expect(opened.join(" ")).toContain("wa.me/963944000000");
+  expect(decodeURIComponent(opened.join(" "))).toContain("6 أشهر ($10)");
+});

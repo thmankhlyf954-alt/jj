@@ -40,6 +40,12 @@ export async function mockBackend(page: Page): Promise<Calls> {
       const fn = url.pathname.split("/").pop() ?? "";
       calls.push({ fn, args: JSON.parse(req.postData() || "{}") });
       if (fn === "record_shop_trade") return route.fulfill({ json: { invoice_id: `inv-${calls.length}`, number: "S2026-000009", replayed: false } });
+      if (fn === "get_subscription_offer") return route.fulfill({ json: {
+        whatsapp: "+963944000000", note: null,
+        packages: [["monthly", "شهري", 1, "300"], ["half_year", "6 أشهر", 6, "1000"], ["yearly", "سنوي", 12, "1700"]].map(([code, name, months, price]) => ({
+          code, name_ar: name, name_en: code, plan_code: "shop", months, price_minor: price, currency: "USD", badge_ar: null, badge_en: null, max_branches: 3, max_members: 10,
+        })),
+      } });
       return route.fulfill({ json: null });
     }
     const single = (req.headers()["accept"] ?? "").includes("vnd.pgrst.object");

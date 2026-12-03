@@ -24,7 +24,7 @@ export type Tab =
 /** Screens a cashier may open. Purchases, stock, expenses, contacts and accounting stay with owner/admin/accountant. */
 export const CASHIER_TABS: readonly Tab[] = ["home", "sell", "debts", "settings", "help"];
 
-export const PRO_TABS: readonly Tab[] = ["invoices", "accounting", "cash", "reports", "warehouse", "partners", "branches", "ai", "company", "owner"];
+export const PRO_TABS: readonly Tab[] = ["invoices", "accounting", "cash", "reports", "warehouse", "partners", "branches", "ai", "company"];
 
 export function isProTab(tab: Tab): boolean {
   return PRO_TABS.includes(tab);
