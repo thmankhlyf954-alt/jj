@@ -2,7 +2,8 @@
 // كشف حساب: every posted sale (customer) or purchase (supplier) of one contact, item by item,
 // with the ledger's payments and running balance. Printable (80 mm) and shareable as text.
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { FileText, Printer, RotateCcw, Search, Share2 } from "lucide-react";
+import { FileText, Image as ImageIcon, Printer, RotateCcw, Search, Share2 } from "lucide-react";
+import { shareNodeAsImage } from "@/lib/share-image";
 import { supabase } from "@/lib/supabase";
 import { formatMinor } from "@/lib/money";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
@@ -73,6 +74,16 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
   const tr = useTr();
   const lang = useLang();
   const [data, setData] = useState<Statement | null>(null);
+  const paperRef = useRef<HTMLDivElement>(null);
+  const [imgBusy, setImgBusy] = useState(false);
+  async function sendImage() {
+    if (!paperRef.current) return;
+    setImgBusy(true);
+    try {
+      await shareNodeAsImage(paperRef.current, `${tr("كشف", "statement")}-${contact.name}.png`, tr(`كشف حساب ${contact.name}`, `Statement ${contact.name}`));
+    } catch (e) { notify("err", tr("تعذر تجهيز الصورة: ", "Could not prepare the picture: ") + (e instanceof Error ? e.message : String(e))); }
+    setImgBusy(false);
+  }
   const [failed, setFailed] = useState(false);
   const [period, setPeriod] = useState<StatementPeriod>("all");
   const [query, setQuery] = useState("");
@@ -164,7 +175,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
             </label>
           </div>
 
-          <div className="paper print-area stmt-print mx-1 mb-6 px-4 pb-6 pt-5">
+          <div ref={paperRef} className="paper print-area stmt-print mx-1 mb-6 px-4 pb-6 pt-5">
             {/* Header */}
             <div className="text-center">
               <div className="text-xl font-bold">{ctx.orgName}</div>
@@ -377,16 +388,19 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
             <p className="mt-4 text-center text-sm" style={{ color: MUTED }}>{tr("شكراً لتعاملكم", "Thank you for your business")}</p>
           </div>
 
-          {/* Actions */}
+          {/* Actions: the statement goes to the customer as a picture first, text stays as a fallback. */}
+          <button type="button" disabled={imgBusy} className="btn mb-2 w-full !min-h-14 !bg-[#25D366] text-base font-bold !text-white" onClick={() => void sendImage()}>
+            <ImageIcon className="h-5 w-5" />{imgBusy ? tr("جارِ تجهيز الصورة…", "Preparing the picture…") : tr("إرسال الكشف كصورة (واتساب)", "Send as a picture (WhatsApp)")}
+          </button>
           <div className={`grid gap-2 ${["grid-cols-1", "grid-cols-2", "grid-cols-3"][(isNative() ? 0 : 1) + (phone ? 1 : 0)]}`}>
             {!isNative() && (
               <button type="button" className="btn btn-soft" onClick={() => window.print()}><Printer className="h-4 w-4" />{tr("طباعة", "Print")}</button>
             )}
             <button type="button" className="btn btn-primary" onClick={() => void shareText(tr("كشف حساب", "Statement"), text()).catch((e: unknown) => notify("err", e instanceof Error ? e.message : tr("حدث خطأ", "Something went wrong")))}>
-              <Share2 className="h-4 w-4" />{tr("مشاركة", "Share")}
+              <Share2 className="h-4 w-4" />{tr("مشاركة نصاً", "Share text")}
             </button>
             {phone && (
-              <button type="button" className="btn btn-mint" onClick={() => openExternal(whatsappLink(phone, text()))}><WhatsAppIcon />{tr("واتساب", "WhatsApp")}</button>
+              <button type="button" className="btn btn-mint" onClick={() => openExternal(whatsappLink(phone, text()))}><WhatsAppIcon />{tr("واتساب نصاً", "WhatsApp text")}</button>
             )}
           </div>
           {isNative() && <p className="mt-3 text-center text-xs leading-5" style={{ color: MUTED }}>{tr("للطباعة على طابعة حرارية: «مشاركة» ثم اختر تطبيق الطابعة.", "To print on a thermal printer: tap “Share”, then choose the printer app.")}</p>}
