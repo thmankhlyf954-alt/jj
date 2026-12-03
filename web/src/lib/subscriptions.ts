@@ -49,7 +49,8 @@ export function bestValue(all: Package[]): string | null {
 
 /** wa.me link with a ready message; null without a usable number. */
 export function whatsappLink(phone: string | null, text: string): string | null {
-  const digits = (phone ?? "").replace(/[^\d]/g, "");
+  // wa.me wants the international number without + or the 00 prefix.
+  const digits = (phone ?? "").replace(/[^\d]/g, "").replace(/^00/, "");
   if (digits.length < 6) return null;
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
@@ -119,7 +120,9 @@ export async function ownerSavePackage(sb: SupabaseClient, p: Package): Promise<
 }
 
 export async function ownerSetSupport(sb: SupabaseClient, whatsapp: string, note: string): Promise<void> {
-  const { error } = await sb.rpc("owner_set_support", { p_whatsapp: whatsapp, p_note: note });
+  const t = whatsapp.trim().replace(/[\s\-()]/g, "");
+  const clean = t.startsWith("00") ? `+${t.slice(2)}` : t;
+  const { error } = await sb.rpc("owner_set_support", { p_whatsapp: clean, p_note: note });
   if (error) fail("لم يُحفظ رقم التواصل", error.message);
 }
 

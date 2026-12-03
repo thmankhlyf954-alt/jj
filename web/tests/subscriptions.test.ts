@@ -25,6 +25,8 @@ test("prices are typed in dollars and stored in cents exactly", () => {
 test("WhatsApp link and shop status", () => {
   assert.equal(whatsappLink("+963 944-123", "مرحبا"), "https://wa.me/963944123?text=%D9%85%D8%B1%D8%AD%D8%A8%D8%A7");
   assert.equal(whatsappLink(null, "x"), null);
+  assert.equal(whatsappLink("00963935920224", "x"), "https://wa.me/963935920224?text=x");
+  assert.equal(whatsappLink("+963935920224", "x"), "https://wa.me/963935920224?text=x");
   const now = Date.parse("2026-12-03T00:00:00Z");
   assert.equal(shopStatus({ planCode: "shop", periodEnd: null }, now), "unlimited");
   assert.equal(shopStatus({ planCode: "shop", periodEnd: "2026-12-01T00:00:00Z" }, now), "expired");
