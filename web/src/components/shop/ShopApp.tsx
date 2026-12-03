@@ -22,6 +22,7 @@ import { ReturnSheet, canReturn } from "./ReturnSheet";
 import { OutboxBar } from "./OutboxBar";
 import { outboxKey, readOutbox, writeOutbox, type OutboxSale } from "@/lib/outbox";
 import { TillSheet, canCloseTill } from "./TillSheet";
+import { DoctorSheet } from "./DoctorSheet";
 import { FxEditor, useFx } from "@/components/premium/fx";
 import { formatRate, otherCurrency } from "@/lib/fx";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } from "./ShopScreens";
@@ -172,6 +173,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [receipt, setReceipt] = useState<{ data: Receipt; fresh: boolean } | null>(null);
   const [statement, setStatement] = useState<{ id: string; name: string; phone: string | null; side: "receivable" | "payable" } | null>(null);
   const [fxOpen, setFxOpen] = useState(false);
+  const [doctorOpen, setDoctorOpen] = useState(false);
   const { fx: fxSetting } = useFx(ctx?.orgId ?? "");
   const fxOther = ctx ? otherCurrency(ctx.currency, fxSetting) : null;
   let fxLine = "";
@@ -595,7 +597,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {tab === "contacts" && <ContactsScreen ctx={ctx} notify={notify} onDone={changed} />}
               {tab === "settings" && <SettingsScreen appearance={appearance} setAppearance={setAppearance} lang={lang} setLang={setLang} planLine={planLine}
                 onSubscription={() => setSheet("subscription")} onStaff={manager ? () => setSheet("staff") : null} onCodes={ctx.isPlatformOwner ? () => setSheet("codes") : null}
-                onPro={fullAccess ? () => go("company") : null} onFx={fullAccess ? () => setFxOpen(true) : null} fxLine={fxLine} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
+                onPro={fullAccess ? () => go("company") : null} onFx={fullAccess ? () => setFxOpen(true) : null} fxLine={fxLine} onDoctor={() => setDoctorOpen(true)} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
               {tab === "help" && <HelpScreen />}
               {tab === "invoices" && (
                 <div className="p-seg mb-4" role="group" aria-label={tr("نوع الفواتير", "Invoice type")}>
@@ -643,6 +645,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       {statement && <StatementSheet ctx={ctx} notify={notify} contact={statement} onClose={() => setStatement(null)} version={statementVersion}
         onReturn={canReturn(ctx) && statement.side === "receivable" ? setReturning : undefined} />}
       {fxOpen && <FxEditor ctx={ctx} onClose={() => setFxOpen(false)} />}
+      {doctorOpen && <DoctorSheet ctx={ctx} notify={notify} onClose={() => setDoctorOpen(false)} onRepaired={changed} />}
       {receipt && <ReceiptView ctx={ctx} notify={notify} receipt={receipt.data} fresh={receipt.fresh} onClose={() => setReceipt(null)}
         onReturn={canReturn(ctx) ? () => setReturning(receipt.data.id) : undefined} />}
       {returning && <ReturnSheet ctx={ctx} notify={notify} invoiceId={returning} onClose={() => setReturning(null)}

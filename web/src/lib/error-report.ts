@@ -8,6 +8,10 @@ type Send = (r: ErrorReport) => PromiseLike<unknown>;
 
 const MAX_PER_SESSION = 10;
 
+/** Unexpected errors of this session, newest last, for «إصلاح التطبيق» to show on screen. */
+const recent: ErrorReport[] = [];
+export function recentErrors(): readonly ErrorReport[] { return recent; }
+
 /** What is worth reporting, trimmed; null for noise (network, browser extensions, empty). */
 export function toReport(err: unknown, path: string, build: string | null): ErrorReport | null {
   const e = err instanceof Error ? err : null;
@@ -30,6 +34,7 @@ export function installErrorReporting(send: Send, build: string | null, win: Win
     const r = toReport(err, win.location.pathname, build);
     if (!r || seen.has(r.message)) return;
     seen.add(r.message);
+    recent.push(r);
     try { void Promise.resolve(send(r)).catch(() => undefined); } catch { /* never throw from the reporter */ }
   };
   const onError = (ev: ErrorEvent) => report(ev.error ?? ev.message);
