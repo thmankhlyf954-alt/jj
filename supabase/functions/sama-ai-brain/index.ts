@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { bearerToken, cleanJson, geminiText, parseRequest, quotaAllowed } from "./helpers.ts";
+import { bearerToken, cleanJson, geminiText, modeInput, parseRequest, quotaAllowed } from "./helpers.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -29,6 +29,8 @@ async function callGeminiSafe(apiKey: string, payload: Record<string, unknown>) 
         "x-goog-api-key": apiKey,
       },
       body: JSON.stringify(payload),
+      // A stuck model call must not hold the shop's request (and its reserved quota) forever.
+      signal: AbortSignal.timeout(25_000),
     });
 
     if (res.status === 404) {
@@ -67,6 +69,9 @@ Deno.serve(async (req) => {
     const parsed = parseRequest(body);
     if (!parsed) return jsonRes({ error: "Invalid org_id or mode" }, 400);
     const { orgId, mode } = parsed;
+    // Bad input is refused before the quota is used.
+    const input = modeInput(mode, body as Record<string, unknown>);
+    if (!input.ok) return jsonRes({ error: input.error }, 400);
 
     const sb = createClient(supabaseUrl, supabaseAnon, {
       global: { headers: { Authorization: `Bearer ${token}` } },
@@ -91,41 +96,40 @@ Deno.serve(async (req) => {
     }
     const quota = qRes.data as Record<string, unknown>;
 
-    // 2. جلب بيانات الشركة الحية (عبر get_ai_org_context أو مباشرةً عبر RLS عند الحاجة)
-    let ctx: Record<string, unknown> | null = null;
-    const cRes = await sb.rpc("get_ai_org_context", { p_org: orgId });
-    if (!cRes.error && cRes.data) {
-      ctx = cRes.data as Record<string, unknown>;
-    } else {
-      const [orgR, curR, prR, ctR, invR, balR] = await Promise.all([
-        sb.from("organizations").select("id,name,base_currency").eq("id", orgId).maybeSingle(),
-        sb.from("currencies").select("code,decimals"),
-        sb.from("products").select("id,sku,name,currency,price_minor,cost_minor,track_stock").eq("org_id", orgId).limit(60),
-        sb.from("contacts").select("id,name,kind,currency,balance_minor,due_date").eq("org_id", orgId).order("balance_minor", { ascending: false }).limit(50),
-        sb.from("invoices").select("kind,status,currency,total_minor,paid_minor,issue_date,party_name").eq("org_id", orgId).order("created_at", { ascending: false }).limit(40),
-        sb.from("v_account_balances").select("code,name,type,currency,debit,credit").eq("org_id", orgId).limit(100),
-      ]);
-      if (orgR.error || !orgR.data) {
-        return jsonRes({ error: `Org access denied: ${orgR.error?.message ?? cRes.error?.message ?? "forbidden"}` }, 403);
-      }
-      ctx = {
-        org_name: orgR.data.name,
-        base_currency: orgR.data.base_currency,
-        today: new Date().toISOString().slice(0, 10),
-        currencies: curR.data ?? [],
-        products: prR.data ?? [],
-        contacts: ctR.data ?? [],
-        recent_invoices: invR.data ?? [],
-        account_balances: balR.data ?? [],
-      };
+    // 2. بيانات الشركة الحية عبر RLS بصلاحيات المستخدم نفسه. أي خطأ يوقف الطلب بدل إرسال سياق ناقص.
+    const [orgR, curR, prR, ctR, invR, balR, accR] = await Promise.all([
+      sb.from("organizations").select("id,name,base_currency").eq("id", orgId).maybeSingle(),
+      sb.from("currencies").select("code,decimals"),
+      sb.from("products").select("id,sku,name,currency,price_minor,cost_minor,track_stock").eq("org_id", orgId).limit(60),
+      sb.from("v_contact_balances").select("contact_id,name,kind,account_side,currency,balance_minor").eq("org_id", orgId).not("balance_minor", "is", null).limit(80),
+      sb.from("invoices").select("kind,status,currency,total_minor,paid_minor,issue_date,party_name").eq("org_id", orgId).order("created_at", { ascending: false }).limit(40),
+      sb.from("v_account_balances").select("account_id,currency,debit,credit").eq("org_id", orgId).limit(200),
+      sb.from("accounts").select("id,code,name,type").eq("org_id", orgId).limit(200),
+    ]);
+    if (orgR.error || !orgR.data) {
+      return jsonRes({ error: `Org access denied: ${orgR.error?.message ?? "forbidden"}` }, 403);
     }
+    const failed = [curR, prR, ctR, invR, balR, accR].find((r) => r.error);
+    if (failed?.error) return jsonRes({ error: `Could not read shop data: ${failed.error.message}` }, 503);
+    const ctx: Record<string, unknown> = {
+      org_name: orgR.data.name,
+      base_currency: orgR.data.base_currency,
+      today: new Date().toISOString().slice(0, 10),
+      currencies: curR.data ?? [],
+      products: prR.data ?? [],
+      contact_balances: ctR.data ?? [],
+      recent_invoices: invR.data ?? [],
+      account_balances: (balR.data ?? []).map((b) => {
+        const a = (accR.data ?? []).find((x) => x.id === b.account_id);
+        return { code: a?.code, name: a?.name, type: a?.type, currency: b.currency, debit: b.debit, credit: b.credit };
+      }),
+    };
 
     const ctxCompact = JSON.stringify(ctx);
 
     // === الوضع 1: الأوامر الصوتية والنصية ===
     if (mode === "command") {
-      const inputText = String(body?.text ?? "").trim();
-      if (!inputText) return jsonRes({ error: "Empty command text" }, 400);
+      const inputText = input.text ?? "";
 
       const schema = {
         type: "OBJECT",
@@ -169,11 +173,7 @@ Deno.serve(async (req) => {
 
     // === الوضع 2: قراءة الفواتير بالكاميرا (OCR) ===
     if (mode === "ocr") {
-      const imgB64 = String(body?.image_base64 ?? "").trim();
-      const mimeType = String(body?.mime_type ?? "image/jpeg").trim();
-      if (!imgB64 || imgB64.length > 5_500_000) {
-        return jsonRes({ error: "Invalid or too large image (max 4MB)" }, 400);
-      }
+      const { data: imgB64, mimeType } = input.image!;
 
       const schema = {
         type: "OBJECT",
@@ -225,8 +225,7 @@ Deno.serve(async (req) => {
     }
 
     // === الوضع 3: المستشار المالي التنفيذي (AI CFO) ===
-    const question = String(body?.question ?? "").trim();
-    if (!question) return jsonRes({ error: "Empty question" }, 400);
+    const question = input.text ?? "";
 
     const { text, model } = await callGeminiSafe(geminiKey, {
       systemInstruction: {
@@ -246,6 +245,7 @@ Deno.serve(async (req) => {
 
     return jsonRes({ ok: true, mode, model, quota, reply: text });
   } catch (err) {
-    return jsonRes({ error: err instanceof Error ? err.message : "Internal AI error" }, 500);
+    const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+    return jsonRes({ error: timedOut ? "The AI took too long; try again" : err instanceof Error ? err.message : "Internal AI error" }, timedOut ? 504 : 500);
   }
 });

@@ -37,3 +37,15 @@ test("model answers: fences stripped, thoughts excluded, empty when malformed", 
   assert.equal(geminiText({}), "");
   assert.equal(geminiText({ candidates: [{ content: { parts: "oops" } }] }), "");
 });
+
+test("mode input is checked before any quota is used", async () => {
+  const { modeInput, MAX_TEXT } = await import("../supabase/functions/sama-ai-brain/helpers.ts");
+  assert.deepEqual(modeInput("command", { text: "  بعت 3 مياه  " }), { ok: true, text: "بعت 3 مياه" });
+  assert.equal(modeInput("command", { text: "" }).ok, false);
+  assert.equal(modeInput("cfo", { question: "x".repeat(MAX_TEXT + 1) }).ok, false);
+  assert.equal(modeInput("cfo", { text: "wrong field" }).ok, false);
+  assert.equal(modeInput("ocr", { image_base64: "aGVsbG8=", mime_type: "image/png" }).ok, true);
+  assert.equal(modeInput("ocr", { image_base64: "aGVsbG8=", mime_type: "application/pdf" }).ok, false);
+  assert.equal(modeInput("ocr", { image_base64: "<script>", mime_type: "image/png" }).ok, false);
+  assert.equal(modeInput("ocr", { image_base64: "a".repeat(5_500_001) }).ok, false);
+});

@@ -42,3 +42,29 @@ export function geminiText(data: unknown): string {
     .join("")
     .trim();
 }
+
+export const MAX_TEXT = 2000;
+export const MAX_IMAGE_B64 = 5_500_000; // ~4 MB image
+export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+
+/**
+ * The mode's input, checked before any quota is used: command → text, cfo → question,
+ * ocr → image (allowed type, size). Returns an error message or the cleaned input.
+ */
+export function modeInput(mode: Mode, body: Record<string, unknown>):
+  { ok: true; text?: string; image?: { data: string; mimeType: string } } | { ok: false; error: string } {
+  if (mode === "ocr") {
+    const data = typeof body.image_base64 === "string" ? body.image_base64.trim() : "";
+    const mimeType = typeof body.mime_type === "string" ? body.mime_type.trim().toLowerCase() : "image/jpeg";
+    if (!data) return { ok: false, error: "Empty image" };
+    if (data.length > MAX_IMAGE_B64) return { ok: false, error: "Image too large (max 4MB)" };
+    if (!/^[A-Za-z0-9+/=\s]+$/.test(data.slice(0, 2000))) return { ok: false, error: "Image must be base64" };
+    if (!(IMAGE_TYPES as readonly string[]).includes(mimeType)) return { ok: false, error: "Unsupported image type" };
+    return { ok: true, image: { data, mimeType } };
+  }
+  const raw = mode === "command" ? body.text : body.question;
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (!text) return { ok: false, error: mode === "command" ? "Empty command text" : "Empty question" };
+  if (text.length > MAX_TEXT) return { ok: false, error: `Text too long (max ${MAX_TEXT} characters)` };
+  return { ok: true, text };
+}
