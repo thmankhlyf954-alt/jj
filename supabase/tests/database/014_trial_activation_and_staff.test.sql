@@ -21,9 +21,9 @@ select set_config('test.org', public.create_organization('Trial Shop 014', 'USD'
 reset role;
 
 select ok(
-  (select period_end between now() + interval '13 days' and now() + interval '15 days'
+  (select period_end between now() + interval '2 days' and now() + interval '4 days'
    from public.subscriptions where org_id = current_setting('test.org')::uuid),
-  'a new shop starts with a 14-day trial'
+  'a new shop starts with a 3-day trial (platform_settings.trial_days)'
 );
 select set_config('test.branch', (select id::text from public.branches where org_id = current_setting('test.org')::uuid limit 1), true);
 

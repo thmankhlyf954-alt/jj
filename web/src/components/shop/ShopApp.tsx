@@ -398,7 +398,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [phase]);
 
-  const sub = ctx ? subscriptionState(ctx.planCode, ctx.periodEnd) : null;
+  const sub = ctx && !ctx.isPlatformOwner ? subscriptionState(ctx.planCode, ctx.periodEnd) : null;
   const entries = useMemo(() => entriesFor(fullAccess, manager, platformOwner), [fullAccess, manager, platformOwner]);
 
   const notes: Note[] = useMemo(() => {

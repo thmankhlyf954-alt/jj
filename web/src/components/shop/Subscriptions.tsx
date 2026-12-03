@@ -6,7 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { formatCode, redeemCode, subscriptionState, type ShopContext } from "@/lib/shop";
 import {
   bestValue, fetchOffer, fetchPayments, ownerGrant, ownerIssuePackageCodes, ownerPackages, ownerSavePackage, ownerSetEnd,
-  ownerSetSupport, ownerShops, ownerSummary, parsePrice, perMonthMinor, priceText, savingPercent, shopStatus, whatsappLink,
+  ownerSetSupport, ownerSetTrialDays, ownerShops, ownerSummary, parsePrice, perMonthMinor, priceText, savingPercent, shopStatus, whatsappLink,
   type Offer, type OwnerShop, type Package, type Payment, type PlanLimit, type SalesSummary, type ShopStatus,
 } from "@/lib/subscriptions";
 import { openExternal, shareText } from "@/lib/native-share";
@@ -195,6 +195,8 @@ export function PlatformScreen({ notify }: { notify: Notify }) {
   const [packages, setPackages] = useState<Package[]>([]);
   const [plans, setPlans] = useState<PlanLimit[]>([]);
   const [support, setSupport] = useState({ whatsapp: "", note: "" });
+  const [trialDays, setTrialDays] = useState(3);
+  const [ownerEmails, setOwnerEmails] = useState<string[]>([]);
   const [shops, setShops] = useState<OwnerShop[]>([]);
 
   const reload = useCallback(async () => {
@@ -202,6 +204,7 @@ export function PlatformScreen({ notify }: { notify: Notify }) {
       const [sm, pk, sh] = await Promise.all([ownerSummary(supabase), ownerPackages(supabase), ownerShops(supabase)]);
       setSummary(sm); setPackages(pk.packages); setPlans(pk.plans); setShops(sh);
       setSupport({ whatsapp: pk.whatsapp ?? "", note: pk.note ?? "" });
+      setTrialDays(pk.trialDays); setOwnerEmails(pk.ownerEmails);
     } catch (e) { notify("err", errText(e, tr)); }
   }, [notify, tr]);
   useEffect(() => { void reload(); }, [reload]);
@@ -214,13 +217,14 @@ export function PlatformScreen({ notify }: { notify: Notify }) {
         <div className="min-w-0">
           <h2 className="truncate text-xl font-extrabold">{tr("إدارة الاشتراكات", "Subscriptions")}</h2>
           <p className="text-[12px] text-[var(--p-muted)]">{tr("الباقات والأسعار والمحلات والأكواد", "Plans, prices, shops and codes")}</p>
+          {ownerEmails.length > 0 && <p className="truncate text-[11px] font-semibold text-[#9a6b0b]" dir="ltr">{tr("المالك", "Owner")}: {ownerEmails.join(", ")}</p>}
         </div>
       </div>
       <div className="p-seg" role="tablist">
         {tabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-pressed={tab === id} aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}
       </div>
       {tab === "summary" && <OwnerSummary summary={summary} shops={shops} onGo={setTab} />}
-      {tab === "packages" && <OwnerPackages packages={packages} plans={plans} support={support} notify={notify} onSaved={reload} />}
+      {tab === "packages" && <OwnerPackages packages={packages} plans={plans} support={support} trialDays={trialDays} notify={notify} onSaved={reload} />}
       {tab === "shops" && <OwnerShops shops={shops} packages={packages} notify={notify} onSaved={reload} />}
       {tab === "codes" && <OwnerCodes packages={packages} notify={notify} onIssued={reload} />}
     </div>
@@ -265,7 +269,7 @@ function OwnerSummary({ summary, shops, onGo }: { summary: SalesSummary | null; 
 
 const blank = (sort: number): Package => ({ code: "", nameAr: "", nameEn: "", planCode: "shop", months: 1, priceMinor: 0n, currency: "USD", badgeAr: null, badgeEn: null, sort, active: true, maxBranches: null, maxMembers: null });
 
-function OwnerPackages({ packages, plans, support, notify, onSaved }: { packages: Package[]; plans: PlanLimit[]; support: { whatsapp: string; note: string }; notify: Notify; onSaved: () => Promise<void> }) {
+function OwnerPackages({ packages, plans, support, trialDays, notify, onSaved }: { packages: Package[]; plans: PlanLimit[]; support: { whatsapp: string; note: string }; trialDays: number; notify: Notify; onSaved: () => Promise<void> }) {
   const tr = useTr();
   const [edit, setEdit] = useState<Package | null>(null);
   const [isNew, setIsNew] = useState(false);
@@ -273,7 +277,17 @@ function OwnerPackages({ packages, plans, support, notify, onSaved }: { packages
   const [busy, setBusy] = useState(false);
   const [wa, setWa] = useState(support.whatsapp);
   const [note, setNote] = useState(support.note);
+  const [days, setDays] = useState(String(trialDays));
   useEffect(() => { setWa(support.whatsapp); setNote(support.note); }, [support]);
+  useEffect(() => { setDays(String(trialDays)); }, [trialDays]);
+  async function saveTrial() {
+    try {
+      const n = Number(days);
+      await ownerSetTrialDays(supabase, n);
+      notify("ok", tr(`التجربة المجانية للمحلات الجديدة: ${n} ${n === 1 ? "يوم" : "أيام"}`, `Free trial for new shops: ${n} days`));
+      await onSaved();
+    } catch (e) { notify("err", errText(e, tr)); }
+  }
 
   function open(p: Package, fresh: boolean) { setEdit({ ...p }); setIsNew(fresh); setPrice(fresh ? "" : priceText(p.priceMinor)); }
   async function save() {
@@ -320,6 +334,16 @@ function OwnerPackages({ packages, plans, support, notify, onSaved }: { packages
         </div>
       ))}
       <button type="button" className="btn btn-primary w-full !min-h-12" onClick={() => open(blank(packages.length + 1), true)}><Plus className="h-4 w-4" />{tr("باقة جديدة", "New plan")}</button>
+
+      <div className="tile space-y-2 p-4">
+        <div className="flex items-center gap-2 font-bold"><CalendarClock className="h-4 w-4 text-[#9a6b0b]" />{tr("التجربة المجانية", "Free trial")}</div>
+        <p className="text-[12px] leading-5 text-[var(--p-muted)]">{tr("مدة التجربة لكل محل جديد. المحلات التي في التجربة الآن تبقى على تاريخها، وتعدّله من «المحلات».", "Trial length for every new shop. Shops already on trial keep their date; change it under «Shops».")}</p>
+        <div className="flex items-center gap-2">
+          <input className="field num !w-24 text-center !text-xl font-bold" dir="ltr" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, "").slice(0, 2))} aria-label={tr("أيام التجربة", "Trial days")} />
+          <span className="text-sm">{tr("أيام", "days")}</span>
+          <button type="button" className="btn btn-night ms-auto" onClick={() => void saveTrial()}>{tr("حفظ", "Save")}</button>
+        </div>
+      </div>
 
       <div className="tile space-y-2 p-4">
         <div className="flex items-center gap-2 font-bold"><MessageCircle className="h-4 w-4 text-[#25D366]" />{tr("رقم واتساب للاشتراك", "WhatsApp for subscriptions")}</div>
@@ -430,6 +454,7 @@ function OwnerShops({ shops, packages, notify, onSaved }: { shops: OwnerShop[]; 
                     {s.periodEnd ? `${tr("حتى", "until")} ${dateText(new Date(s.periodEnd), lang)}` : tr("بلا انتهاء", "No expiry")} · {tr(`${s.members} عضو`, `${s.members} members`)}
                     {s.paidMinor > 0n && <> · <span className="num" dir="ltr">{money(s.paidMinor)}</span></>}
                   </span>
+                  {s.ownerEmail && <span className="block truncate text-[11px] text-[var(--p-muted)]" dir="ltr">{s.ownerEmail}</span>}
                 </span>
                 <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${STATUS[st][2]}`}>{STATUS[st][lang === "en" ? 1 : 0]}</span>
               </button>
@@ -442,6 +467,9 @@ function OwnerShops({ shops, packages, notify, onSaved }: { shops: OwnerShop[]; 
       {sel && (
         <Sheet title={sel.name} onClose={() => setSel(null)}>
           <div className="space-y-3">
+            {sel.ownerEmail && (
+              <a href={`mailto:${sel.ownerEmail}`} className="tile block truncate p-3 text-sm font-semibold text-[var(--p-royal,#1D4ED8)]" dir="ltr">{sel.ownerEmail}</a>
+            )}
             <div className="grid grid-cols-3 gap-2 text-center">
               <Kpi label={tr("الحالة", "Status")} value={STATUS[shopStatus(sel)][lang === "en" ? 1 : 0]} />
               <Kpi label={tr("الأعضاء", "Members")} value={String(sel.members)} />

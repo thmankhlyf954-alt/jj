@@ -17,6 +17,7 @@ export function canManage(ctx: ShopContext) {
 }
 
 export function subscriptionLine(ctx: ShopContext, lang: Lang = "ar"): string {
+  if (ctx.isPlatformOwner) return lang === "en" ? "Platform owner: full access, no limits" : "مالك المنصة: كل الصلاحيات بلا حدود";
   const s = subscriptionState(ctx.planCode, ctx.periodEnd);
   const plan = planName(ctx.planCode, lang);
   if (lang === "en") {
