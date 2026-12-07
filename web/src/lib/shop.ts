@@ -127,10 +127,19 @@ export async function contextForBranch(
   const { data, error } = await sb.from("cashboxes").select("id, branch_id").eq("org_id", base.orgId).eq("currency", currency);
   if (error) fail("تعذر تحميل الصناديق", error.message);
   const box = (data ?? []).find((b) => b.branch_id === branchId) ?? (data ?? []).find((b) => b.branch_id === null) ?? null;
+  const cashboxId = (box?.id as string | undefined) ?? await ensureCashbox(sb, base.orgId, branchId, currency);
   return {
     userId: base.userId, email: "", orgId: base.orgId, orgName: "", role: "", currency, decimals: 2,
-    branchId, cashboxId: (box?.id as string | undefined) ?? null, planCode: "", periodEnd: null, isPlatformOwner: false,
+    branchId, cashboxId, planCode: "", periodEnd: null, isPlatformOwner: false,
   };
+}
+
+/** The cash box for a branch and currency, created by the server when missing; null if refused. */
+export async function ensureCashbox(sb: SupabaseClient, orgId: string, branchId: string, currency: string): Promise<string | null> {
+  try {
+    const { data, error } = await sb.rpc("ensure_shop_cashbox", { p_org: orgId, p_branch: branchId, p_currency: currency });
+    return !error && typeof data === "string" && data ? data : null;
+  } catch { return null; }
 }
 
 /** True when the server refused the sign-in itself (missing, expired beyond refresh, or revoked). */
@@ -178,9 +187,12 @@ export async function loadContext(
   const branchId = resolveBranchSelection(preferredBranch?.(m.org_id) ?? "", branchList);
   // The cashbox must belong to the chosen branch (or be organization-wide) and use the shop currency.
   const box = branchId ? (boxes?.find((b) => b.branch_id === branchId) ?? boxes?.find((b) => b.branch_id === null) ?? null) : null;
+  // No box for this branch and currency (a branch added later, or a shop that changed currency):
+  // the server opens one (0074), so sales, expenses and payments do not all fail.
+  const cashboxId = box?.id ?? (branchId ? await ensureCashbox(sb, m.org_id, branchId, currency) : null);
   return {
     userId: user.id, email: user.email ?? "", orgId: m.org_id, orgName: org?.name ?? "", role: String(m.role),
-    currency, decimals: cur?.decimals ?? 2, branchId, cashboxId: box?.id ?? null,
+    currency, decimals: cur?.decimals ?? 2, branchId, cashboxId,
     planCode: (sub?.plan_code as string | undefined) ?? "free", periodEnd: (sub?.period_end as string | null | undefined) ?? null,
     isPlatformOwner: owner === true,
     orgs,

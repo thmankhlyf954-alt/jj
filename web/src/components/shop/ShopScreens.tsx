@@ -310,6 +310,17 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     }]);
     setQuery("");
   };
+  // Manual entry without camera: the typed name becomes a new item, or an empty line is added
+  // to fill in (name, quantity, price).
+  const addManual = () => {
+    const typed = query.trim();
+    if (typed) {
+      const match = products.find((p) => p.name.trim().toLowerCase() === typed.toLowerCase() || p.sku === typed);
+      add(match ?? null);
+      return;
+    }
+    setLines((ls) => [...ls, { key: seq.current++, productId: null, name: "", qty: "1", price: "" }]);
+  };
   const quietNext = useRef(false);
   const onCode = (code: string) => {
     // A code handed over from scan & sell was already explained in its sheet: no pop-up again.
@@ -464,7 +475,12 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     <div className="pt-4">
       <div className="mb-2 flex justify-end empty:hidden"><FxBadge ctx={ctx} /></div>
       <div className="flex gap-2">
-        <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={sales ? tr("ابحث عن صنف أو اكتب اسماً جديداً", "Search items or type a new name") : tr("اسم الصنف الذي اشتريته", "Name of the item you bought")} />
+        <input className="field" value={query} onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addManual(); } }} enterKeyHint="done"
+          placeholder={sales ? tr("ابحث عن صنف أو اكتب اسماً جديداً", "Search items or type a new name") : tr("اسم الصنف الذي اشتريته", "Name of the item you bought")} />
+        <button onClick={addManual} className="btn btn-primary shrink-0 !px-3" aria-label={tr("إضافة يدوية بدون كاميرا", "Add manually, without camera")}>
+          <Plus className="h-5 w-5" /><span className="text-[14px] font-bold">{tr("يدوي", "Manual")}</span>
+        </button>
         <button onClick={() => void startScan()} className="btn btn-night !px-3" aria-label={tr("مسح الباركود بالكاميرا", "Scan barcode with camera")}><Camera className="h-5 w-5" /></button>
         {sales && <button onClick={() => void imageMatch.start()} className="btn btn-soft !px-3" aria-label={tr("التعرّف على القطعة بالصورة", "Recognise item by photo")}><ScanSearch className="h-5 w-5" /></button>}
       </div>
