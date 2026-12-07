@@ -14,6 +14,8 @@ const nextConfig = {
   images: { unoptimized: true },
   env: {
     NEXT_PUBLIC_BASE_PATH: basePath,
+    // Shown small under the shop name, so a screenshot tells which version is running.
+    NEXT_PUBLIC_APP_COMMIT: process.env.NEXT_PUBLIC_APP_COMMIT || process.env.GITHUB_SHA || "",
   },
   ...(basePath ? { basePath, assetPrefix: basePath } : {}),
 };

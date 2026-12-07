@@ -19,3 +19,12 @@ test("offers an update only for a newer build", () => {
   assert.equal(newerBuild(null, "v1.0.46"), null, "web and debug builds never ask");
   assert.equal(newerBuild(45, "nonsense"), null);
 });
+
+test("version line: Android build, web commit, or nothing locally", async () => {
+  const { versionLabel } = await import("../src/lib/app-update.ts");
+  const ar = (a: string) => a;
+  assert.equal(versionLabel(ar, 62, "abcdef1234"), "الإصدار 1.0.62");
+  assert.equal(versionLabel(ar, null, "29ba9374aa11"), "نسخة الويب · 29ba937");
+  assert.equal(versionLabel(ar, null, undefined), "");
+  assert.equal(versionLabel(ar, null, "<script>"), "");
+});

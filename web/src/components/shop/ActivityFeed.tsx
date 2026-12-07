@@ -47,10 +47,11 @@ export function ActivityFeed({ ctx, canCancelOps = false, notify, onChanged }: {
   const [busy, setBusy] = useState(true);
   const [more, setMore] = useState(true);
   const [error, setError] = useState("");
+  const [savedCopy, setSavedCopy] = useState(false);
   const load = useCallback(async (before: string | null) => {
     setBusy(true); setError("");
     try {
-      const page = await fetchActivity(supabase, ctx.orgId, before);
+      const page = await fetchActivity(supabase, ctx.orgId, before, 40, before ? undefined : setSavedCopy);
       setItems((cur) => (before ? [...cur, ...page] : page));
       setMore(page.length === 40);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -78,6 +79,7 @@ export function ActivityFeed({ ctx, canCancelOps = false, notify, onChanged }: {
   const usd = (a: Activity) => (a.currency === ctx.currency && a.currency !== "USD" ? usdCents(a.amountMinor, a.fxRate, ctx.decimals) : null);
   return (
     <div>
+      {savedCopy && !error && <p className="mb-2 rounded-xl bg-[var(--warn-soft,#FFF4E5)] p-3 text-[13px]">{tr("دون إنترنت: آخر نسخة محفوظة على الجهاز. العمليات المحفوظة دون إنترنت تظهر في الشريط أعلى الشاشة.", "Offline: the last copy saved on this device. Operations kept offline show in the bar at the top.")}</p>}
       {error && <p className="mb-2 rounded-xl bg-[var(--warn-soft,#FFF4E5)] p-3 text-[13px]">{tr("تعذر تحميل السجل. تحقق من الإنترنت.", "Could not load the history. Check the internet.")}</p>}
       {!busy && !items.length && !error && <p className="py-8 text-center text-sm text-[var(--p-muted)]">{tr("لا عمليات بعد.", "No operations yet.")}</p>}
       <ul className="space-y-1">
