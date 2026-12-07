@@ -7,7 +7,7 @@ import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { shareText } from "@/lib/native-share";
 import { clock } from "@/lib/share";
-import { loadCashShift, recordCashCount, type ShopContext } from "@/lib/shop";
+import { loadCashShift, recordCashCount, recordOpeningCash, type ShopContext } from "@/lib/shop";
 import { countVerdict, denominationsFor, GROUP_LABELS, shiftReportText, shiftTotals, sumNotes, type CashShift } from "@/lib/till";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { dateText } from "./ShopBits";
@@ -45,6 +45,26 @@ export function TillSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; 
   }, [ctx]);
 
   const m = (v: bigint) => formatMinor(v, ctx.decimals);
+  // A box that has never had a movement (for example one the app just opened for a branch): the
+  // cash already in it is its starting balance, not a profit, so it is recorded as opening cash.
+  const isNewBox = !!shift && !shift.since && shift.expected === 0n && shift.groups.length === 0;
+  const canOpen = ["owner", "admin", "accountant"].includes(ctx.role);
+  const [opening, setOpening] = useState("");
+  const saveOpening = async () => {
+    let v = 0n;
+    try { v = parseMinor(opening || "0", ctx.decimals); } catch { notify("err", tr("اكتب المبلغ بشكل صحيح", "Type a valid amount")); return; }
+    if (v <= 0n || busy) return;
+    setBusy(true);
+    try {
+      await recordOpeningCash(supabase, ctx, v);
+      notify("ok", tr(`سُجّل رصيد البداية: ${m(v)} ${ctx.currency}`, `Opening cash recorded: ${m(v)} ${ctx.currency}`));
+      setShift(await loadCashShift(supabase, ctx));
+      setOpening("");
+      onDone();
+    } catch (e) {
+      notify("err", e instanceof Error ? e.message : tr("لم يُسجَّل رصيد البداية", "Opening cash was not recorded"));
+    } finally { setBusy(false); }
+  };
   const denoms = denominationsFor(ctx.currency);
   const counted = useMemo<bigint | null>(() => {
     if (byNotes) return sumNotes(notes, ctx.decimals);
@@ -83,6 +103,27 @@ export function TillSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; 
         </div>
       ) : !shift ? (
         <div className="tile px-6 py-8 text-center"><p className="font-semibold">{tr("تعذر تحميل ملخص الوردية", "Couldn't load the shift")}</p></div>
+      ) : isNewBox ? (
+        <div className="space-y-3 pb-2">
+          <div className="tile p-4">
+            <p className="font-bold">{tr("صندوق جديد", "A new cash box")} · {shift.cashboxName}</p>
+            <p className="mt-1 text-sm" style={{ color: MUTED }}>
+              {tr("لم تُسجَّل فيه أي حركة بعد. اكتب النقد الموجود فيه الآن ليكون رصيد البداية (لا يُحسب ربحاً).",
+                "Nothing was recorded in it yet. Type the cash in it now as its starting balance (it is not counted as profit).")}
+            </p>
+            {canOpen ? (
+              <>
+                <input className="field num mt-3 !min-h-14 !text-2xl font-bold" inputMode="decimal" value={opening}
+                  onChange={(e) => setOpening(e.target.value)} placeholder="0" aria-label={tr(`رصيد البداية (${ctx.currency})`, `Opening cash (${ctx.currency})`)} />
+                <button type="button" className="btn btn-primary mt-3 w-full !min-h-12" disabled={busy || !opening.trim()} onClick={() => void saveOpening()}>
+                  {busy ? tr("جارِ الحفظ…", "Saving…") : tr("حفظ رصيد البداية", "Save opening cash")}
+                </button>
+              </>
+            ) : (
+              <p className="mt-3 text-sm font-semibold">{tr("اطلب من صاحب المحل تسجيل رصيد البداية لهذا الصندوق.", "Ask the shop owner to record this box's opening cash.")}</p>
+            )}
+          </div>
+        </div>
       ) : done ? (
         <div className="space-y-3 pb-2">
           <div className="tile flex flex-col items-center gap-2 px-6 py-6 text-center">

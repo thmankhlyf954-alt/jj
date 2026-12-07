@@ -312,14 +312,33 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   };
   // Manual entry without camera: the typed name becomes a new item, or an empty line is added
   // to fill in (name, quantity, price).
+  const exactMatch = (typed: string) => {
+    const t = typed.trim().toLowerCase();
+    return t ? products.find((p) => p.name.trim().toLowerCase() === t || p.sku === typed.trim()) : undefined;
+  };
+  // A typed run of digits is a barcode: it goes through the barcode path, so it is saved as the
+  // item's code (and the next scan finds it), never as the item's name.
+  const isCode = (typed: string) => /^\d{6,}$/.test(typed.trim());
   const addManual = () => {
     const typed = query.trim();
     if (typed) {
-      const match = products.find((p) => p.name.trim().toLowerCase() === typed.toLowerCase() || p.sku === typed);
-      add(match ?? null);
+      const match = exactMatch(typed);
+      if (match) add(match);
+      else if (isCode(typed)) { setQuery(""); onCode(typed); }
+      else add(null);
       return;
     }
     setLines((ls) => [...ls, { key: seq.current++, productId: null, name: "", qty: "1", price: "" }]);
+  };
+  // Enter (or «Done» on a phone keyboard) adds only an exact item. In sales a partial search must
+  // not become a new item; in purchases a typed new name is the point.
+  const addOnEnter = () => {
+    const typed = query.trim();
+    if (!typed) return;
+    const match = exactMatch(typed);
+    if (match) add(match);
+    else if (isCode(typed)) { setQuery(""); onCode(typed); }
+    else if (!sales) add(null);
   };
   const quietNext = useRef(false);
   const onCode = (code: string) => {
@@ -419,6 +438,15 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       productId: l.productId, name: l.name, barcode: l.barcode ?? null, qtyMilli: parseMinor(l.qty || "0", 3),
       unitMinor: dual.toShopMinor(l.price || "0", l.cur ?? "shop"), pack: l.byPack && l.pack ? l.pack : null,
     }));
+    // A name typed by hand that is already a saved item is that item: its stock moves and its
+    // selling price is never touched by a purchase.
+    // A scanned (barcode) line keeps its own path, so its code is saved and the next scan finds it.
+    cart = cart.map((l) => {
+      if (l.productId || l.barcode || !l.name.trim()) return l;
+      const t = l.name.trim().toLowerCase();
+      const saved = products.find((p) => p.name.trim().toLowerCase() === t);
+      return saved ? { ...l, productId: saved.id, name: saved.name } : l;
+    });
     total = cartTotal(cart);
   } catch (e) { parseError = errText(e, tr); }
   const count = lines.length;
@@ -476,7 +504,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       <div className="mb-2 flex justify-end empty:hidden"><FxBadge ctx={ctx} /></div>
       <div className="flex gap-2">
         <input className="field" value={query} onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addManual(); } }} enterKeyHint="done"
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addOnEnter(); } }} enterKeyHint={sales ? "search" : "done"}
           placeholder={sales ? tr("ابحث عن صنف أو اكتب اسماً جديداً", "Search items or type a new name") : tr("اسم الصنف الذي اشتريته", "Name of the item you bought")} />
         <button onClick={addManual} className="btn btn-primary shrink-0 !px-3" aria-label={tr("إضافة يدوية بدون كاميرا", "Add manually, without camera")}>
           <Plus className="h-5 w-5" /><span className="text-[14px] font-bold">{tr("يدوي", "Manual")}</span>

@@ -138,6 +138,77 @@ test("buying goods by hand: no camera needed, a new item is typed with its quant
   ]);
 });
 
+test("by hand, safely: a typed saved name is that item, Enter never invents items in sales, a nameless line is refused", async ({ page }) => {
+  const calls = await mockBackend(page);
+  await page.route("https://mock.supabase.co/rest/v1/rpc/upsert_quick_product", async (r) => {
+    calls.push({ fn: "upsert_quick_product", args: JSON.parse(r.request().postData() || "{}") });
+    return r.fulfill({ json: { id: "p-new" } });
+  });
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
+  await page.getByRole("tab", { name: "شراء بضاعة" }).click();
+  // A blank manual line given the exact name of a saved item buys that item (no new item, price kept).
+  await page.getByRole("button", { name: "إضافة يدوية بدون كاميرا" }).click();
+  await page.getByPlaceholder("اسم الصنف", { exact: true }).fill("صابون غار حلبي");
+  await page.getByPlaceholder("سعر الشراء").fill("0.80");
+  // A second line with a quantity but no name: refused, never silently dropped.
+  await page.getByRole("button", { name: "إضافة يدوية بدون كاميرا" }).click();
+  await page.getByPlaceholder("سعر الشراء").nth(1).fill("2");
+  await page.getByRole("button", { name: "شراء", exact: true }).click();
+  await expect(page.getByText("اكتب اسم كل صنف جديد")).toBeVisible();
+  expect(calls.filter((c) => c.fn === "record_shop_trade")).toHaveLength(0);
+  await page.getByRole("button", { name: /^حذف/ }).nth(1).click();
+  await page.getByRole("button", { name: "شراء", exact: true }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
+  expect(calls.filter((c) => c.fn === "upsert_quick_product")).toHaveLength(0);
+  expect(calls.find((c) => c.fn === "record_shop_trade")!.args.p_lines).toEqual([{ product_id: "p2", qty_milli: "1000", unit_minor: "80" }]);
+});
+
+test("selling: Enter on a partial search adds nothing; on an exact name it adds that item", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المبيعات والفواتير").click();
+  const search = page.getByPlaceholder("ابحث عن صنف أو اكتب اسماً جديداً");
+  await search.fill("صابون");
+  await search.press("Enter");
+  await expect(page.getByRole("region", { name: "فاتورة البيع" })).toHaveCount(0);
+  await search.fill("صابون غار حلبي");
+  await search.press("Enter");
+  await expect(page.getByRole("region", { name: "فاتورة البيع" }).getByText("صابون غار حلبي")).toBeVisible();
+});
+
+test("a new cash box asks for its opening cash, recorded against the opening balance (not profit)", async ({ page }) => {
+  const calls = await mockBackend(page);
+  await page.route("https://mock.supabase.co/rest/v1/rpc/get_cash_shift", (r) => r.fulfill({ json: {
+    cashbox_id: "cb1", cashbox_name: "صندوق الفرع 2 USD", currency: "USD", since: null, opening_minor: "0", expected_minor: "0",
+    groups: {}, sales_count: 0, last_count: null } }));
+  await page.route("https://mock.supabase.co/rest/v1/cashboxes*", (r) => r.fulfill({ json: [
+    { id: "cb1", branch_id: "33333333-3333-3333-3333-333333333333", currency: "USD", account_id: "acc-box" }] }));
+  await page.route("https://mock.supabase.co/rest/v1/accounts*", (r) => r.fulfill({ json: [{ id: "acc-3000" }] }));
+  await page.route("https://mock.supabase.co/rest/v1/rpc/post_journal_entry_safe", async (r) => {
+    calls.push({ fn: "post_journal_entry_safe", args: JSON.parse(r.request().postData() || "{}") });
+    return r.fulfill({ json: "je-1" });
+  });
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("الصندوق", { exact: true }).click();
+  await page.getByRole("button", { name: "عدّ الصندوق · رصيد البداية" }).click();
+  await expect(page.getByText("صندوق جديد")).toBeVisible();
+  await page.getByRole("textbox", { name: /رصيد البداية/ }).fill("120");
+  await page.getByRole("button", { name: "حفظ رصيد البداية" }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "post_journal_entry_safe").length).toBe(1);
+  expect(calls.filter((c) => c.fn === "record_cash_count")).toHaveLength(0);
+  expect(calls.find((c) => c.fn === "post_journal_entry_safe")!.args.p_lines).toEqual([
+    { account_id: "acc-box", currency: "USD", debit: "12000", credit: "0" },
+    { account_id: "acc-3000", currency: "USD", debit: "0", credit: "12000" },
+  ]);
+});
+
 test("inventory and purchases are one section; a carton purchase is sent as exact piece lines", async ({ page }) => {
   const calls = await mockBackend(page);
   await page.goto("/");

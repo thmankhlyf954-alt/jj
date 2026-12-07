@@ -628,7 +628,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                 onFx={fullAccess ? () => setFxOpen(true) : null} fxLine={fxLine} onDoctor={() => setDoctorOpen(true)} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
               {tab === "help" && <SupportChat ctx={ctx} />}
               {tab === "owner" && ctx.isPlatformOwner && <PlatformScreen notify={notify} />}
-              {tab === "cash" && <CashBook ctx={ctx} onRate={fullAccess ? () => setFxOpen(true) : null} reloadKey={todayKey} />}
+              {tab === "cash" && <CashBook ctx={ctx} onRate={fullAccess ? () => setFxOpen(true) : null} onTill={canCloseTill(ctx) ? () => setSheet("till") : null} reloadKey={todayKey} />}
               {tab === "history" && <ActivityFeed ctx={ctx} canCancelOps={manager} notify={notify} onChanged={changed} />}
               {tab === "invoices" && <InvoiceHistory ctx={ctx} kind={invoiceKind} onKind={setInvoiceKind} openReceipt={(id) => void openReceipt(id)} />}
               {isProTab(tab) && PRO_SECTION[tab] && (

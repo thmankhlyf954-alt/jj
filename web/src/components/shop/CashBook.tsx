@@ -21,7 +21,11 @@ function rateText(r: string | null): string {
 }
 
 /** onRate: opens the rate editor (owner/admin/accountant); null hides the button. */
-export function CashBook({ ctx, onRate, reloadKey = 0 }: { ctx: ShopContext; onRate: (() => void) | null; reloadKey?: number }) {
+export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0 }: {
+  ctx: ShopContext; onRate: (() => void) | null;
+  /** Opens the till: counting the drawer, or the opening cash of a new box. */
+  onTill?: (() => void) | null; reloadKey?: number;
+}) {
   const tr = useTr();
   const lang = useLang();
   const { fx } = useFx(ctx.orgId);
@@ -60,8 +64,16 @@ export function CashBook({ ctx, onRate, reloadKey = 0 }: { ctx: ShopContext; onR
   const rateToday = book?.rate ?? null;
   const rateIsToday = !!book && !needsTodayRate(book.rateDate, book.today);
 
+  const tillButton = onTill && (
+    <button type="button" className="btn btn-soft w-full !min-h-12" onClick={onTill}>
+      {tr("عدّ الصندوق · رصيد البداية", "Count the till · opening cash")}
+    </button>
+  );
+
   if (!book) {
     return (
+      <div className="space-y-3">
+      {tillButton}
       <div className="tile px-6 py-8 text-center" role="status" aria-busy={busy}>
         {failed ? (
           <>
@@ -69,6 +81,7 @@ export function CashBook({ ctx, onRate, reloadKey = 0 }: { ctx: ShopContext; onR
             <button type="button" className="btn btn-soft mt-3" onClick={() => void load()}>{tr("أعد المحاولة", "Try again")}</button>
           </>
         ) : <span className="block h-24 animate-pulse rounded-xl" style={{ background: "var(--p-line, var(--line))" }} />}
+      </div>
       </div>
     );
   }
@@ -80,6 +93,7 @@ export function CashBook({ ctx, onRate, reloadKey = 0 }: { ctx: ShopContext; onR
 
   return (
     <div className="space-y-3 pb-4">
+      {tillButton}
       {book.currency !== "USD" && <div className="tile flex items-center gap-3 px-4 py-3">
         <span className="min-w-0 flex-1">
           <span className="block text-[13px]" style={{ color: MUTED }}>{tr("سعر اليوم", "Today's rate")}</span>
