@@ -543,14 +543,14 @@ export type CancelKind = "sale" | "expense" | "purchase" | "received" | "paid";
 export async function cancelOperation(sb: SupabaseClient, ctx: ShopContext, kind: CancelKind, id: string): Promise<void> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) fail("لم تُلغَ العملية", "رقم العملية غير صالح");
   if (kind === "purchase") {
-    await keyed(ctx, `cancel:${ctx.orgId}:${id}`, { id, kind }, "shop-cancel-buy", (key) => sb.rpc("cancel_purchase", {
-      p_org: ctx.orgId, p_invoice: id, p_key: key,
+    await keyed(ctx, `cancel:${ctx.orgId}:${id}`, { id, kind }, "shop-cancel-buy", (key, date) => sb.rpc("cancel_purchase", {
+      p_org: ctx.orgId, p_invoice: id, p_key: key, p_date: date,
     }), "لم تُلغَ العملية");
     return;
   }
   if (kind === "received" || kind === "paid") {
-    await keyed(ctx, `cancel:${ctx.orgId}:${id}`, { id, kind }, "shop-cancel-pay", (key) => sb.rpc("cancel_contact_payment", {
-      p_org: ctx.orgId, p_transaction: id, p_key: key,
+    await keyed(ctx, `cancel:${ctx.orgId}:${id}`, { id, kind }, "shop-cancel-pay", (key, date) => sb.rpc("cancel_contact_payment", {
+      p_org: ctx.orgId, p_transaction: id, p_key: key, p_date: date,
     }), "لم تُلغَ العملية");
     return;
   }

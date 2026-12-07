@@ -4,10 +4,14 @@
 -- posted, dated today, and records itself once in operation_cancellations (a second cancel of the
 -- same operation is refused).
 --
--- cancel_purchase(org, invoice, key)
---   * the goods leave stock again at exactly the cost they came in with (a negative copy of every
---     stock movement of the invoice). Refused when the branch no longer holds that quantity or
---     value (the goods were sold): cancel the sale first.
+-- Every cancel is dated with the device's date (accepted within one day of UTC, as get_cash_book),
+-- never before the operation it cancels, so a past day of the cash book never changes.
+--
+-- cancel_purchase(org, invoice, key, date)
+--   * the goods leave stock at the branch's current moving-average cost (the same basis sales use),
+--     so the quantity and value that remain stay consistent. The difference from the purchase
+--     cost goes to cost of goods sold in the same entry. Refused when the branch no longer holds
+--     the quantity (the goods were sold): cancel the sale first.
 --   * the purchase entry is reversed (Dr Payables, Cr Inventory/expense/tax) and, if cash was paid
 --     at purchase time, its payment entry too (Dr Cash box, Cr Payables): the cash comes back to
 --     the box it left.
@@ -16,7 +20,12 @@
 --     and are not undone (the supplier then owes the shop the difference).
 --   * the invoice status becomes 'cancelled'.
 --
--- cancel_contact_payment(org, transaction, key)
+-- After each cancel, leftover credits of the contact are matched to its open items (oldest first),
+-- so the aging report never shows a debt that the balance says is gone.
+--
+-- Entries posted by a cancel cannot be reversed again with reverse_journal_entry.
+--
+-- cancel_contact_payment(org, transaction, key, date)
 --   * for a payment received from a customer or paid to a supplier (not the cash part of an
 --     invoice): its entry is reversed, the cash leaves (or returns to) the box, and the debt comes
 --     back as one 'adjustment' open item. A dollar-linked customer's debt comes back with the same
@@ -63,6 +72,58 @@ language sql stable security definer set search_path = public, extensions, pg_te
   from public.journal_lines l where l.entry_id = p_entry;
 $$;
 revoke all on function public.opposite_journal_lines(uuid) from public, anon, authenticated;
+
+-- The date a cancel is posted on: the device's date if it is within one day of UTC, else UTC's,
+-- and never before the operation's own date (internal).
+create function public.cancel_date(p_date date, p_not_before date) returns date
+language sql stable set search_path = public, pg_temp as $$
+  select greatest(
+    case when p_date between (now() at time zone 'utc')::date - 1 and (now() at time zone 'utc')::date + 1
+         then p_date else (now() at time zone 'utc')::date end,
+    coalesce(p_not_before, '-infinity'::date));
+$$;
+revoke all on function public.cancel_date(date, date) from public, anon, authenticated;
+
+-- Matches leftover credits (direction -1) of one contact, side and currency to its open items
+-- (direction 1), oldest first. Only adds allocations; balances do not change (internal).
+create function public.match_contact_items(p_org uuid, p_contact uuid, p_side text, p_currency text) returns void
+language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+declare
+  c record;
+  o record;
+  v_left bigint;
+  v_take bigint;
+begin
+  for c in
+    select t.id, t.amount_minor - coalesce((select sum(a.amount_minor) from public.contact_allocations a
+                                            where a.org_id = t.org_id and a.payment_transaction_id = t.id), 0) as left_minor
+    from public.contact_transactions t
+    where t.org_id = p_org and t.contact_id = p_contact and t.account_side = p_side and t.currency = p_currency
+      and t.direction = -1
+    order by t.created_at, t.id
+  loop
+    v_left := c.left_minor;
+    continue when v_left <= 0;
+    for o in
+      select t.id, t.amount_minor - coalesce((select sum(a.amount_minor) from public.contact_allocations a
+                                              where a.org_id = t.org_id and a.open_transaction_id = t.id), 0) as open_minor
+      from public.contact_transactions t
+      where t.org_id = p_org and t.contact_id = p_contact and t.account_side = p_side and t.currency = p_currency
+        and t.direction = 1
+        and not exists (select 1 from public.contact_allocations a
+                        where a.org_id = t.org_id and a.payment_transaction_id = c.id and a.open_transaction_id = t.id)
+      order by coalesce(t.due_date, t.created_at::date), t.created_at, t.id
+    loop
+      exit when v_left <= 0;
+      continue when o.open_minor <= 0;
+      v_take := least(v_left, o.open_minor);
+      insert into public.contact_allocations(org_id, payment_transaction_id, open_transaction_id, amount_minor)
+        values (p_org, c.id, o.id, v_take);
+      v_left := v_left - v_take;
+    end loop;
+  end loop;
+end $$;
+revoke all on function public.match_contact_items(uuid, uuid, text, text) from public, anon, authenticated;
 
 -- ---------------------------------------------------------------- dollar-linked debts
 -- Same as 0058, plus: the debt restored by a cancelled payment carries the dollar amount the
@@ -112,14 +173,24 @@ end $$;
 revoke all on function public.link_contact_transaction() from public, anon, authenticated;
 
 -- ---------------------------------------------------------------- cancel a purchase
-create function public.cancel_purchase(p_org uuid, p_invoice uuid, p_key text) returns jsonb
+create function public.cancel_purchase(p_org uuid, p_invoice uuid, p_key text, p_date date default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions, pg_temp as $$
 declare
   v_uid uuid := auth.uid();
-  v_today date := (now() at time zone 'utc')::date;
+  v_today date;
   v_hash bytea;
   v_old public.operation_requests%rowtype;
   v_inv public.invoices%rowtype;
+  v_settings public.org_settings%rowtype;
+  v_lines jsonb;
+  v_out_value numeric := 0;
+  v_in_value numeric := 0;
+  v_diff bigint;
+  v_cur_qty numeric;
+  v_cur_value numeric;
+  v_take numeric;
+  v_unit bigint;
+  v_rem bigint;
   v_bill public.contact_transactions%rowtype;
   v_paid_at_purchase bigint := 0;
   v_net bigint;
@@ -159,32 +230,64 @@ begin
     raise exception 'purchase invoice is not posted' using errcode = '55000';
   end if;
 
-  -- The goods must still be in the branch, in quantity and in value.
+  v_today := public.cancel_date(p_date, v_inv.issue_date);
+  -- The supplier's balance changes below: lock it like a payment would.
+  if v_inv.contact_id is not null then
+    perform 1 from public.contacts where id = v_inv.contact_id and org_id = p_org for update;
+  end if;
+
+  -- The goods leave at the branch's current moving-average cost. The last units of a product
+  -- take the remaining value exactly; two integer cost layers make the value exact (as 0032).
   perform 1 from public.products p
     where p.org_id = p_org and p.id in (select product_id from public.stock_movements where invoice_id = p_invoice and org_id = p_org)
     order by p.id for update;
   for r in
-    select sm.product_id, sm.branch_id, sum(sm.qty_milli) as qty, sum(sm.qty_milli::numeric * sm.unit_cost_minor) as value
+    select sm.product_id, sm.branch_id, sum(sm.qty_milli)::bigint as qty, sum(sm.qty_milli::numeric * sm.unit_cost_minor) / 1000 as value
     from public.stock_movements sm
     where sm.org_id = p_org and sm.invoice_id = p_invoice and sm.qty_milli > 0
     group by sm.product_id, sm.branch_id
   loop
-    if (select coalesce(sum(qty_milli), 0) from public.stock_movements
-        where org_id = p_org and product_id = r.product_id and branch_id = r.branch_id) < r.qty
-       or (select coalesce(sum(qty_milli::numeric * unit_cost_minor), 0) from public.stock_movements
-           where org_id = p_org and product_id = r.product_id and branch_id = r.branch_id) < r.value then
+    select coalesce(sum(qty_milli), 0), coalesce(sum(qty_milli::numeric * unit_cost_minor), 0) / 1000
+      into v_cur_qty, v_cur_value
+    from public.stock_movements
+    where org_id = p_org and product_id = r.product_id and branch_id is not distinct from r.branch_id;
+    if v_cur_qty < r.qty or v_cur_value < 0 then
       raise exception 'purchased goods were already sold' using errcode = '22023';
     end if;
+    v_take := case when v_cur_qty = r.qty then v_cur_value else round(v_cur_value * r.qty / v_cur_qty) end;
+    -- value×1000 = rem×(unit+1) + (qty−rem)×unit
+    v_unit := floor(v_take * 1000 / r.qty)::bigint;
+    v_rem := (v_take * 1000 - v_unit::numeric * r.qty)::bigint;
+    if v_rem > 0 then
+      insert into public.stock_movements(org_id, product_id, branch_id, qty_milli, unit_cost_minor, invoice_id, created_by)
+        values (p_org, r.product_id, r.branch_id, -v_rem, v_unit + 1, p_invoice, v_uid);
+    end if;
+    if r.qty - v_rem > 0 then
+      insert into public.stock_movements(org_id, product_id, branch_id, qty_milli, unit_cost_minor, invoice_id, created_by)
+        values (p_org, r.product_id, r.branch_id, -(r.qty - v_rem), v_unit, p_invoice, v_uid);
+    end if;
+    v_out_value := v_out_value + v_take;
+    v_in_value := v_in_value + r.value;
   end loop;
-  insert into public.stock_movements(org_id, product_id, branch_id, qty_milli, unit_cost_minor, invoice_id, created_by)
-    select org_id, product_id, branch_id, -qty_milli, unit_cost_minor, invoice_id, v_uid
-    from public.stock_movements
-    where org_id = p_org and invoice_id = p_invoice and qty_milli > 0
-    order by id;
 
-  -- The purchase entry, then the cash paid at purchase time (if any), each reversed exactly.
+  -- The purchase entry reversed; inventory is credited with the value that actually left and the
+  -- difference from the purchase cost goes to cost of goods sold. Then the cash paid at purchase
+  -- time (if any) comes back exactly.
+  v_lines := public.opposite_journal_lines(v_inv.journal_entry_id);
+  v_diff := round(v_in_value - v_out_value)::bigint;
+  if v_diff <> 0 then
+    select * into v_settings from public.org_settings where org_id = p_org;
+    if v_settings.inventory_account_id is null or v_settings.cogs_account_id is null then
+      raise exception 'inventory account is not configured' using errcode = '22023';
+    end if;
+    v_lines := v_lines
+      || jsonb_build_object('account_id', v_settings.inventory_account_id, 'currency', v_inv.currency,
+                            'debit', greatest(v_diff, 0)::text, 'credit', greatest(-v_diff, 0)::text)
+      || jsonb_build_object('account_id', v_settings.cogs_account_id, 'currency', v_inv.currency,
+                            'debit', greatest(-v_diff, 0)::text, 'credit', greatest(v_diff, 0)::text);
+  end if;
   v_entry := public.post_journal_entry(p_org, v_inv.branch_id, v_today, 'Purchase cancelled ' || v_inv.number,
-                                       p_key || ':ledger', public.opposite_journal_lines(v_inv.journal_entry_id));
+                                       p_key || ':ledger', v_lines);
   if v_inv.settlement_journal_entry_id is not null then
     v_settle := public.post_journal_entry(p_org, v_inv.branch_id, v_today, 'Purchase payment cancelled ' || v_inv.number,
                                           p_key || ':cash', public.opposite_journal_lines(v_inv.settlement_journal_entry_id));
@@ -210,6 +313,7 @@ begin
           values (p_org, v_tx, v_bill.id, least(v_open, v_net));
       end if;
     end if;
+    perform public.match_contact_items(p_org, v_bill.contact_id, 'payable', v_inv.currency);
   end if;
 
   update public.invoices set status = 'cancelled' where id = p_invoice;
@@ -224,18 +328,19 @@ begin
     values (p_org, p_key, 'cancel_purchase', v_hash, v_result, v_uid);
   return v_result || jsonb_build_object('replayed', false);
 end $$;
-revoke all on function public.cancel_purchase(uuid, uuid, text) from public, anon;
-grant execute on function public.cancel_purchase(uuid, uuid, text) to authenticated;
+revoke all on function public.cancel_purchase(uuid, uuid, text, date) from public, anon;
+grant execute on function public.cancel_purchase(uuid, uuid, text, date) to authenticated;
 
 -- ---------------------------------------------------------------- cancel a payment
-create function public.cancel_contact_payment(p_org uuid, p_transaction uuid, p_key text) returns jsonb
+create function public.cancel_contact_payment(p_org uuid, p_transaction uuid, p_key text, p_date date default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions, pg_temp as $$
 declare
   v_uid uuid := auth.uid();
-  v_today date := (now() at time zone 'utc')::date;
+  v_today date;
   v_hash bytea;
   v_old public.operation_requests%rowtype;
   t public.contact_transactions%rowtype;
+  v_paid_on date;
   v_entry uuid;
   v_tx uuid;
   v_result jsonb;
@@ -268,6 +373,8 @@ begin
     raise exception 'operation already cancelled' using errcode = '23505';
   end if;
   perform 1 from public.contacts where id = t.contact_id and org_id = p_org for update;
+  select entry_date into v_paid_on from public.journal_entries where id = t.journal_entry_id;
+  v_today := public.cancel_date(p_date, v_paid_on);
 
   v_entry := public.post_journal_entry(p_org, t.branch_id, v_today, 'Payment cancelled',
                                        p_key || ':ledger', public.opposite_journal_lines(t.journal_entry_id));
@@ -276,6 +383,7 @@ begin
     values (p_org, t.contact_id, t.branch_id, t.account_side, 'adjustment', t.currency, t.amount_minor, 1,
             'payment_cancel', t.id, v_entry, p_key || ':party', v_hash, v_uid)
     returning id into v_tx;
+  perform public.match_contact_items(p_org, t.contact_id, t.account_side, t.currency);
   insert into public.operation_cancellations(org_id, source_kind, source_id, journal_entry_id, contact_transaction_id, created_by)
     values (p_org, 'payment', p_transaction, v_entry, v_tx, v_uid);
   v_result := jsonb_build_object('transaction_id', p_transaction, 'journal_entry_id', v_entry,
@@ -286,8 +394,173 @@ begin
     values (p_org, p_key, 'cancel_payment', v_hash, v_result, v_uid);
   return v_result || jsonb_build_object('replayed', false);
 end $$;
-revoke all on function public.cancel_contact_payment(uuid, uuid, text) from public, anon;
-grant execute on function public.cancel_contact_payment(uuid, uuid, text) to authenticated;
+revoke all on function public.cancel_contact_payment(uuid, uuid, text, date) from public, anon;
+grant execute on function public.cancel_contact_payment(uuid, uuid, text, date) to authenticated;
+
+-- ---------------------------------------------------------------- no reversal of a cancel
+-- Same as 0047, plus: entries posted by a cancel are refused.
+create or replace function public.reverse_journal_entry(
+  p_entry uuid,
+  p_key text,
+  p_memo text default null,
+  p_date date default null
+) returns uuid
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, auth, pg_temp
+as $function$
+declare
+  e public.journal_entries%rowtype;
+  v_id uuid;
+  v_old_id uuid;
+  v_old_hash bytea;
+  v_hash bytea;
+  v_source_entry uuid;
+begin
+  -- Authorize before acquiring a row lock.
+  select * into e
+  from public.journal_entries
+  where id = p_entry;
+  if not found or not public.has_role(
+    e.org_id, array['owner','admin','accountant']::public.member_role[]
+  ) then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  select * into e
+  from public.journal_entries
+  where id = p_entry
+  for update;
+  if not found then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  if p_key is null or length(btrim(p_key)) = 0 or length(p_key) > 200 then
+    raise exception 'idempotency key must be 1-200 characters' using errcode = '22023';
+  end if;
+
+  v_hash := extensions.digest(convert_to(
+    'reverse|' || p_entry::text || '|' || coalesce(p_date::text, '') || '|' || coalesce(p_memo, ''),
+    'UTF8'
+  ), 'sha256');
+
+  perform pg_advisory_xact_lock(hashtextextended(e.org_id::text || ':journal:' || p_key, 0));
+
+  select id, request_hash
+  into v_old_id, v_old_hash
+  from public.journal_entries
+  where org_id = e.org_id and idempotency_key = p_key;
+  if found then
+    if v_old_hash is distinct from v_hash then
+      raise exception 'idempotency key already used by a different request' using errcode = '23505';
+    end if;
+    return v_old_id;
+  end if;
+
+  if e.reverses_entry_id is not null then
+    raise exception 'reversal entries cannot be reversed; create a new correcting journal entry'
+      using errcode = '55000';
+  end if;
+
+  -- Follow one reversal link so reversing a historical reversal cannot bypass
+  -- the source-document guard and silently re-open its financial effect.
+  v_source_entry := coalesce(e.reverses_entry_id,e.id);
+
+  -- A journal-only reversal is unsafe for source-linked operations: their
+  -- stock movements, invoice status, party balances, and payment allocations
+  -- are immutable and would remain posted. Those documents need dedicated
+  -- credit-note/refund/reversal workflows before they can be reversed.
+  if exists (
+    select 1 from public.invoices i
+    where i.org_id=e.org_id
+      and (i.journal_entry_id=v_source_entry or i.settlement_journal_entry_id=v_source_entry)
+  ) then
+    raise exception 'invoice journal entries must be reversed through a document-level credit/refund workflow'
+      using errcode = '55000';
+  end if;
+
+  if exists (
+    select 1 from public.contact_transactions ct
+    where ct.org_id=e.org_id and ct.journal_entry_id=v_source_entry
+  ) then
+    raise exception 'party ledger entries must be reversed through a contact-ledger reversal workflow'
+      using errcode = '55000';
+  end if;
+
+  if exists (
+    select 1 from public.audit_logs al
+    where al.org_id=e.org_id
+      and al.action='cashbox_transfer'
+      and al.entity_id=v_source_entry
+  ) then
+    raise exception 'cashbox transfers require a dedicated transfer reversal workflow'
+      using errcode = '55000';
+  end if;
+
+  if exists (
+    select 1 from public.audit_logs al
+    where al.org_id=e.org_id
+      and al.action='inventory_adjustment'
+      and al.data #>> '{result,journal_entry_id}'=v_source_entry::text
+  ) then
+    raise exception 'inventory adjustments require a compensating stock adjustment'
+      using errcode = '55000';
+  end if;
+
+  -- A cancel (0072) is itself the reversal of a purchase or payment: undoing it again would put
+  -- the books out of step with the stock and the party ledger.
+  if exists (
+    select 1 from public.operation_cancellations oc
+    where oc.org_id = e.org_id
+      and (oc.journal_entry_id = v_source_entry or oc.settlement_journal_entry_id = v_source_entry)
+  ) then
+    raise exception 'cancel entries cannot be reversed' using errcode = '55000';
+  end if;
+
+  if exists (
+    select 1 from public.journal_entries where reverses_entry_id = p_entry
+  ) then
+    raise exception 'entry already reversed' using errcode = '23505';
+  end if;
+
+  -- A reversal touches the same accounts as its original entry.
+  perform a.id
+  from public.accounts a
+  where a.org_id = e.org_id
+    and a.id in (
+      select distinct jl.account_id
+      from public.journal_lines jl
+      where jl.entry_id = e.id
+    )
+  order by a.id
+  for update;
+
+  insert into public.journal_entries(
+    org_id, branch_id, entry_date, memo, idempotency_key,
+    request_hash, reverses_entry_id, created_by
+  )
+  values (
+    e.org_id, e.branch_id,
+    coalesce(p_date, (now() at time zone 'UTC')::date),
+    coalesce(p_memo, 'Reversal of ' || e.id),
+    p_key, v_hash, e.id, auth.uid()
+  )
+  returning id into v_id;
+
+  insert into public.journal_lines(entry_id, org_id, account_id, currency, debit, credit)
+  select v_id, org_id, account_id, currency, credit, debit
+  from public.journal_lines
+  where entry_id = e.id;
+
+  insert into public.audit_logs(org_id, actor, action, entity, entity_id, data)
+  values (e.org_id, auth.uid(), 'reverse', 'journal_entry', e.id, jsonb_build_object('reversal', v_id));
+
+  return v_id;
+end;
+$function$;
+
+revoke all on function public.reverse_journal_entry(uuid,text,text,date) from public,anon;
+grant execute on function public.reverse_journal_entry(uuid,text,text,date) to authenticated;
 
 -- ---------------------------------------------------------------- «سجل العمليات»
 -- Same as 0070, plus: cancelled purchases stay listed (voided), payments show whether they were

@@ -132,7 +132,8 @@ SQL
 } | q 2>/dev/null | grep -E '^(true|false)$' || echo refused; }
 for i in $(seq -w 1 8); do cancel_one "probe-cancel-diff-0$i" > "$tmp/can$i" & done; wait
 cacc=$(cat "$tmp"/can* | grep -c '^false$' || true)
-for i in 1 2 3 4 5; do cancel_one probe-cancel-diff-01 > "$tmp/csame$i" & done; wait
+winner=$(q -c "select idempotency_key from operation_requests where org_id='$ORG' and operation='cancel_payment'")
+for i in 1 2 3 4 5; do cancel_one "$winner" > "$tmp/csame$i" & done; wait
 crep=$(cat "$tmp"/csame* | grep -c '^true$' || true)
 bal=$(q -c "select sum(direction::bigint * amount_minor) from contact_transactions where contact_id='c5300000-0000-0000-0000-000000000009'")
 ncan=$(q -c "select count(*) from operation_cancellations where org_id='$ORG'")

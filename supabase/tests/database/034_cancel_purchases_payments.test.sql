@@ -31,7 +31,8 @@ select public.set_exchange_rate(current_setting('t.org')::uuid, 'USD', 'SYP', '1
 reset role;
 insert into public.memberships(org_id, user_id, role) values (current_setting('t.org')::uuid, 'e3410000-0000-0000-0000-000000000002', 'cashier');
 insert into public.products(id, org_id, sku, name, currency, price_minor, cost_minor, tax_bp)
-  values ('f3400000-0000-0000-0000-000000000001', current_setting('t.org')::uuid, 'P-34', 'Cable', 'SYP', 2000, 1000, 0);
+  values ('f3400000-0000-0000-0000-000000000001', current_setting('t.org')::uuid, 'P-34', 'Cable', 'SYP', 2000, 1000, 0),
+         ('f3400000-0000-0000-0000-000000000002', current_setting('t.org')::uuid, 'P-34b', 'Charger', 'SYP', 300, 100, 0);
 insert into public.contacts(id, org_id, name, kind, currency, created_by, creation_key, request_hash) values
   ('c3400000-0000-0000-0000-000000000001', current_setting('t.org')::uuid, 'Supplier', 'supplier', 'SYP', 'e3410000-0000-0000-0000-000000000001', 'k034-sup', '\x00'),
   ('c3400000-0000-0000-0000-000000000002', current_setting('t.org')::uuid, 'Customer', 'customer', 'SYP', 'e3410000-0000-0000-0000-000000000001', 'k034-cus', '\x00'),
@@ -128,6 +129,50 @@ select set_config('t.pay5', (public.receive_linked_payment(current_setting('t.or
 select isnt(public.get_linked_debt(current_setting('t.org')::uuid, 'c3400000-0000-0000-0000-000000000003')->>'linked_minor', current_setting('t.lk0'), 'the payment lowered the dollar debt');
 select lives_ok($$select public.cancel_contact_payment(current_setting('t.org')::uuid, current_setting('t.pay5')::uuid, 'k034-cp-5')$$, 'the linked payment is cancelled');
 select is(public.get_linked_debt(current_setting('t.org')::uuid, 'c3400000-0000-0000-0000-000000000003')->>'linked_minor', current_setting('t.lk0'), 'the dollar debt is exactly back');
+
+-- 3b. After the two cancels the aging report has nothing open for the supplier.
+select is((select count(*)::int from public.v_contact_open_items where contact_id = 'c3400000-0000-0000-0000-000000000001'), 0, 'no phantom debt in the aging report');
+
+-- 7. A cancel cannot be undone by reversing its entries.
+select set_config('t.p7', (public.record_shop_trade(current_setting('t.org')::uuid, current_setting('t.br')::uuid, 'purchase',
+  null, 'SYP', public.line_034(2, 1000), '2000', current_setting('t.cb')::uuid, 'k034-buy-7', current_date)->>'invoice_id'), true);
+select public.cancel_purchase(current_setting('t.org')::uuid, current_setting('t.p7')::uuid, 'k034-cancel-7');
+select throws_ok($$select public.reverse_journal_entry((select journal_entry_id from public.operation_cancellations where source_id = current_setting('t.p7')::uuid), 'k034-rev-7a', null, null)$$,
+  '55000', 'cancel entries cannot be reversed', 'the cancel entry cannot be reversed');
+select throws_ok($$select public.reverse_journal_entry((select settlement_journal_entry_id from public.operation_cancellations where source_id = current_setting('t.p7')::uuid), 'k034-rev-7b', null, null)$$,
+  '55000', 'cancel entries cannot be reversed', 'nor its cash entry');
+
+-- 8. Dates: never before the purchase; a device a day ahead of UTC keeps its date.
+select set_config('t.p8', (public.record_shop_trade(current_setting('t.org')::uuid, current_setting('t.br')::uuid, 'purchase',
+  null, 'SYP', public.line_034(1, 1000), '1000', current_setting('t.cb')::uuid, 'k034-buy-8', current_date + 1)->>'invoice_id'), true);
+select public.cancel_purchase(current_setting('t.org')::uuid, current_setting('t.p8')::uuid, 'k034-cancel-8', current_date - 1);
+select is((select entry_date from public.journal_entries where id = (select journal_entry_id from public.operation_cancellations where source_id = current_setting('t.p8')::uuid)),
+  current_date + 1, 'a cancel is never dated before the purchase');
+select set_config('t.p9', (public.record_shop_trade(current_setting('t.org')::uuid, current_setting('t.br')::uuid, 'purchase',
+  null, 'SYP', public.line_034(1, 1000), '1000', current_setting('t.cb')::uuid, 'k034-buy-9', current_date)->>'invoice_id'), true);
+select public.cancel_purchase(current_setting('t.org')::uuid, current_setting('t.p9')::uuid, 'k034-cancel-9', current_date + 1);
+select is((select entry_date from public.journal_entries where id = (select journal_entry_id from public.operation_cancellations where source_id = current_setting('t.p9')::uuid)),
+  current_date + 1, 'the device''s date is used');
+select public.cancel_purchase(current_setting('t.org')::uuid, (public.record_shop_trade(current_setting('t.org')::uuid, current_setting('t.br')::uuid, 'purchase',
+  null, 'SYP', public.line_034(1, 1000), '1000', current_setting('t.cb')::uuid, 'k034-buy-10', current_date)->>'invoice_id')::uuid, 'k034-cancel-10', current_date + 9);
+select is((select max(e.entry_date) from public.journal_entries e where e.idempotency_key = 'k034-cancel-10:ledger'), current_date, 'a far-off device date falls back to today');
+
+-- 9. Moving average: buy 10 at 100, 10 at 200, sell 10 (cost 1500), cancel the first purchase.
+select set_config('t.q1', (public.record_shop_trade(current_setting('t.org')::uuid, current_setting('t.br')::uuid, 'purchase', null, 'SYP',
+  '[{"product_id":"f3400000-0000-0000-0000-000000000002","qty_milli":"10000","unit_minor":"100"}]', '1000', current_setting('t.cb')::uuid, 'k034-buy-q1', current_date)->>'invoice_id'), true);
+select public.record_shop_trade(current_setting('t.org')::uuid, current_setting('t.br')::uuid, 'purchase', null, 'SYP',
+  '[{"product_id":"f3400000-0000-0000-0000-000000000002","qty_milli":"10000","unit_minor":"200"}]', '2000', current_setting('t.cb')::uuid, 'k034-buy-q2', current_date);
+select public.record_shop_trade(current_setting('t.org')::uuid, current_setting('t.br')::uuid, 'sales', null, 'SYP',
+  '[{"product_id":"f3400000-0000-0000-0000-000000000002","qty_milli":"10000","unit_minor":"300"}]', '3000', current_setting('t.cb')::uuid, 'k034-sell-q3', current_date);
+select set_config('t.inv9', public.acct_034('1300')::text, true);
+select set_config('t.cogs9', public.acct_034('5000')::text, true);
+select lives_ok($$select public.cancel_purchase(current_setting('t.org')::uuid, current_setting('t.q1')::uuid, 'k034-cancel-q1')$$, 'the older purchase is cancelled');
+select is((select sum(qty_milli) from public.stock_movements where product_id = 'f3400000-0000-0000-0000-000000000002'), 0::numeric, 'no units left');
+select is((select sum(qty_milli::numeric * unit_cost_minor) from public.stock_movements where product_id = 'f3400000-0000-0000-0000-000000000002'), 0::numeric, 'and no value left behind');
+select is(public.acct_034('1300') - current_setting('t.inv9')::numeric, -1500::numeric, 'inventory drops by the value that left (1500)');
+select is(public.acct_034('5000') - current_setting('t.cogs9')::numeric, 500::numeric, 'the goods sold really cost 2000: cost of goods rises by 500');
+select is(public.acct_034('1300'), (select round(sum(qty_milli::numeric * unit_cost_minor) / 1000) from public.stock_movements
+  where org_id = current_setting('t.org')::uuid), 'inventory account equals stock value');
 
 -- 6. Append-only and books.
 reset role;
