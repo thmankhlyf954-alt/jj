@@ -29,7 +29,7 @@ export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0 }: {
   const tr = useTr();
   const lang = useLang();
   const { fx } = useFx(ctx.orgId);
-  const [book, setBook] = useState<Book | null>(null);
+  const [book, setBook] = useState<(Book & { offline?: boolean }) | null>(null);
   const [older, setOlder] = useState<CashDay[]>([]);
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(true);
@@ -94,6 +94,7 @@ export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0 }: {
   return (
     <div className="space-y-3 pb-4">
       {tillButton}
+      {book.offline && <p className="rounded-xl bg-[var(--warn-soft,#FFF4E5)] p-3 text-[13px]">{tr("دون إنترنت: آخر نسخة محفوظة على الجهاز، دون العمليات التي تنتظر الإرسال.", "Offline: the last copy saved on this device, without operations waiting to be sent.")}</p>}
       {book.currency !== "USD" && <div className="tile flex items-center gap-3 px-4 py-3">
         <span className="min-w-0 flex-1">
           <span className="block text-[13px]" style={{ color: MUTED }}>{tr("سعر اليوم", "Today's rate")}</span>

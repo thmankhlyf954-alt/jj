@@ -60,6 +60,11 @@ export async function mockBackend(page: Page): Promise<Calls> {
       calls.push({ fn, args: JSON.parse(req.postData() || "{}") });
       if (fn === "record_shop_trade") return route.fulfill({ json: { invoice_id: `inv-${calls.length}`, number: "S2026-000009", replayed: false } });
       if (fn === "post_smart_expense" || fn === "post_contact_payment") return route.fulfill({ json: `id-${calls.length}` });
+      if (fn === "get_cash_book") return route.fulfill({ json: {
+        currency: "USD", decimals: 2, today: "2026-12-07", rate: null, rate_date: null,
+        days: [{ day: "2026-12-07", rate: null, in_minor: "150", out_minor: "0", in_usd_minor: "150", out_usd_minor: "0", operations: 1, closing_minor: "150", closing_usd_minor: "150" }],
+      } });
+      if (fn === "get_activity_feed") return route.fulfill({ json: [] });
       if (fn === "get_subscription_offer") return route.fulfill({ json: {
         whatsapp: "+963944000000", note: null,
         packages: [["monthly", "شهري", 1, "300"], ["half_year", "6 أشهر", 6, "1000"], ["yearly", "سنوي", 12, "1700"]].map(([code, name, months, price]) => ({

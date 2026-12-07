@@ -13,6 +13,19 @@ export function currentBuild(raw: string | undefined = process.env.NEXT_PUBLIC_A
   return raw && /^\d{1,7}$/.test(raw) && n > 0 ? n : null;
 }
 
+/**
+ * The version line shown under the shop name: «الإصدار 1.0.62» in the Android app, the web build's
+ * short commit on the site, and nothing in a local build.
+ */
+export function versionLabel(
+  tr: (ar: string, en: string) => string,
+  build: number | null = currentBuild(), commit: string | undefined = process.env.NEXT_PUBLIC_APP_COMMIT,
+): string {
+  if (build !== null) return tr(`الإصدار 1.0.${build}`, `Version 1.0.${build}`);
+  const c = commit && /^[0-9a-f]{7,40}$/i.test(commit) ? commit.slice(0, 7) : "";
+  return c ? tr(`نسخة الويب · ${c}`, `Web · ${c}`) : "";
+}
+
 /** The build number of a release tag such as "v1.0.45"; null for anything else. */
 export function buildOfTag(tag: unknown): number | null {
   const m = typeof tag === "string" ? /^v1\.0\.(\d{1,7})$/.exec(tag.trim()) : null;

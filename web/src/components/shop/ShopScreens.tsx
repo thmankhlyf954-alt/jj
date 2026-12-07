@@ -740,12 +740,14 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
     let saved = false;
     try { saved = typeof localStorage !== "undefined" && localStorage.getItem(linkedIdsKey) !== null; } catch { /* no storage */ }
     setLinkedKnown(saved);
-    if (copy.length) setRows((cur) => (cur.length ? cur : applyQueued(copy, readOutbox(box))));
+    if (copy?.length) setRows((cur) => (cur.length ? cur : applyQueued(copy, readOutbox(box))));
+    const offlineCopy = () => {
+      // A saved empty list is a real answer (no debts); only "never saved" needs a connection.
+      if (copy) { setRows(applyQueued(copy, readOutbox(box))); return; }
+      notify("ok", tr("لا يوجد اتصال، ولم تُحفظ الديون على هذا الجهاز بعد. افتح هذه الشاشة مرة مع الإنترنت.", "Offline, and debts were never saved on this device. Open this screen once while online."));
+    };
     // Known to be offline: the saved copy at once, without waiting for requests that cannot succeed.
-    if (copy.length && typeof navigator !== "undefined" && navigator.onLine === false) {
-      setRows(applyQueued(copy, readOutbox(box)));
-      return;
-    }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) { offlineCopy(); return; }
     try {
       // Send what is queued first, so an operation the server already has is not counted twice.
       await syncOutbox(supabase, ctx).catch(() => undefined);
@@ -760,10 +762,8 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
       }
       setRows(applyQueued(b, readOutbox(box))); setLinked(l);
     } catch (e) {
-      if (copy.length && isNetworkError(e instanceof Error ? e.message : String(e))) {
-        setRows(applyQueued(copy, readOutbox(box)));
-        notify("ok", tr("لا يوجد اتصال: الديون من آخر نسخة محفوظة، والدفعات تُرسل عند عودة الإنترنت.", "Offline: debts from the last saved copy; payments are sent when the internet is back."));
-      } else notify("err", errText(e, tr));
+      if (isNetworkError(e instanceof Error ? e.message : String(e))) offlineCopy();
+      else notify("err", errText(e, tr));
     }
   }, [ctx, notify, tr, linkedIdsKey]);
   useEffect(() => { void load(); }, [load]);
