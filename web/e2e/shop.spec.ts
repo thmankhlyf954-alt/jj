@@ -98,6 +98,73 @@ test("errors and confirmations show at the top, on screen, above any sheet", asy
   await expect(alert).toContainText("لم تتم العملية");
   const box = await alert.boundingBox();
   expect(box && box.y >= 0 && box.y < 120).toBeTruthy();
+  // Readable in any theme: white text on a solid dark red.
+  await expect(alert).toHaveCSS("background-color", "rgb(185, 28, 28)");
+  await expect(alert).toHaveCSS("color", "rgb(255, 255, 255)");
+});
+
+test("notifications stay readable in dark mode", async ({ page }) => {
+  await mockBackend(page);
+  await page.addInitScript(() => localStorage.setItem("sama-appearance", "dark"));
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
+  await page.getByRole("button", { name: "صنف جديد" }).click();
+  await page.getByPlaceholder("اسم الصنف").fill("شاي");
+  await page.getByRole("button", { name: "حفظ" }).click();
+  const message = page.locator(".sama-toast span.text-white").last();
+  await expect(message).toBeVisible();
+  await expect(message).toHaveCSS("color", "rgb(255, 255, 255)");
+});
+
+test("the journal, warehouses and company screens are gone; «سجل العمليات» takes their place", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  const more = page.getByRole("dialog");
+  await expect(more.getByText("القيود ودليل الحسابات")).toHaveCount(0);
+  await more.getByText("سجل العمليات").click();
+  await expect(page.locator("main h1", { hasText: "سجل العمليات" })).toBeVisible();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
+  await expect(page.getByRole("tab", { name: "شراء بضاعة" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "المستودعات والتحويل" })).toHaveCount(0);
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("الإعدادات", { exact: true }).click();
+  await expect(page.getByText("إصلاح التطبيق").first()).toBeVisible();
+  await expect(page.getByText("الشركة والعملات والإقفال")).toHaveCount(0);
+});
+
+test("invoice history: outgoing and incoming only; a tap opens the receipt that can be sent as a picture", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المبيعات والفواتير").click();
+  await page.getByRole("tab", { name: "سجل الفواتير" }).click();
+  const sale = page.getByRole("button", { name: "فتح الفاتورة S2026-000007" });
+  await expect(sale).toBeVisible();
+  await expect(sale).toContainText("أبو محمد");
+  await expect(sale).toContainText("الباقي");
+  await expect(page.getByRole("button", { name: "فتح الفاتورة P2026-000003" })).toHaveCount(0);
+  await page.getByRole("button", { name: "الداخلة (المشتريات)" }).click();
+  await expect(page.getByRole("button", { name: "فتح الفاتورة P2026-000003" })).toContainText("مدفوعة");
+  await expect(page.getByRole("button", { name: "فتح الفاتورة S2026-000007" })).toHaveCount(0);
+  await page.getByRole("button", { name: "الخارجة (المبيعات)" }).click();
+  await page.getByRole("button", { name: "فتح الفاتورة S2026-000007" }).click();
+  const receipt = page.getByRole("dialog", { name: "إيصال البيع" });
+  await expect(receipt.getByText("صابون غار حلبي")).toBeVisible();
+  await expect(receipt.getByText("الباقي دَين")).toBeVisible();
+  await expect(receipt.getByRole("button", { name: /إرسال الفاتورة كصورة/ })).toBeVisible();
+});
+
+test("today's net profit shows in the blue header for the owner", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await expect(page.locator(".p-welcome").getByText("صافي ربح اليوم")).toBeVisible();
+  await expect(page.locator(".p-welcome").getByText("مبيعات اليوم")).toBeVisible();
 });
 
 test("two currencies: pay part in dollars and part in pounds; the change and the debt are worked out", async ({ page }) => {

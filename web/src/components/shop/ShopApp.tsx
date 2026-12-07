@@ -25,6 +25,7 @@ import { outboxKey, readOutbox, writeOutbox, type OutboxSale } from "@/lib/outbo
 import { TillSheet, canCloseTill } from "./TillSheet";
 import { DoctorSheet } from "./DoctorSheet";
 import { ActivityFeed } from "./ActivityFeed";
+import { InvoiceHistory } from "./InvoiceHistory";
 import { FxEditor, useFx } from "@/components/premium/fx";
 import { formatRate, otherCurrency } from "@/lib/fx";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } from "./ShopScreens";
@@ -51,11 +52,11 @@ const TITLES: Record<Tab, [string, string]> = {
   home: ["لوحة التحكم", "Dashboard"], sell: ["المبيعات", "Sales"], buy: ["المخزون والمشتريات", "Inventory & purchases"], stock: ["المخزون والمشتريات", "Inventory & purchases"],
   expense: ["المصروفات", "Expenses"], debts: ["الديون والحقوق", "Debts & receivables"], contacts: ["العملاء والموردون", "Customers & suppliers"],
   settings: ["الإعدادات", "Settings"], help: ["المساعدة والدعم", "Help & support"],
-  invoices: ["الفواتير التفصيلية", "Detailed invoices"], accounting: ["القيود ودليل الحسابات", "Journal & accounts"],
+  history: ["سجل العمليات", "Activity history"], invoices: ["سجل الفواتير", "Invoice history"],
   cash: ["الصناديق والتحويلات", "Cash & transfers"], reports: ["التقارير والتحليلات", "Reports & analytics"],
-  warehouse: ["المستودعات والتحويل", "Warehouses & transfers"], partners: ["كشوف الحسابات وأعمار الديون", "Statements & aging"],
+  partners: ["كشوف الحسابات وأعمار الديون", "Statements & aging"],
   branches: ["الفروع", "Branches"], ai: ["المساعد الذكي والصوت", "AI assistant & voice"],
-  company: ["الشركة والعملات والإقفال", "Company, currencies & closing"], owner: ["لوحة مالك المنصة", "Platform owner"],
+  owner: ["لوحة مالك المنصة", "Platform owner"],
 };
 const ORG_KEY = "sama-org";
 // Screens that are not needed to open the app or to sell load on first use, so the first
@@ -109,9 +110,10 @@ function signOutClean() {
   return supabase.auth.signOut();
 }
 const BRANCH_KEY = "sama-branch:";
+// The journal/accounts, warehouses and company sections of ProWorkspace have no tab any more,
+// so a link inside ProWorkspace to one of them goes nowhere (see onSection below).
 const PRO_SECTION: Partial<Record<Tab, ProSection>> = {
-  accounting: "accounting", cash: "cash", reports: "reports", warehouse: "inventory", partners: "contacts",
-  branches: "branches", ai: "ai", company: "settings", owner: "owner",
+  cash: "cash", reports: "reports", partners: "contacts", branches: "branches", ai: "ai", owner: "owner",
 };
 
 function readStore(key: string): string | null {
@@ -375,8 +377,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const consumeCode = useCallback(() => setPendingCode(null), []);
   const [invoiceKind, setInvoiceKind] = useState<"sales" | "purchases">("sales");
   const openPro = useCallback((section: string) => {
-    const map: Record<string, Tab> = { cash: "cash", reports: "reports", branches: "branches", settings: "company", home: "accounting" };
-    go(map[section] ?? "accounting");
+    const map: Record<string, Tab> = { cash: "cash", reports: "reports", branches: "branches", settings: "settings" };
+    go(map[section] ?? "history");
   }, [go]);
   const switchOrg = useCallback((id: string) => {
     generation.current++;
@@ -421,21 +423,23 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   }
 
   // Always on top of every screen and sheet, below the phone's status bar (safe area), so it is
-  // never hidden behind the clock or at the bottom of a long page.
+  // never hidden behind the clock or at the bottom of a long page. A solid colour with white text:
+  // readable in light and dark mode alike (white on these shades is above 5:1 contrast).
+  const toastBg = msg?.type === "ok" ? "#047857" : "#B91C1C";
   const toast = msg && (
     <div key={msg.at} role={msg.type === "err" ? "alert" : "status"} aria-live={msg.type === "err" ? "assertive" : "polite"} onClick={() => setMsg(null)}
-      className="sama-toast fixed inset-x-3 z-[100] mx-auto flex max-w-xl items-start gap-3 rounded-2xl border bg-[var(--p-surface,#fff)] px-4 py-3 shadow-2xl"
-      style={{ top: "max(env(safe-area-inset-top), 12px)", borderColor: msg.type === "ok" ? "var(--p-green, #18B879)" : "var(--p-red, #E5484D)" }}>
-      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full text-white" style={{ background: msg.type === "ok" ? "var(--p-green, #18B879)" : "var(--p-red, #E5484D)" }}>
+      className="sama-toast fixed inset-x-3 z-[100] mx-auto flex max-w-xl items-start gap-3 rounded-2xl px-4 py-3 text-white shadow-2xl ring-1 ring-black/10"
+      style={{ top: "max(env(safe-area-inset-top), 12px)", background: toastBg }}>
+      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/20">
         {msg.type === "ok" ? <CheckCircle2 className="h-5 w-5" /> : <AlertTriangle className="h-5 w-5" />}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[13px] font-bold" style={{ color: msg.type === "ok" ? "var(--p-green, #18B879)" : "var(--p-red, #E5484D)" }}>
+        <span className="block text-[13px] font-bold text-white/90">
           {msg.type === "ok" ? tr("تمت العملية", "Done") : tr("لم تتم العملية", "Not done")}
         </span>
-        <span className="block text-[15px] font-semibold leading-6 text-[var(--p-ink,#0F172A)]">{msg.text}</span>
+        <span className="block break-words text-[15px] font-semibold leading-6 text-white">{msg.text}</span>
       </span>
-      <X className="mt-1 h-4 w-4 shrink-0 text-[var(--p-muted)]" aria-hidden />
+      <X className="mt-1 h-4 w-4 shrink-0 text-white/80" aria-hidden />
     </div>
   );
 
@@ -490,10 +494,10 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     fullAccess && { id: "contact", ar: "زبون أو مورد", en: "Customer or supplier", hintAr: "إضافة اسم وهاتف", hintEn: "Add a name and phone", icon: "customers", tile: "purple", run: () => go("contacts") },
   ] as Array<QuickAction | false>).filter((a): a is QuickAction => !!a);
   const extra: QuickAction[] = fullAccess ? [
-    { id: "invoices", ar: "الفواتير التفصيلية", en: "Detailed invoices", hintAr: "ضرائب وخصومات وآجل", hintEn: "Tax, discounts, credit", icon: "invoice", tile: "blue", run: () => go("invoices") },
+    { id: "invoices", ar: "سجل الفواتير", en: "Invoice history", hintAr: "الداخلة والخارجة", hintEn: "Incoming and outgoing", icon: "invoice", tile: "blue", run: () => go("invoices") },
     { id: "cash", ar: "الصناديق", en: "Cash boxes", hintAr: "أرصدة وتحويلات", hintEn: "Balances & transfers", icon: "cashbox", tile: "navy", run: () => go("cash") },
     { id: "reports", ar: "التقارير", en: "Reports", hintAr: "ميزان وقوائم مالية", hintEn: "Trial balance & statements", icon: "reports", tile: "purple", run: () => go("reports") },
-    { id: "accounting", ar: "القيود", en: "Journal", hintAr: "قيد يومية وعكس", hintEn: "Entries & reversals", icon: "revenue", tile: "green", run: () => go("accounting") },
+    { id: "history", ar: "سجل العمليات", en: "Activity history", hintAr: "كل ما سُجّل بالترتيب", hintEn: "Everything recorded, in order", icon: "revenue", tile: "green", run: () => go("history") },
   ] : [];
   const catalog = new Map<string, QuickAction>([...actions, ...extra].map((a) => [a.id === "contact" ? "contacts" : a.id, a]));
   const ranked = rankActions(ctx.orgId, ctx.userId, [...catalog.keys()] as ActionId[]);
@@ -546,7 +550,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         <div className="p-main">
           <Topbar title={group ? tr(...group.title) : tr(...TITLES[tab])} subtitle={`${ctx.orgName}${branchName ? ` · ${branchName}` : ""}${tab === "home" ? ` · ${dateText(new Date(), lang)}` : ""}`}
             onSearch={() => setSearchOpen(true)} notes={notes} userName={userName} orgName={ctx.orgName} email={ctx.email}
-            currency={ctx.currency} onCurrency={fullAccess ? () => openPro("settings") : undefined}
+            currency={ctx.currency} onCurrency={fullAccess ? () => setFxOpen(true) : undefined}
             lang={lang} onLang={() => setLang(lang === "ar" ? "en" : "ar")} dark={dark} onTheme={() => setAppearance(dark ? "light" : "dark")}
             profileMenu={profileMenu} onMobileMenu={() => setSheet("more")} />
 
@@ -602,17 +606,13 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {tab === "contacts" && <ContactsScreen ctx={ctx} notify={notify} onDone={changed} />}
               {tab === "settings" && <SettingsScreen appearance={appearance} setAppearance={setAppearance} lang={lang} setLang={setLang} planLine={planLine}
                 onSubscription={() => setSheet("subscription")} onStaff={manager ? () => setSheet("staff") : null} onCodes={ctx.isPlatformOwner ? () => go("owner") : null}
-                onPro={fullAccess ? () => go("company") : null} onFx={fullAccess ? () => setFxOpen(true) : null} fxLine={fxLine} onDoctor={() => setDoctorOpen(true)} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
+                onFx={fullAccess ? () => setFxOpen(true) : null} fxLine={fxLine} onDoctor={() => setDoctorOpen(true)} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
               {tab === "help" && <HelpScreen />}
               {tab === "owner" && ctx.isPlatformOwner && <PlatformScreen notify={notify} />}
-              {tab === "invoices" && (
-                <div className="p-seg mb-4" role="group" aria-label={tr("نوع الفواتير", "Invoice type")}>
-                  <button type="button" aria-pressed={invoiceKind === "sales"} onClick={() => setInvoiceKind("sales")}>{tr("فواتير المبيعات", "Sales invoices")}</button>
-                  <button type="button" aria-pressed={invoiceKind === "purchases"} onClick={() => setInvoiceKind("purchases")}>{tr("فواتير المشتريات", "Purchase invoices")}</button>
-                </div>
-              )}
-              {isProTab(tab) && (
-                <ProWorkspace section={tab === "invoices" ? invoiceKind : (PRO_SECTION[tab] ?? "accounting")} orgId={ctx.orgId} lang={lang}
+              {tab === "history" && <ActivityFeed ctx={ctx} />}
+              {tab === "invoices" && <InvoiceHistory ctx={ctx} kind={invoiceKind} onKind={setInvoiceKind} openReceipt={(id) => void openReceipt(id)} />}
+              {isProTab(tab) && PRO_SECTION[tab] && (
+                <ProWorkspace section={PRO_SECTION[tab]!} orgId={ctx.orgId} lang={lang}
                   onSection={(s) => {
                     const back = (Object.entries(PRO_SECTION) as Array<[Tab, ProSection]>).find(([, v]) => v === s)?.[0];
                     if (s === "sales" || s === "purchases") { setInvoiceKind(s); go("invoices"); }

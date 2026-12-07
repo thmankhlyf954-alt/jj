@@ -2,10 +2,11 @@
 import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Camera, Home, Minus, MoreHorizontal, Package, Phone, Plus, Printer, RefreshCw, RotateCcw, ScanSearch, Share2, ShoppingCart,
+  Camera, Home, Image as ImageIcon, Minus, MoreHorizontal, Package, Phone, Plus, Printer, RefreshCw, RotateCcw, ScanSearch, Share2, ShoppingCart,
   Trash2, Truck, Users, Wallet, Wrench, X, Zap,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { shareNodeAsImage } from "@/lib/share-image";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { isPack } from "@/lib/pack";
 import { useBarcodeScan } from "./BarcodeCamera";
@@ -537,11 +538,16 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                     <button onClick={() => step(l.key, 1000n)} className="grid h-11 w-10 place-items-center" aria-label={tr("زيادة", "Increase")}><Plus className="h-4 w-4" /></button>
                   </div>
                   <span className="text-[var(--muted)]">×</span>
-                  <input className={`field num min-w-0 flex-1 ${l.price ? "" : "!border-[var(--primary)]"}`} inputMode="decimal" value={l.price} placeholder={sales ? tr("سعر البيع", "Selling price") : tr("سعر الشراء", "Cost price")} onChange={(e) => edit(l.key, { price: e.target.value })}
+                  <input className={`field num min-w-0 flex-1 !min-h-12 !text-lg font-bold ${l.price ? "" : "!border-[var(--primary)]"}`} inputMode="decimal" value={l.price} placeholder={sales ? tr("سعر البيع", "Selling price") : tr("سعر الشراء", "Cost price")} onChange={(e) => edit(l.key, { price: e.target.value })}
                     aria-label={`${tr("السعر", "Price")} (${l.cur === "other" && dual.other ? dual.other : ctx.currency})`} />
-                  <FxCurToggle ctx={ctx} dual={dual} cur={l.cur ?? "shop"} onCur={(c) => edit(l.key, { cur: c, price: dual.convertText(l.price, l.cur ?? "shop", c) })} />
                 </div>
-                <FxHint ctx={ctx} dual={dual} text={l.price} cur={l.cur ?? "shop"} className="text-end" />
+                {/* Its own row: the larger currency switch would squeeze the price on a 360px phone. */}
+                {dual.other && (
+                  <div className="mt-2 flex items-center gap-2">
+                    <FxCurToggle large ctx={ctx} dual={dual} cur={l.cur ?? "shop"} onCur={(c) => edit(l.key, { cur: c, price: dual.convertText(l.price, l.cur ?? "shop", c) })} />
+                    <FxHint ctx={ctx} dual={dual} text={l.price} cur={l.cur ?? "shop"} className="!mt-0 min-w-0 flex-1 text-end" />
+                  </div>
+                )}
                 {!sales && l.pack && (
                   <div className="mt-2 flex items-center gap-2">
                     <div className="seg flex-1" role="group" aria-label={tr("الشراء بـ", "Buy by")}>
@@ -773,9 +779,20 @@ export function ReceiptView({ ctx, receipt, fresh, onClose, notify, onReturn }: 
   const phone = normalizePhone(receipt.partyPhone, dialCodeFor(ctx.currency));
   const text = receiptText(receipt, ctx.orgName, ctx.decimals);
   const debt = receipt.total - receipt.paid;
+  // The receipt «paper» sent as a picture: WhatsApp shows it as a photo, not plain text.
+  const paperRef = useRef<HTMLDivElement>(null);
+  const [imgBusy, setImgBusy] = useState(false);
+  async function sendImage() {
+    if (!paperRef.current) return;
+    setImgBusy(true);
+    try {
+      await shareNodeAsImage(paperRef.current, `${tr("فاتورة", "invoice")}-${receipt.number}.png`, tr(`فاتورة ${receipt.number}`, `Invoice ${receipt.number}`));
+    } catch (e) { notify("err", tr("تعذر تجهيز الصورة: ", "Could not prepare the picture: ") + (e instanceof Error ? e.message : String(e))); }
+    setImgBusy(false);
+  }
   return (
     <Sheet title={receipt.kind === "sales" ? tr("إيصال البيع", "Sale receipt") : tr("إيصال الشراء", "Purchase receipt")} onClose={onClose}>
-      <div className={`paper print-area mx-1 mb-6 px-5 pb-6 pt-5 ${fresh ? "printing" : ""}`}>
+      <div ref={paperRef} className={`paper print-area mx-1 mb-6 px-5 pb-6 pt-5 ${fresh ? "printing" : ""}`}>
         <div className="text-center">
           <div className="text-xl font-bold">{ctx.orgName}</div>
           <div className="mt-1 text-sm text-[var(--muted)]">{receipt.kind === "sales" ? tr("فاتورة بيع", "Sale") : tr("فاتورة شراء", "Purchase")} <span className="num">{receipt.number}</span></div>
@@ -806,6 +823,9 @@ export function ReceiptView({ ctx, receipt, fresh, onClose, notify, onReturn }: 
         )}
         <p className="mt-4 text-center text-sm text-[var(--muted)]">{receipt.kind === "sales" ? tr("شكراً لزيارتكم", "Thank you for your visit") : tr("شكراً لتعاملكم", "Thank you for your business")}</p>
       </div>
+      <button type="button" disabled={imgBusy} className="btn mb-2 w-full !min-h-14 !bg-[#25D366] text-base font-bold !text-white" onClick={() => void sendImage()}>
+        <ImageIcon className="h-5 w-5" />{imgBusy ? tr("جارِ تجهيز الصورة…", "Preparing the picture…") : tr("إرسال الفاتورة كصورة (واتساب)", "Send as a picture (WhatsApp)")}
+      </button>
       <div className="grid grid-cols-2 gap-2">
         <button className="btn btn-night" onClick={() => void shareText(tr("إيصال", "Receipt"), text).catch((e) => notify("err", errText(e, tr)))}><Share2 className="h-4 w-4" />{tr("مشاركة", "Share")}</button>
         {phone ? (

@@ -2,7 +2,7 @@
 // Premium dashboard: real figures only. Period KPIs and charts come from lib/dashboard.ts (read-only);
 // "today" figures come from the existing loadToday (same numbers the old Today screen showed).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Clock3, HandCoins, RefreshCw, Store, TrendingUp, Wallet } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Clock3, HandCoins, PiggyBank, RefreshCw, Store, TrendingUp, Wallet } from "lucide-react";
 import { useFx } from "./fx";
 import { formatRate, otherCurrency } from "@/lib/fx";
 import { supabase } from "@/lib/supabase";
@@ -180,19 +180,28 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
                 </span>
               )}
             </div>
-            <div className="mt-4 grid grid-cols-3 gap-2">
-              {[
+            {(() => {
+              // «صافي ربح اليوم» = sales − cost of goods sold − expenses, today. Owner/admin/accountant
+              // only: the server gives a cashier no profit figure (today.profit is null for them).
+              const cards: Array<{ ar: string; en: string; v: bigint | undefined | null; sub: string; icon: React.ReactNode; neg?: boolean }> = [
                 { ar: "مبيعات اليوم", en: "Sales today", v: today?.salesToday, sub: today ? tr(`${today.salesCount} فاتورة`, `${today.salesCount} invoices`) : ctx.currency, icon: <TrendingUp className="h-4 w-4" /> },
+                ...(fullAccess ? [{ ar: "صافي ربح اليوم", en: "Net profit today", v: profitToday?.net, neg: !!profitToday && profitToday.net < 0n,
+                  sub: profitToday?.estimated ? tr("تقديري", "Estimate") : ctx.currency, icon: <PiggyBank className="h-4 w-4" /> }] : []),
                 { ar: "في الصندوق", en: "Cash", v: today?.cash, sub: ctx.currency, icon: <Wallet className="h-4 w-4" /> },
                 { ar: "لي عند الناس", en: "Owed to me", v: today?.owedToMe, sub: ctx.currency, icon: <HandCoins className="h-4 w-4" /> },
-              ].map((k) => (
-                <div key={k.ar} className="min-w-0 rounded-2xl bg-white/15 px-2.5 py-2.5 shadow-inner ring-1 ring-white/25 backdrop-blur">
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/85"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/20">{k.icon}</span><span className="truncate">{tr(k.ar, k.en)}</span></div>
-                  <div className="num mt-1.5 truncate text-[19px] font-extrabold" dir="ltr">{k.v === undefined || k.v === null ? (todayBusy ? "…" : "—") : formatMinor(k.v, ctx.decimals)}</div>
-                  <div className="truncate text-[10.5px] font-bold text-white/70">{k.sub}</div>
+              ];
+              return (
+                <div className={`mt-4 grid gap-2 ${cards.length === 4 ? "grid-cols-2" : "grid-cols-3"}`}>
+                  {cards.map((k) => (
+                    <div key={k.ar} className="min-w-0 rounded-2xl bg-white/15 px-2.5 py-2.5 shadow-inner ring-1 ring-white/25 backdrop-blur">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/85"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/20">{k.icon}</span><span className="truncate">{tr(k.ar, k.en)}</span></div>
+                      <div className={`num mt-1.5 truncate text-[19px] font-extrabold ${k.neg ? "text-[#FFC2C8]" : ""}`} dir="ltr">{k.v === undefined || k.v === null ? (todayBusy ? "…" : "—") : formatMinor(k.v, ctx.decimals)}</div>
+                      <div className="truncate text-[10.5px] font-bold text-white/70">{k.sub}</div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              );
+            })()}
           </div>
         </div>
       </section>
