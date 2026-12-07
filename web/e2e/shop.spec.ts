@@ -104,6 +104,40 @@ test("offline: a debt payment uses the saved debts and is sent when the internet
   expect(String(sent.args.p_key)).toMatch(/^offline-pay-/);
 });
 
+test("buying goods by hand: no camera needed, a new item is typed with its quantity and price", async ({ page }) => {
+  const calls = await mockBackend(page);
+  await page.route("https://mock.supabase.co/rest/v1/rpc/upsert_quick_product", async (r) => {
+    calls.push({ fn: "upsert_quick_product", args: JSON.parse(r.request().postData() || "{}") });
+    return r.fulfill({ json: { id: "p-new" } });
+  });
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
+  await page.getByRole("tab", { name: "شراء بضاعة" }).click();
+  // An empty line to fill in by hand.
+  await page.getByRole("button", { name: "إضافة يدوية بدون كاميرا" }).click();
+  await page.getByPlaceholder("اسم الصنف", { exact: true }).fill("سكر 1 كغ");
+  await page.getByRole("textbox", { name: "العدد" }).fill("4");
+  await page.getByPlaceholder("سعر الشراء").fill("2.50");
+  // Typing a name and pressing Enter adds it too.
+  const search = page.getByPlaceholder("اسم الصنف الذي اشتريته");
+  await search.fill("رز 5 كغ");
+  await search.press("Enter");
+  await expect(page.locator('input[value="رز 5 كغ"]')).toHaveCount(1);
+  await expect(search).toHaveValue("");
+  await page.getByPlaceholder("سعر الشراء").nth(1).fill("7");
+  await page.getByRole("button", { name: "شراء", exact: true }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
+  expect(calls.filter((c) => c.fn === "upsert_quick_product").map((c) => c.args.p_name)).toEqual(["سكر 1 كغ", "رز 5 كغ"]);
+  const trade = calls.find((c) => c.fn === "record_shop_trade")!;
+  expect(trade.args.p_kind).toBe("purchase");
+  expect(trade.args.p_lines).toEqual([
+    { product_id: "p-new", qty_milli: "4000", unit_minor: "250" },
+    { product_id: "p-new", qty_milli: "1000", unit_minor: "700" },
+  ]);
+});
+
 test("inventory and purchases are one section; a carton purchase is sent as exact piece lines", async ({ page }) => {
   const calls = await mockBackend(page);
   await page.goto("/");
