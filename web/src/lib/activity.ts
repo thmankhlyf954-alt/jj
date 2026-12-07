@@ -1,0 +1,30 @@
+// «سجل العمليات»: every past operation of the shop, newest first (get_activity_feed, 0069).
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+export type ActivityKind = "sale" | "purchase" | "return" | "received" | "paid" | "expense" | "stock";
+export type Activity = { kind: ActivityKind; ref: string | null; party: string | null; amountMinor: bigint; paidMinor: bigint | null; currency: string; at: string };
+
+const KINDS: ActivityKind[] = ["sale", "purchase", "return", "received", "paid", "expense", "stock"];
+const big = (v: unknown): bigint | null => (typeof v === "string" && /^-?\d{1,19}$/.test(v) ? BigInt(v) : null);
+
+export function toActivity(r: Record<string, unknown>): Activity | null {
+  const kind = KINDS.find((k) => k === r.kind);
+  const at = typeof r.at === "string" ? r.at : null;
+  if (!kind || !at) return null;
+  return {
+    kind, at, ref: typeof r.ref === "string" ? r.ref : null, party: typeof r.party === "string" ? r.party : null,
+    amountMinor: big(r.amount_minor) ?? 0n, paidMinor: big(r.paid_minor), currency: typeof r.currency === "string" ? r.currency : "",
+  };
+}
+
+export const ACTIVITY_LABEL: Record<ActivityKind, [string, string]> = {
+  sale: ["بيع", "Sale"], purchase: ["شراء بضاعة", "Purchase"], return: ["مرتجع", "Return"],
+  received: ["قبض من زبون", "Payment received"], paid: ["دفع لمورد", "Payment to supplier"],
+  expense: ["مصروف", "Expense"], stock: ["تعديل مخزون", "Stock change"],
+};
+
+export async function fetchActivity(sb: SupabaseClient, orgId: string, before: string | null, limit = 40): Promise<Activity[]> {
+  const { data, error } = await sb.rpc("get_activity_feed", { p_org: orgId, p_before: before, p_limit: limit });
+  if (error) throw new Error(error.message);
+  return (Array.isArray(data) ? data : []).map((r) => toActivity(r as Record<string, unknown>)).filter((a): a is Activity => a !== null);
+}

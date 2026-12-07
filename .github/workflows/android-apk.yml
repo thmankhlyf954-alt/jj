@@ -219,3 +219,12 @@ jobs:
             --title "سما $v" --latest \
             --notes "نسخة سما $v. رابط التنزيل الدائم لآخر نسخة: https://github.com/${{ github.repository }}/releases/latest/download/sama.apk"
           echo "### تنزيل: https://github.com/${{ github.repository }}/releases/latest/download/sama.apk" >> "$GITHUB_STEP_SUMMARY"
+      # Installed apps ask our own database for the newest build (GitHub's API is rate-limited per IP).
+      - name: Tell installed apps about this build
+        if: ${{ inputs.backend != 'validation' }}
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DB_URL" ]; then echo "::warning::SUPABASE_DB_URL is not set; apps fall back to GitHub"; exit 0; fi
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -X -q -c "update public.platform_settings set latest_build = greatest(coalesce(latest_build, 0), ${{ github.run_number }}) where id"
