@@ -418,8 +418,7 @@ export function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | 
     const items = readOutbox(box);
     if (!items.some((s) => s.status === "pending")) return { sent: 0, failed: 0, pending: 0 };
     const r = await flushOutbox(items, (s) => sendOffline(sb, s));
-    // Re-read before writing: an operation queued meanwhile must not be lost, and one deleted
-    // meanwhile by the user must not come back.
+    // Re-read before writing: an operation queued meanwhile must not be lost, one deleted
     // meanwhile by the user must not come back, and one the user retried meanwhile keeps the retry.
     const now = readOutbox(box);
     const before = new Map(items.map((s) => [s.key, JSON.stringify(s)]));
