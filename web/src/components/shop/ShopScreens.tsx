@@ -440,11 +440,12 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     }));
     // A name typed by hand that is already a saved item is that item: its stock moves and its
     // selling price is never touched by a purchase.
+    // A scanned (barcode) line keeps its own path, so its code is saved and the next scan finds it.
     cart = cart.map((l) => {
-      if (l.productId || !l.name.trim()) return l;
+      if (l.productId || l.barcode || !l.name.trim()) return l;
       const t = l.name.trim().toLowerCase();
       const saved = products.find((p) => p.name.trim().toLowerCase() === t);
-      return saved ? { ...l, productId: saved.id, name: saved.name, barcode: null } : l;
+      return saved ? { ...l, productId: saved.id, name: saved.name } : l;
     });
     total = cartTotal(cart);
   } catch (e) { parseError = errText(e, tr); }
