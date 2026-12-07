@@ -30,12 +30,10 @@ export const NAV_ENTRIES: NavEntry[] = [
   { id: "history", ar: "سجل العمليات", en: "Activity history", icon: "invoice", tab: "history", group: "accounts" },
   { id: "cash", ar: "الصناديق والتحويلات", en: "Cash & transfers", icon: "cashbox", tab: "cash", full: true, group: "accounts" },
   { id: "reports", ar: "التقارير والتحليلات", en: "Reports & analytics", icon: "reports", tab: "reports", full: true, group: "accounts" },
-  { id: "ai", ar: "المساعد الذكي والصوت", en: "AI assistant & voice", icon: "scan", tab: "ai", full: true, group: "accounts" },
-  { id: "branches", ar: "الفروع", en: "Branches", icon: "branches", tab: "branches", full: true, group: "manage" },
   { id: "staff", ar: "الموظفون", en: "Employees", icon: "employees", manage: true, group: "manage" },
   { id: "owner", ar: "لوحة مالك المنصة", en: "Platform owner", icon: "crown", tab: "owner", platform: true, group: "manage" },
   { id: "settings", ar: "الإعدادات", en: "Settings", icon: "settings", tab: "settings", group: "system" },
-  { id: "help", ar: "المساعدة والدعم", en: "Help & support", icon: "support", tab: "help", group: "system" },
+  { id: "help", ar: "الدعم", en: "Support", icon: "support", tab: "help", group: "system" },
 ];
 
 export function entriesFor(fullAccess: boolean, canManage: boolean, platformOwner = false): NavEntry[] {

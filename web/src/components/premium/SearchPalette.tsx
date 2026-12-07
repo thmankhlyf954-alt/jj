@@ -53,14 +53,12 @@ const SECTIONS: ReadonlyArray<{ tab: Tab; ar: string; en: string; icon: IconT }>
   { tab: "debts", ar: "الديون والحقوق", en: "Debts", icon: Handshake },
   { tab: "contacts", ar: "العملاء والموردون", en: "Customers & suppliers", icon: Users },
   { tab: "settings", ar: "الإعدادات", en: "Settings", icon: Settings },
-  { tab: "help", ar: "المساعدة والدعم", en: "Help & support", icon: Headset },
+  { tab: "help", ar: "الدعم", en: "Support", icon: Headset },
   { tab: "invoices", ar: "سجل الفواتير", en: "Invoice history", icon: ShoppingCart },
   { tab: "history", ar: "سجل العمليات", en: "Activity history", icon: Wallet },
   { tab: "cash", ar: "الصناديق والتحويلات", en: "Cash & transfers", icon: Wallet },
   { tab: "reports", ar: "التقارير والتحليلات", en: "Reports & analytics", icon: Settings },
   { tab: "partners", ar: "كشوف الحسابات وأعمار الديون", en: "Statements & aging", icon: Users },
-  { tab: "branches", ar: "الفروع", en: "Branches", icon: House },
-  { tab: "ai", ar: "المساعد الذكي والصوت", en: "AI assistant & voice", icon: Headset },
 ];
 
 const MAX_PER_GROUP = 6;

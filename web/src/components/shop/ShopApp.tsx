@@ -26,6 +26,7 @@ import { TillSheet, canCloseTill } from "./TillSheet";
 import { DoctorSheet } from "./DoctorSheet";
 import { ActivityFeed } from "./ActivityFeed";
 import { InvoiceHistory } from "./InvoiceHistory";
+import { SupportChat } from "./SupportChat";
 import { FxEditor, useFx } from "@/components/premium/fx";
 import { formatRate, otherCurrency } from "@/lib/fx";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } from "./ShopScreens";
@@ -38,7 +39,7 @@ import { entriesFor, groupOf, type NavEntry } from "@/components/premium/nav";
 import { AddSheet, BottomNav, MenuButton, MoreSheet, NotificationsList, PSheet, Sidebar, Topbar, type Note, type QuickAction } from "@/components/premium/Chrome";
 import { Dashboard } from "@/components/premium/Dashboard";
 import { SearchPalette } from "@/components/premium/SearchPalette";
-import { HelpScreen, SettingsScreen, type Appearance } from "@/components/premium/SystemScreens";
+import { SettingsScreen, type Appearance } from "@/components/premium/SystemScreens";
 import { hasHabits, rankActions, recordUse, type ActionId } from "@/components/premium/usage";
 import { Icon3D, SamaLogo, type Icon3DName } from "@/components/premium/Icon3D";
 import "./shop.css";
@@ -51,11 +52,10 @@ const APPEARANCE_KEY = "sama-appearance";
 const TITLES: Record<Tab, [string, string]> = {
   home: ["لوحة التحكم", "Dashboard"], sell: ["المبيعات", "Sales"], buy: ["المخزون والمشتريات", "Inventory & purchases"], stock: ["المخزون والمشتريات", "Inventory & purchases"],
   expense: ["المصروفات", "Expenses"], debts: ["الديون والحقوق", "Debts & receivables"], contacts: ["العملاء والموردون", "Customers & suppliers"],
-  settings: ["الإعدادات", "Settings"], help: ["المساعدة والدعم", "Help & support"],
+  settings: ["الإعدادات", "Settings"], help: ["الدعم", "Support"],
   history: ["سجل العمليات", "Activity history"], invoices: ["سجل الفواتير", "Invoice history"],
   cash: ["الصناديق والتحويلات", "Cash & transfers"], reports: ["التقارير والتحليلات", "Reports & analytics"],
   partners: ["كشوف الحسابات وأعمار الديون", "Statements & aging"],
-  branches: ["الفروع", "Branches"], ai: ["المساعد الذكي والصوت", "AI assistant & voice"],
   owner: ["لوحة مالك المنصة", "Platform owner"],
 };
 const ORG_KEY = "sama-org";
@@ -113,7 +113,7 @@ const BRANCH_KEY = "sama-branch:";
 // The journal/accounts, warehouses and company sections of ProWorkspace have no tab any more,
 // so a link inside ProWorkspace to one of them goes nowhere (see onSection below).
 const PRO_SECTION: Partial<Record<Tab, ProSection>> = {
-  cash: "cash", reports: "reports", partners: "contacts", branches: "branches", ai: "ai", owner: "owner",
+  cash: "cash", reports: "reports", partners: "contacts", owner: "owner",
 };
 
 function readStore(key: string): string | null {
@@ -377,7 +377,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const consumeCode = useCallback(() => setPendingCode(null), []);
   const [invoiceKind, setInvoiceKind] = useState<"sales" | "purchases">("sales");
   const openPro = useCallback((section: string) => {
-    const map: Record<string, Tab> = { cash: "cash", reports: "reports", branches: "branches", settings: "settings" };
+    const map: Record<string, Tab> = { cash: "cash", reports: "reports", settings: "settings" };
     go(map[section] ?? "history");
   }, [go]);
   const switchOrg = useCallback((id: string) => {
@@ -607,9 +607,9 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {tab === "settings" && <SettingsScreen appearance={appearance} setAppearance={setAppearance} lang={lang} setLang={setLang} planLine={planLine}
                 onSubscription={() => setSheet("subscription")} onStaff={manager ? () => setSheet("staff") : null} onCodes={ctx.isPlatformOwner ? () => go("owner") : null}
                 onFx={fullAccess ? () => setFxOpen(true) : null} fxLine={fxLine} onDoctor={() => setDoctorOpen(true)} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
-              {tab === "help" && <HelpScreen />}
+              {tab === "help" && <SupportChat ctx={ctx} />}
               {tab === "owner" && ctx.isPlatformOwner && <PlatformScreen notify={notify} />}
-              {tab === "history" && <ActivityFeed ctx={ctx} />}
+              {tab === "history" && <ActivityFeed ctx={ctx} canCancelOps={manager} notify={notify} onChanged={changed} />}
               {tab === "invoices" && <InvoiceHistory ctx={ctx} kind={invoiceKind} onKind={setInvoiceKind} openReceipt={(id) => void openReceipt(id)} />}
               {isProTab(tab) && PRO_SECTION[tab] && (
                 <ProWorkspace section={PRO_SECTION[tab]!} orgId={ctx.orgId} lang={lang}

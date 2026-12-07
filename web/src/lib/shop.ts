@@ -11,7 +11,7 @@ import { cartonLines } from "./pack.ts";
 import { sharedRead } from "./read-memo.ts";
 import { flushOutbox, makeOfflineSale, outboxKey, readOutbox, writeOutbox, type OutboxSale, type SendResult } from "./outbox.ts";
 import { parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
-import { parseReturnContext, previewReturn, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
+import { hasReturnable, parseReturnContext, previewReturn, selectAll, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
 
 export type ShopContext = {
   userId: string;
@@ -528,6 +528,26 @@ export async function recordSalesReturn(
     returnId: r.return_id, number: r.number, total: BigInt(r.total_minor ?? preview.total.toString()),
     refund: BigInt(r.refund_minor ?? refund.toString()), credit: BigInt(r.credit_minor ?? credit.toString()), replayed: r.replayed === true,
   };
+}
+
+/* ---------------- إلغاء عملية من سجل العمليات ---------------- */
+/**
+ * Cancels an operation through the existing server workflows, never by deleting anything:
+ * a sale → a full return of what is left on it (the customer's debt on the invoice is credited
+ * first, the rest refunded from the cash box, goods back in stock); an expense → its journal
+ * entry reversed. Retrying with the same operation reuses the same key, so nothing is doubled.
+ */
+export async function cancelOperation(sb: SupabaseClient, ctx: ShopContext, kind: "sale" | "expense", id: string): Promise<void> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) fail("لم تُلغَ العملية", "رقم العملية غير صالح");
+  if (kind === "sale") {
+    const rc = await loadReturnContext(sb, id);
+    if (!hasReturnable(rc)) fail("لم تُلغَ العملية", "هذه الفاتورة أُرجعت كاملة من قبل");
+    await recordSalesReturn(sb, ctx, rc, selectAll(rc), "credit_first", "إلغاء الفاتورة");
+    return;
+  }
+  await keyed(ctx, `cancel:${ctx.orgId}:${id}`, { id }, "shop-cancel", (key) => sb.rpc("reverse_journal_entry", {
+    p_entry: id, p_key: key, p_memo: "إلغاء مصروف", p_date: null,
+  }), "لم تُلغَ العملية");
 }
 
 /* ---------------- إغلاق الصندوق ---------------- */
