@@ -71,23 +71,32 @@ test("offline: an expense is kept on the phone and sent when the internet return
 
 test("offline: a debt payment uses the saved debts and is sent when the internet returns", async ({ page, context }) => {
   const calls = await mockBackend(page);
-  await page.route("https://mock.supabase.co/rest/v1/v_contact_balances*", (r) => r.fulfill({ json: [
+  // Mocked routes answer even when the browser is offline, so they fail on purpose while offline.
+  let offline = false;
+  let paid = false;
+  await page.route("https://mock.supabase.co/rest/v1/v_contact_balances*", (r) => (offline ? r.abort("internetdisconnected") : r.fulfill({ json: paid ? [] : [
     { contact_id: "c1", name: "أبو خالد", phone: null, account_side: "receivable", currency: "USD", balance_minor: "1250" },
-  ] }));
+  ] })));
+  await page.route("https://mock.supabase.co/rest/v1/rpc/post_contact_payment", async (r) => {
+    if (offline) return r.abort("internetdisconnected");
+    calls.push({ fn: "post_contact_payment", args: JSON.parse(r.request().postData() || "{}") });
+    paid = true;
+    return r.fulfill({ json: "pay-1" });
+  });
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
   await page.getByRole("dialog").getByText("العملاء والديون").click();
   const row = page.getByRole("button", { name: /أبو خالد/ });
   await expect(row).toBeVisible();
-  await context.setOffline(true);
+  await context.setOffline(true); offline = true;
   await row.click();
   await page.getByRole("button", { name: "قبضت" }).click();
   await expect(page.getByText("حُفظت الدفعة على الجهاز")).toBeVisible();
   // Fully paid on this device: it leaves the list until the server says otherwise.
   await expect(page.getByRole("button", { name: /أبو خالد/ })).toHaveCount(0);
   expect(calls.filter((c) => c.fn === "post_contact_payment")).toHaveLength(0);
-  await context.setOffline(false);
+  await context.setOffline(false); offline = false;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect.poll(() => calls.filter((c) => c.fn === "post_contact_payment").length, { timeout: 15_000 }).toBe(1);
   const sent = calls.find((c) => c.fn === "post_contact_payment")!;

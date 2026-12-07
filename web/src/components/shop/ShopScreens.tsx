@@ -24,7 +24,7 @@ import {
   type Receipt,
 } from "@/lib/share";
 import {
-  addContact, cartTotal, categoriesOf, listBalances, listContacts, listLinkedDebts, receiveLinkedPayment, LOST_CONNECTION, listProducts, loadRecent, loadToday, recordExpense, recordTrade, settleBalance,
+  addContact, cartTotal, categoriesOf, listBalances, listContacts, listLinkedDebts, receiveLinkedPayment, LOST_CONNECTION, listProducts, loadRecent, loadToday, recordExpense, recordTrade, settleBalance, syncOutbox,
   queueOfflineTrade, queueOfflineExpense, queueOfflinePayment, applyQueued, saveBalancesCopy, loadBalancesCopy,
   type Balance, type CartLine, type RecentItem, type ShopContact, type ShopContext, type ShopProduct, type TodayFigures,
 } from "@/lib/shop";
@@ -687,12 +687,24 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   // Dollar-linked customers known from the last copy: offline, they are never paid by the book value.
   const linkedIdsKey = cacheKey("linked", ctx.orgId, ctx.currency);
   const [savedLinked, setSavedLinked] = useState<Set<string>>(new Set());
+  // Offline payments are allowed only once the dollar-linked list is known (fetched or saved).
+  const [linkedKnown, setLinkedKnown] = useState(false);
   const load = useCallback(async () => {
     const box = outboxKey(ctx.orgId, ctx.userId);
     const copy = loadBalancesCopy(ctx);
     setSavedLinked(new Set(loadCache<string>(linkedIdsKey)));
+    let saved = false;
+    try { saved = typeof localStorage !== "undefined" && localStorage.getItem(linkedIdsKey) !== null; } catch { /* no storage */ }
+    setLinkedKnown(saved);
     if (copy.length) setRows((cur) => (cur.length ? cur : applyQueued(copy, readOutbox(box))));
+    // Known to be offline: the saved copy at once, without waiting for requests that cannot succeed.
+    if (copy.length && typeof navigator !== "undefined" && navigator.onLine === false) {
+      setRows(applyQueued(copy, readOutbox(box)));
+      return;
+    }
     try {
+      // Send what is queued first, so an operation the server already has is not counted twice.
+      await syncOutbox(supabase, ctx).catch(() => undefined);
       const [b, got] = await Promise.all([listBalances(supabase, ctx), listLinkedDebts(supabase, ctx).catch(() => null)]);
       const l = got ?? new Map<string, LinkedDebt>();
       // The offline copy is kept only when the dollar-linked list is known too.
@@ -700,6 +712,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
         saveBalancesCopy(ctx, b);
         saveCache(linkedIdsKey, [...got.keys()]);
         setSavedLinked(new Set(got.keys()));
+        setLinkedKnown(true);
       }
       setRows(applyQueued(b, readOutbox(box))); setLinked(l);
     } catch (e) {
@@ -723,7 +736,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
       const v = dual.toShopMinor(amount || "0", amountCur);
       const ld = b.side === "receivable" ? linked.get(b.contactId) : undefined;
       // A dollar-linked debt is revalued at the server's rate, so it is never queued offline.
-      const offlineOk = !ld && !savedLinked.has(b.contactId) && mayQueue(ctx.role, "payment");
+      const offlineOk = linkedKnown && !ld && !savedLinked.has(b.contactId) && mayQueue(ctx.role, "payment");
       const queue = () => {
         queueOfflinePayment(ctx, b, v);
         notify("ok", tr("حُفظت الدفعة على الجهاز وستُرسل عند عودة الإنترنت.", "Payment saved on this device; it will be sent when the internet is back."));

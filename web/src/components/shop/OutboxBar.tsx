@@ -8,7 +8,7 @@ import type { ShopContext } from "@/lib/shop";
 import { useTr } from "@/components/premium/i18n";
 
 export function OutboxBar({ ctx, items, open, onToggle, onSync, onChange }: {
-  ctx: ShopContext; items: OutboxItem[]; open: boolean; onToggle: () => void; onSync: () => void; onChange: (next: OutboxItem[]) => void;
+  ctx: ShopContext; items: OutboxItem[]; open: boolean; onToggle: () => void; onSync: () => void; onChange: (change: (current: OutboxItem[]) => OutboxItem[]) => void;
 }) {
   const tr = useTr();
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -37,12 +37,12 @@ export function OutboxBar({ ctx, items, open, onToggle, onSync, onChange }: {
               {x.status === "failed" && (confirm === x.key ? (
                 <div className="mt-1 flex gap-2 text-xs">
                   <span className="flex-1">{tr("حذفها يعني أن العملية لن تُسجَّل أبداً. متأكد؟", "Deleting means this operation is never recorded. Sure?")}</span>
-                  <button type="button" className="btn btn-soft !min-h-8 !px-2 text-xs" onClick={() => { onChange(items.filter((i) => i.key !== x.key)); setConfirm(null); }}>{tr("احذف", "Delete")}</button>
+                  <button type="button" className="btn btn-soft !min-h-8 !px-2 text-xs" onClick={() => { onChange((cur) => cur.filter((i) => i.key !== x.key)); setConfirm(null); }}>{tr("احذف", "Delete")}</button>
                   <button type="button" className="btn btn-soft !min-h-8 !px-2 text-xs" onClick={() => setConfirm(null)}>{tr("لا", "No")}</button>
                 </div>
               ) : (
                 <div className="mt-1 flex gap-2">
-                  <button type="button" className="btn btn-soft !min-h-8 flex-1 text-xs" onClick={() => onChange(retryFailed(items, x.key))}>{tr("أعد المحاولة", "Retry")}</button>
+                  <button type="button" className="btn btn-soft !min-h-8 flex-1 text-xs" onClick={() => onChange((cur) => retryFailed(cur, x.key))}>{tr("أعد المحاولة", "Retry")}</button>
                   <button type="button" className="btn btn-soft !min-h-8 text-xs" onClick={() => setConfirm(x.key)}>{tr("حذف", "Delete")}</button>
                 </div>
               ))}

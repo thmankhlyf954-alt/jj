@@ -420,10 +420,16 @@ export function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | 
     const r = await flushOutbox(items, (s) => sendOffline(sb, s));
     // Re-read before writing: an operation queued meanwhile must not be lost, and one deleted
     // meanwhile by the user must not come back.
+    // meanwhile by the user must not come back, and one the user retried meanwhile keeps the retry.
     const now = readOutbox(box);
-    const handled = new Set(items.map((s) => s.key));
-    const still = new Set(now.map((s) => s.key));
-    writeOutbox(box, [...r.left.filter((s) => still.has(s.key)), ...now.filter((s) => !handled.has(s.key))]);
+    const before = new Map(items.map((s) => [s.key, JSON.stringify(s)]));
+    const current = new Map(now.map((s) => [s.key, s]));
+    const kept = r.left.flatMap((s) => {
+      const cur = current.get(s.key);
+      if (!cur) return [];
+      return [JSON.stringify(cur) !== before.get(s.key) ? cur : s];
+    });
+    writeOutbox(box, [...kept, ...now.filter((s) => !before.has(s.key))]);
     return { sent: r.sent, failed: r.failed, pending: r.left.filter((s) => s.status === "pending").length };
   })().finally(() => { syncing = null; });
   return syncing;

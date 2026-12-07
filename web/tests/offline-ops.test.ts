@@ -178,3 +178,17 @@ test("sync: one run at a time, sends oldest first, and a deleted item never come
   assert.equal(r.sent, 1);
   assert.deepEqual(readOutbox(box).map((s) => s.key).sort(), ["offline-exp-b", "offline-exp-d"]);
 });
+
+test("sync: a retry tapped while a sync runs is not undone", async () => {
+  const failed = { ...makeOfflineExpense({ orgId: "o1", branchId: "b1", currency: "SYP", amountMinor: 10n, memo: "f", date: "2026-12-07", id: "f", now: 1 }), status: "failed" as const, error: "x" };
+  const pend = makeOfflineExpense({ orgId: "o1", branchId: "b1", currency: "SYP", amountMinor: 10n, memo: "p", date: "2026-12-07", id: "p", now: 2 });
+  writeOutbox(box, [failed, pend]);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const sb = { rpc: async () => { await gate; return { data: null, error: { message: "Failed to fetch" } }; } } as never;
+  const run = syncOutbox(sb, ctx);
+  writeOutbox(box, readOutbox(box).map((s) => (s.key === failed.key ? { ...s, status: "pending" as const, error: undefined } : s)));
+  release();
+  await run;
+  assert.equal(readOutbox(box).find((s) => s.key === failed.key)?.status, "pending");
+});

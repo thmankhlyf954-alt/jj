@@ -581,7 +581,12 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             )}
             {outbox.length > 0 && (
               <OutboxBar ctx={ctx} items={outbox} open={outboxOpen} onToggle={() => setOutboxOpen((v) => !v)} onSync={() => void sync()}
-                onChange={(next) => { writeOutbox(outboxKey(ctx.orgId, ctx.userId), next); refreshOutbox(); if (next.some((x) => x.status === "pending")) void sync(); }} />
+                onChange={(change) => {
+                  // Applied to the stored queue as it is now (another tab or a sync may have changed it).
+                  const box = outboxKey(ctx.orgId, ctx.userId);
+                  const next = change(readOutbox(box));
+                  writeOutbox(box, next); refreshOutbox(); if (next.some((x) => x.status === "pending")) void sync();
+                }} />
             )}
             {sub?.kind === "expired" && (
               <div className="mb-4 rounded-2xl border border-[var(--p-red)] bg-[var(--p-red-soft)] p-3 text-[14px] leading-6">
