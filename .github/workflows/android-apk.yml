@@ -89,7 +89,6 @@ jobs:
           SAMA_BUILD_TARGET: capacitor
           # The app compares this with the latest published release to offer an update.
           NEXT_PUBLIC_APP_BUILD: ${{ steps.mode.outputs.release == 'true' && github.run_number || '' }}
-          NEXT_PUBLIC_APP_COMMIT: ${{ github.sha }}
           EXPECTED_REF: ${{ inputs.backend == 'validation' && 'webcgpwpesoqsngnnwwa' || 'vdgftdcjraavemwocswk' }}
         run: |
           ref=$(printf '%s' "$NEXT_PUBLIC_SUPABASE_URL" | sed -E 's#^https://([a-z0-9]+)\.supabase\.co/?$#\1#')

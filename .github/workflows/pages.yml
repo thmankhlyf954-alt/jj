@@ -45,8 +45,6 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || vars.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          # Shown small under the shop name, so a screenshot tells which version is running.
-          NEXT_PUBLIC_APP_COMMIT: ${{ github.sha }}
         run: |
           if [ -z "$NEXT_PUBLIC_SUPABASE_URL" ]; then
             echo "::error::Supabase URL is missing. Configure NEXT_PUBLIC_SUPABASE_URL in GitHub Actions variables or secrets."
