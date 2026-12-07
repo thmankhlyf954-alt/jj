@@ -135,12 +135,24 @@ jobs:
           ]
           add = "".join("    " + x + "\n" for x in perms if x not in s)
           s = s.replace("</manifest>", add + "</manifest>", 1)
+          # Google sign-in comes back to the app through this deep link (web/src/lib/native-oauth.ts).
+          deep = ('<intent-filter android:autoVerify="false">'
+                  '<action android:name="android.intent.action.VIEW" />'
+                  '<category android:name="android.intent.category.DEFAULT" />'
+                  '<category android:name="android.intent.category.BROWSABLE" />'
+                  '<data android:scheme="com.sama.business" android:host="login-callback" />'
+                  '</intent-filter>')
+          if 'android:scheme="com.sama.business"' not in s:
+              i = s.index("android.intent.category.LAUNCHER")
+              j = s.index("</intent-filter>", i) + len("</intent-filter>")
+              s = s[:j] + "\n            " + deep + s[j:]
           meta = '<meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />'
           if meta not in s:
               s = s.replace("</application>", "        " + meta + "\n    </application>", 1)
           open(p, "w", encoding="utf-8").write(s)
           PY
-          grep -nE "CAMERA|RECORD_AUDIO|barcode_ui" android/app/src/main/AndroidManifest.xml
+          grep -nE "CAMERA|RECORD_AUDIO|barcode_ui|login-callback" android/app/src/main/AndroidManifest.xml
+          grep -q 'android:host="login-callback"' android/app/src/main/AndroidManifest.xml
 
       - name: Set app version
         working-directory: web/android

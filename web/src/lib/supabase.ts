@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { createClient } from "@supabase/supabase-js";
 import { fetchWithTimeout } from "./fast-start";
 
@@ -21,7 +22,9 @@ export const supabase = createClient(
   supabaseUrl || "https://placeholder.supabase.co",
   supabaseKey || "placeholder-key",
   {
-    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+    // The Android app signs in with Google through a deep link that carries a one-time code (PKCE);
+    // the web keeps its current flow unchanged.
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, ...(Capacitor.isNativePlatform() ? { flowType: "pkce" as const } : {}) },
     // No request waits forever on a dead connection: reads give up after 45 s, writes after 120 s
     // (longer, so a slow but successful save is rarely cut). Either fails as a lost connection,
     // and money operations then keep their key so a retry is never recorded twice.
