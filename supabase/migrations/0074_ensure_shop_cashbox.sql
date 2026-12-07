@@ -3,9 +3,11 @@
 -- Seen in production: a branch added later had no cash box, and a shop whose working currency
 -- differed from its first currency had a box in the other currency only. Every cash operation
 -- (sale, expense, payment) then failed with "matching cashbox is not configured".
--- ensure_shop_cashbox returns the box the cash operations would use (this branch's, else the
--- shared one) and, only when there is none, creates one on a new cash account of its own (a cash
--- account holds one currency, see guard_cashbox_historical_identity). It writes no ledger lines.
+-- ensure_shop_cashbox returns the box the app and the cash operations use (this branch's, else
+-- the shop-wide one; 0075 makes expenses and debt collection choose the same way) and, only when
+-- there is none, creates one on a new cash account of its own (a cash account holds one currency,
+-- see guard_cashbox_historical_identity). It writes no ledger lines: a new box starts empty, and
+-- the cash already in the drawer is recorded as opening cash from the till screen.
 
 create or replace function public.ensure_shop_cashbox(p_org uuid, p_branch uuid, p_currency text)
 returns uuid

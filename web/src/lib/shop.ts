@@ -247,7 +247,9 @@ export async function recordTrade(
   sb: SupabaseClient, ctx: ShopContext, kind: "sales" | "purchase",
   lines: CartLine[], paidMinor: bigint, contactId: string | null,
 ): Promise<{ invoiceId: string; number: string; replayed: boolean }> {
-  const active = lines.filter((l) => l.qtyMilli > 0n && (l.productId || l.name.trim()));
+  // A line with a quantity but no name is refused below, never dropped: the total on screen
+  // includes it, so leaving it out would record less than the shopkeeper saw.
+  const active = lines.filter((l) => l.qtyMilli > 0n);
   if (!active.length) fail("أضف صنفاً واحداً على الأقل");
   if (active.some((l) => l.unitMinor <= 0n)) fail(kind === "sales" ? "اكتب سعر البيع لكل صنف" : "اكتب سعر الشراء لكل صنف");
   const total = cartTotal(active);
