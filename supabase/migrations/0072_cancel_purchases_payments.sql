@@ -115,8 +115,14 @@ begin
       order by coalesce(t.due_date, t.created_at::date), t.created_at, t.id
     loop
       exit when v_left <= 0;
-      continue when o.open_minor <= 0;
-      v_take := least(v_left, o.open_minor);
+      -- Lock the open item and re-read what is left, so a concurrent return or payment that
+      -- allocates to it (and locks only the item, not the contact) cannot over-allocate it.
+      perform 1 from public.contact_transactions where id = o.id for update;
+      select t.amount_minor - coalesce((select sum(a.amount_minor) from public.contact_allocations a
+                                        where a.org_id = t.org_id and a.open_transaction_id = t.id), 0)
+        into v_take from public.contact_transactions t where t.id = o.id;
+      continue when v_take <= 0;
+      v_take := least(v_left, v_take);
       insert into public.contact_allocations(org_id, payment_transaction_id, open_transaction_id, amount_minor)
         values (p_org, c.id, o.id, v_take);
       v_left := v_left - v_take;
