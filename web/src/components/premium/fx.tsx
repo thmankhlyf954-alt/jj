@@ -221,20 +221,22 @@ export function DualPrice({ ctx, minor, className = "", subClassName = "", inlin
 }
 
 /** زر صغير لاختيار عملة إدخال السعر: عملة المحل | العملة الأخرى. لا يظهر إن لم يكن التسعير المزدوج فعالاً. */
-export function FxCurToggle({ ctx, dual, cur, onCur, className = "" }: {
+export function FxCurToggle({ ctx, dual, cur, onCur, className = "", large = false }: {
   ctx: ShopContext; dual: Dual; cur: FxCur; onCur: (c: FxCur) => void; className?: string;
+  /** Bigger, easier to tap: used next to the price on the sale screen. */
+  large?: boolean;
 }) {
   const tr = useTr();
   if (!dual.other) return null;
   const opt = (c: FxCur, label: string) => (
     <button type="button" aria-pressed={cur === c} onClick={() => onCur(c)}
-      className={`rounded-full px-2 py-0.5 transition-colors ${cur === c ? "bg-[var(--p-royal)] text-white" : "text-[var(--p-muted)]"}`}>
+      className={`rounded-full transition-colors ${large ? "min-h-10 px-3 py-1.5" : "px-2 py-0.5"} ${cur === c ? "bg-[var(--p-royal)] text-white" : "text-[var(--p-muted)]"}`}>
       {label}
     </button>
   );
   return (
     <span role="group" aria-label={tr("عملة السعر", "Price currency")} dir="ltr"
-      className={`inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--p-line)] bg-[var(--p-surface)] p-0.5 text-[11px] font-semibold ${className}`}>
+      className={`inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--p-line)] bg-[var(--p-surface)] font-semibold ${large ? "p-1 text-[14px]" : "p-0.5 text-[11px]"} ${className}`}>
       {opt("shop", ctx.currency)}{opt("other", dual.other)}
     </span>
   );

@@ -2,7 +2,8 @@
 // «سجل العمليات» inside the notifications sheet: every past operation, newest first, with paging.
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { ACTIVITY_LABEL, fetchActivity, type Activity, type ActivityKind } from "@/lib/activity";
+import { ACTIVITY_LABEL, canCancel, fetchActivity, type Activity, type ActivityKind } from "@/lib/activity";
+import { cancelOperation } from "@/lib/shop";
 import { formatMinor } from "@/lib/money";
 import type { ShopContext } from "@/lib/shop";
 import { useLang, useTr } from "@/components/premium/i18n";
@@ -18,7 +19,13 @@ function when(at: string, lang: "ar" | "en") {
   return d.toLocaleString(lang === "ar" ? "ar-SY-u-nu-latn" : "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-export function ActivityFeed({ ctx }: { ctx: ShopContext }) {
+/**
+ * canCancelOps: owner/admin only (the button is a convenience; the server checks the role again).
+ * onChanged: called after a cancel so balances and today's figures reload.
+ */
+export function ActivityFeed({ ctx, canCancelOps = false, notify, onChanged }: {
+  ctx: ShopContext; canCancelOps?: boolean; notify?: (type: "ok" | "err", text: string) => void; onChanged?: () => void;
+}) {
   const tr = useTr();
   const lang = useLang();
   const [items, setItems] = useState<Activity[]>([]);
@@ -35,6 +42,21 @@ export function ActivityFeed({ ctx }: { ctx: ShopContext }) {
     setBusy(false);
   }, [ctx.orgId]);
   useEffect(() => { void load(null); }, [load]);
+  // Two taps: «إلغاء» then «تأكيد الإلغاء», so a cancel is never one accidental touch.
+  const [asking, setAsking] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState<string | null>(null);
+  async function cancel(a: Activity) {
+    if (!a.id || (a.kind !== "sale" && a.kind !== "expense")) return;
+    setCancelling(a.id);
+    try {
+      await cancelOperation(supabase, ctx, a.kind, a.id);
+      setItems((cur) => cur.map((x) => (x.id === a.id ? { ...x, voided: true } : x)));
+      notify?.("ok", a.kind === "sale" ? tr("أُلغيت الفاتورة: رجعت البضاعة للمخزون وأُعيد المبلغ.", "Sale cancelled: goods back in stock, money returned.") : tr("أُلغي المصروف.", "Expense cancelled."));
+      onChanged?.();
+      void load(null);
+    } catch (e) { notify?.("err", e instanceof Error ? e.message : String(e)); }
+    setCancelling(null); setAsking(null);
+  }
 
   const decimals = (cur: string) => (cur === ctx.currency ? ctx.decimals : 2);
   return (
@@ -43,10 +65,11 @@ export function ActivityFeed({ ctx }: { ctx: ShopContext }) {
       {!busy && !items.length && !error && <p className="py-8 text-center text-sm text-[var(--p-muted)]">{tr("لا عمليات بعد.", "No operations yet.")}</p>}
       <ul className="space-y-1">
         {items.map((a, i) => (
-          <li key={`${a.at}-${a.kind}-${i}`} className="flex items-center gap-3 rounded-2xl px-2 py-2 hover:bg-[var(--p-surface-2,#F2F4F8)]">
+          <li key={`${a.at}-${a.kind}-${i}`} className={`rounded-2xl px-2 py-2 hover:bg-[var(--p-surface-2,#F2F4F8)] ${a.voided ? "opacity-60" : ""}`}>
+            <div className="flex items-center gap-3">
             <Icon3D name={ICON[a.kind].icon} tile={ICON[a.kind].tile} size={36} />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[14px] font-bold">{tr(...ACTIVITY_LABEL[a.kind])}{a.ref ? <span className="num mx-1.5 text-[12px] font-semibold text-[var(--p-muted)]" dir="ltr">{a.ref}</span> : null}</span>
+              <span className="block truncate text-[14px] font-bold">{tr(...ACTIVITY_LABEL[a.kind])}{a.ref ? <span className="num mx-1.5 text-[12px] font-semibold text-[var(--p-muted)]" dir="ltr">{a.ref}</span> : null}{a.voided && <span className="ms-1 rounded-full bg-[var(--p-red-soft)] px-2 py-0.5 text-[11px] font-bold text-[var(--p-red)]">{tr("ملغاة", "Cancelled")}</span>}</span>
               <span className="block truncate text-[12px] text-[var(--p-muted)]">{a.party ? `${a.party} · ` : ""}{when(a.at, lang)}</span>
             </span>
             <span className="shrink-0 text-end">
@@ -55,6 +78,22 @@ export function ActivityFeed({ ctx }: { ctx: ShopContext }) {
                 <span className="block text-[10.5px] font-bold text-[#9a6b0b]">{tr("دَين", "On credit")} <span className="num" dir="ltr">{formatMinor(a.amountMinor - a.paidMinor, decimals(a.currency))}</span></span>
               )}
             </span>
+            </div>
+            {canCancelOps && canCancel(a) && (
+              asking === a.id ? (
+                <div className="mt-2 flex items-center gap-2 rounded-xl bg-[var(--p-red-soft)] p-2">
+                  <span className="min-w-0 flex-1 text-[12.5px] leading-5">
+                    {a.kind === "sale" ? tr("ترجع البضاعة للمخزون، ويُخصم الدين أولاً ثم يُعاد الباقي من الصندوق.", "Goods go back to stock; the debt is cleared first, the rest refunded from the cash box.") : tr("يُلغى المصروف ويرجع مبلغه إلى الصندوق.", "The expense is cancelled and its amount returns to the cash box.")}
+                  </span>
+                  <button type="button" className="btn !min-h-9 shrink-0 !bg-[var(--p-red)] !px-3 text-[13px] !text-white" disabled={cancelling === a.id} onClick={() => void cancel(a)}>{cancelling === a.id ? "…" : tr("تأكيد الإلغاء", "Confirm")}</button>
+                  <button type="button" className="btn btn-soft !min-h-9 shrink-0 !px-3 text-[13px]" disabled={cancelling === a.id} onClick={() => setAsking(null)}>{tr("تراجع", "Keep")}</button>
+                </div>
+              ) : (
+                <div className="mt-1 flex justify-end">
+                  <button type="button" className="rounded-lg px-2 py-1 text-[12.5px] font-bold text-[var(--p-red)]" onClick={() => setAsking(a.id)} aria-label={tr(`إلغاء ${ACTIVITY_LABEL[a.kind][0]} ${a.ref ?? ""}`, `Cancel ${ACTIVITY_LABEL[a.kind][1]} ${a.ref ?? ""}`)}>{tr("إلغاء", "Cancel")}</button>
+                </div>
+              )
+            )}
           </li>
         ))}
       </ul>

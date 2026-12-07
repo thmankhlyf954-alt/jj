@@ -2,7 +2,21 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type ActivityKind = "sale" | "purchase" | "return" | "received" | "paid" | "expense" | "stock";
-export type Activity = { kind: ActivityKind; ref: string | null; party: string | null; amountMinor: bigint; paidMinor: bigint | null; currency: string; at: string };
+export type Activity = {
+  kind: ActivityKind; ref: string | null; party: string | null; amountMinor: bigint; paidMinor: bigint | null; currency: string; at: string;
+  /** The source row (invoice, return, payment or journal entry); null from a server before 0070. */
+  id: string | null;
+  /** Already cancelled: a sale returned in full, or an expense reversed. */
+  voided: boolean;
+};
+
+/** Kinds that can be cancelled from the history (sale → full return, expense → reversal). */
+export const CANCELLABLE: ReadonlySet<ActivityKind> = new Set<ActivityKind>(["sale", "expense"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function canCancel(a: Activity): boolean {
+  return CANCELLABLE.has(a.kind) && !!a.id && !a.voided;
+}
 
 const KINDS: ActivityKind[] = ["sale", "purchase", "return", "received", "paid", "expense", "stock"];
 const big = (v: unknown): bigint | null => (typeof v === "string" && /^-?\d{1,19}$/.test(v) ? BigInt(v) : null);
@@ -14,6 +28,7 @@ export function toActivity(r: Record<string, unknown>): Activity | null {
   return {
     kind, at, ref: typeof r.ref === "string" ? r.ref : null, party: typeof r.party === "string" ? r.party : null,
     amountMinor: big(r.amount_minor) ?? 0n, paidMinor: big(r.paid_minor), currency: typeof r.currency === "string" ? r.currency : "",
+    id: typeof r.id === "string" && UUID.test(r.id) ? r.id : null, voided: r.voided === true,
   };
 }
 

@@ -1,5 +1,11 @@
 import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { fakeScanner, mockBackend, ORG } from "./mock";
+
+/** The server refuses every trade (to see how a refusal is shown). */
+async function refuseTrades(page: Page) {
+  await page.route("https://mock.supabase.co/rest/v1/rpc/record_shop_trade", (r) => r.fulfill({ status: 400, json: { message: "cashbox balance cannot become negative", code: "P0001" } }));
+}
 
 test("the app opens on the shop's dashboard", async ({ page }) => {
   await mockBackend(page);
@@ -51,10 +57,9 @@ test("inventory and purchases are one section; a carton purchase is sent as exac
   await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
   await page.getByRole("tab", { name: "شراء بضاعة" }).click();
   await page.getByText("مياه معدنية 500 مل").first().click();
-  await page.getByText("متابعة الشراء").click();
   const price = page.getByPlaceholder("سعر الشراء");
   await price.fill("10");
-  await page.getByRole("button", { name: "إتمام الشراء" }).click();
+  await page.getByRole("button", { name: "شراء", exact: true }).click();
   await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
   const trade = calls.find((c) => c.fn === "record_shop_trade")!;
   // 1 carton of 24 at 10.00: 1000 / 24 = 41 r 16 -> 8 pieces at 41 + 16 at 42 = 1000 exactly.
@@ -84,20 +89,89 @@ test("Back closes the open sheet, then returns to the dashboard instead of leavi
 
 test("errors and confirmations show at the top, on screen, above any sheet", async ({ page }) => {
   await mockBackend(page);
+  await refuseTrades(page);
   await page.goto("/");
+  await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
   await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
-  await page.getByRole("button", { name: "صنف جديد" }).click();
-  await page.getByPlaceholder("اسم الصنف").fill("شاي");
-  await page.getByRole("textbox", { name: /الكمية الموجودة/ }).fill("5").catch(async () => {
-    await page.getByText("الكمية الموجودة الآن").locator("..").locator("input").fill("5");
-  });
-  await page.getByRole("button", { name: "حفظ" }).click(); // no cost price -> refused
+  await page.getByRole("tab", { name: "شراء بضاعة" }).click();
+  await page.getByText("مياه معدنية 500 مل").first().click();
+  await page.getByPlaceholder("سعر الشراء").fill("10");
+  await page.getByRole("button", { name: "شراء", exact: true }).click(); // the server refuses
   const alert = page.locator(".sama-toast");
   await expect(alert).toBeVisible();
   await expect(alert).toContainText("لم تتم العملية");
   const box = await alert.boundingBox();
   expect(box && box.y >= 0 && box.y < 120).toBeTruthy();
+  // Readable in any theme: white text on a solid dark red.
+  await expect(alert).toHaveCSS("background-color", "rgb(185, 28, 28)");
+  await expect(alert).toHaveCSS("color", "rgb(255, 255, 255)");
+});
+
+test("notifications stay readable in dark mode", async ({ page }) => {
+  await mockBackend(page);
+  await refuseTrades(page);
+  await page.addInitScript(() => localStorage.setItem("sama-appearance", "dark"));
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
+  await page.getByRole("tab", { name: "شراء بضاعة" }).click();
+  await page.getByText("مياه معدنية 500 مل").first().click();
+  await page.getByPlaceholder("سعر الشراء").fill("10");
+  await page.getByRole("button", { name: "شراء", exact: true }).click();
+  const message = page.locator(".sama-toast span.text-white").last();
+  await expect(message).toBeVisible();
+  await expect(message).toHaveCSS("color", "rgb(255, 255, 255)");
+});
+
+test("the journal, warehouses and company screens are gone; «سجل العمليات» takes their place", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  const more = page.getByRole("dialog");
+  await expect(more.getByText("القيود ودليل الحسابات")).toHaveCount(0);
+  await more.getByText("سجل العمليات").click();
+  await expect(page.locator("main h1", { hasText: "سجل العمليات" })).toBeVisible();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
+  await expect(page.getByRole("tab", { name: "شراء بضاعة" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "المستودعات والتحويل" })).toHaveCount(0);
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("الإعدادات", { exact: true }).click();
+  await expect(page.getByText("إصلاح التطبيق").first()).toBeVisible();
+  await expect(page.getByText("الشركة والعملات والإقفال")).toHaveCount(0);
+});
+
+test("invoice history: outgoing and incoming only; a tap opens the receipt that can be sent as a picture", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المبيعات والفواتير").click();
+  await page.getByRole("tab", { name: "سجل الفواتير" }).click();
+  const sale = page.getByRole("button", { name: "فتح الفاتورة S2026-000007" });
+  await expect(sale).toBeVisible();
+  await expect(sale).toContainText("أبو محمد");
+  await expect(sale).toContainText("الباقي");
+  await expect(page.getByRole("button", { name: "فتح الفاتورة P2026-000003" })).toHaveCount(0);
+  await page.getByRole("button", { name: "الداخلة (المشتريات)" }).click();
+  await expect(page.getByRole("button", { name: "فتح الفاتورة P2026-000003" })).toContainText("مدفوعة");
+  await expect(page.getByRole("button", { name: "فتح الفاتورة S2026-000007" })).toHaveCount(0);
+  await page.getByRole("button", { name: "الخارجة (المبيعات)" }).click();
+  await page.getByRole("button", { name: "فتح الفاتورة S2026-000007" }).click();
+  const receipt = page.getByRole("dialog", { name: "إيصال البيع" });
+  await expect(receipt.getByText("صابون غار حلبي")).toBeVisible();
+  await expect(receipt.getByText("الباقي دَين")).toBeVisible();
+  await expect(receipt.getByRole("button", { name: /إرسال الفاتورة كصورة/ })).toBeVisible();
+});
+
+test("today's net profit shows in the blue header for the owner", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await expect(page.locator(".p-welcome").getByText("صافي ربح اليوم")).toBeVisible();
+  await expect(page.locator(".p-welcome").getByText("مبيعات اليوم")).toBeVisible();
 });
 
 test("two currencies: pay part in dollars and part in pounds; the change and the debt are worked out", async ({ page }) => {
@@ -109,7 +183,6 @@ test("two currencies: pay part in dollars and part in pounds; the change and the
   await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
   await page.getByRole("tab", { name: "شراء بضاعة" }).click();
   await page.getByText("مياه معدنية 500 مل").first().click();
-  await page.getByText("متابعة الشراء").click();
   await page.getByPlaceholder("سعر الشراء").fill("10");
   // $10.00 total: $5 + 52,000 SYP (= $4) is $1 short; adding 26,000 SYP more leaves $1 change.
   await page.getByLabel("دفعت للمورد (USD)").fill("5");
@@ -122,7 +195,7 @@ test("two currencies: pay part in dollars and part in pounds; the change and the
   await page.getByLabel("المورد").selectOption("s1");
   await page.getByLabel("دفعت له الآن (اختياري) (SYP)").fill("13000");
   await expect(page.getByText(/يبقى ديناً/)).toBeVisible();
-  await page.getByRole("button", { name: "إتمام الشراء" }).click();
+  await page.getByRole("button", { name: "شراء", exact: true }).click();
   await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
   expect(calls.find((c) => c.fn === "record_shop_trade")!.args.p_paid_minor).toBe("100");
 });
@@ -164,4 +237,64 @@ test("subscription plans: $3 monthly, $10 for 6 months, $17 yearly; subscribe op
   const opened = await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened);
   expect(opened.join(" ")).toContain("wa.me/963944000000");
   expect(decodeURIComponent(opened.join(" "))).toContain("6 أشهر ($10)");
+});
+
+test("selling: the invoice shows at once and one tap on «بيع» records the sale", async ({ page }) => {
+  const calls = await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المبيعات والفواتير").click();
+  await page.getByText("صابون غار حلبي").first().click();
+  const invoice = page.getByRole("region", { name: "فاتورة البيع" });
+  await expect(invoice).toBeVisible();
+  await expect(invoice.getByText("صابون غار حلبي")).toBeVisible();
+  await expect(page.getByText("متابعة البيع")).toHaveCount(0);
+  await page.getByRole("button", { name: "بيع", exact: true }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
+  expect(calls.find((c) => c.fn === "record_shop_trade")!.args.p_lines).toEqual([{ product_id: "p2", qty_milli: "1000", unit_minor: "150" }]);
+});
+
+test("inventory shows only goods in the store room, with no other actions", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
+  await expect(page.getByText("مياه معدنية 500 مل")).toBeVisible(); // 77 in stock
+  await expect(page.getByText("صابون غار حلبي")).toHaveCount(0); // none in stock
+  await expect(page.getByRole("button", { name: "صنف جديد" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /استلام بضاعة/ })).toHaveCount(0);
+});
+
+test("history: the owner cancels an expense in two taps", async ({ page }) => {
+  const calls = await mockBackend(page);
+  await page.route("https://mock.supabase.co/rest/v1/rpc/get_activity_feed", (r) => r.fulfill({ json: [
+    { id: "1d3c9599-2e19-484e-abe0-4009e7fb06fd", kind: "expense", ref: null, party: "كهرباء", amount_minor: "1200", paid_minor: null, currency: "USD", at: "2026-12-07T10:00:00Z", voided: false },
+    { id: "2d3c9599-2e19-484e-abe0-4009e7fb06fd", kind: "purchase", ref: "P2026-000003", party: "مستودع الشام", amount_minor: "4200", paid_minor: "4200", currency: "USD", at: "2026-12-06T10:00:00Z", voided: false },
+  ] }));
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("سجل العمليات").click();
+  await expect(page.getByText("كهرباء")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^إلغاء/ })).toHaveCount(1); // purchases have no cancel yet
+  await page.getByRole("button", { name: /^إلغاء/ }).click();
+  await page.getByRole("button", { name: "تأكيد الإلغاء" }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "reverse_journal_entry").length).toBe(1);
+  expect(calls.find((c) => c.fn === "reverse_journal_entry")!.args.p_entry).toBe("1d3c9599-2e19-484e-abe0-4009e7fb06fd");
+});
+
+test("support: a chat with typing, voice and camera", async ({ page }) => {
+  await mockBackend(page);
+  await page.route("https://mock.supabase.co/functions/v1/sama-ai-brain", (r) => r.fulfill({ json: { ok: true, model: "m", quota: {}, reply: "اذهب إلى العملاء والديون ثم اضغط كشف الحساب." } }));
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("الدعم", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "تحدّث" })).toBeVisible();
+  await expect(page.getByLabel("تصوير فاتورة")).toBeVisible();
+  await page.getByLabel("سؤالك").fill("كيف أرسل كشف حساب؟");
+  await page.getByRole("button", { name: "إرسال" }).click();
+  await expect(page.getByText("اذهب إلى العملاء والديون")).toBeVisible();
 });

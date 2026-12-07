@@ -13,6 +13,25 @@ export const PRODUCTS = [
 
 export type Calls = Array<{ fn: string; args: Record<string, unknown> }>;
 
+/** One outgoing (sale, part on credit) and one incoming (purchase) invoice. */
+const INVOICES = [
+  { id: "i1", org_id: ORG, kind: "sales", number: "S2026-000007", party_name: "أبو محمد", contact_id: null, currency: "USD", issue_date: "2026-01-02", created_at: "2026-01-02T10:00:00Z", status: "posted", total_minor: "1500", paid_minor: "1000" },
+  { id: "i2", org_id: ORG, kind: "purchase", number: "P2026-000003", party_name: "مستودع الشام", contact_id: null, currency: "USD", issue_date: "2026-01-01", created_at: "2026-01-01T09:00:00Z", status: "posted", total_minor: "4200", paid_minor: "4200" },
+];
+const INVOICE_LINES: Record<string, unknown[]> = {
+  i1: [{ id: 1, qty_milli: "10000", unit_minor: "150", discount_bp: 0, tax_bp: 0, products: { name: "صابون غار حلبي" } }],
+  i2: [{ id: 2, qty_milli: "100000", unit_minor: "42", discount_bp: 0, tax_bp: 0, products: { name: "مياه معدنية 500 مل" } }],
+};
+
+/** Invoices honour the equality filters the app sends (kind, id, status, issue_date…). */
+function invoices(url: URL, single: boolean): unknown {
+  let rows: Array<Record<string, unknown>> = INVOICES;
+  for (const [k, v] of url.searchParams) {
+    if (v.startsWith("eq.")) rows = rows.filter((r) => !(k in r) || String(r[k]) === v.slice(3));
+  }
+  return single ? rows[0] ?? null : rows;
+}
+
 function table(name: string, single: boolean): unknown {
   const t: Record<string, unknown> = {
     memberships: [{ org_id: ORG, role: "owner", organizations: { name: "بقالة سما", base_currency: "USD", default_currency: "USD" } }],
@@ -49,7 +68,10 @@ export async function mockBackend(page: Page): Promise<Calls> {
       return route.fulfill({ json: null });
     }
     const single = (req.headers()["accept"] ?? "").includes("vnd.pgrst.object");
-    return route.fulfill({ json: table(url.pathname.split("/").pop() ?? "", single) });
+    const name = url.pathname.split("/").pop() ?? "";
+    if (name === "v_invoices_safe") return route.fulfill({ json: invoices(url, single) });
+    if (name === "invoice_lines") return route.fulfill({ json: INVOICE_LINES[(url.searchParams.get("invoice_id") ?? "").replace(/^eq\./, "")] ?? [] });
+    return route.fulfill({ json: table(name, single) });
   });
   const session = {
     access_token: "x.eyJzdWIiOiIyMjIyMjIyMi0yMjIyLTIyMjItMjIyMi0yMjIyMjIyMjIyMjIiLCJleHAiOjQxMDI0NDQ4MDB9.x",

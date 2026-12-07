@@ -2,10 +2,11 @@
 import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Camera, Home, Minus, MoreHorizontal, Package, Phone, Plus, Printer, RefreshCw, RotateCcw, ScanSearch, Share2, ShoppingCart,
+  Camera, Home, Image as ImageIcon, Minus, MoreHorizontal, Package, Phone, Plus, Printer, RefreshCw, RotateCcw, ScanSearch, Share2, ShoppingCart,
   Trash2, Truck, Users, Wallet, Wrench, X, Zap,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { shareNodeAsImage } from "@/lib/share-image";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { isPack } from "@/lib/pack";
 import { useBarcodeScan } from "./BarcodeCamera";
@@ -233,7 +234,6 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const [people, setPeople] = useState<ShopContact[]>([]);
   const [query, setQuery] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([]);
-  const [checkout, setCheckout] = useState(false);
   const [credit, setCredit] = useState(false);
   const [personId, setPersonId] = useState("");
   const [newPerson, setNewPerson] = useState("");
@@ -315,7 +315,6 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     if (found) { add(found); notify("ok", tr(`أُضيف ${found.name}`, `Added ${found.name}`)); return; }
     if (lines.some((l) => l.barcode === code)) return;
     setLines((ls) => [...ls, { key: seq.current++, productId: null, name: "", qty: "1", price: "", barcode: code }]);
-    setCheckout(true);
     if (!quiet) notify("ok", tr("صنف جديد. اكتب اسمه وسعره مرة واحدة، وفي المرة القادمة يُعرف وحده.", "New item. Enter its name and price once; next time it will be recognised automatically."));
   };
   // The native scanner resolves later: use the latest onCode so the item list loaded meanwhile is seen.
@@ -435,7 +434,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       const queue = () => {
         queueOfflineSale(ctx, cart, paid, credit ? contactId : null);
         notify("ok", tr("حُفظ البيع على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Sale saved on this device; it will be sent when the internet is back."));
-        setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay(EMPTY_PAY); setCheckout(false);
+        setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay(EMPTY_PAY);
         onDone();
       };
       if (offlineOk && typeof navigator !== "undefined" && navigator.onLine === false) { queue(); setBusy(false); return; }
@@ -448,7 +447,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       notify("ok", done.replayed
         ? tr(`هذه العملية سُجّلت من المحاولة السابقة برقم ${done.number} ولم تتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
         : sales ? tr("تم البيع", "Sale recorded") : tr("تم الشراء", "Purchase recorded"));
-      setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay(EMPTY_PAY); setCheckout(false);
+      setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay(EMPTY_PAY);
       void load();
       onDone();
       openReceipt(done.invoiceId, true);
@@ -478,50 +477,13 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         </div>
       )}
       {camera}
-
-      <div className="mt-3"><CategoryChips cats={cats} value={cat} onChange={setCat} withNone={products.some((p) => !p.category)} /></div>
-      <div className="mt-3 grid grid-cols-3 gap-2.5">
-        {q && !exact && (
-          <button onClick={() => add(null)} className="tile flex min-h-[104px] flex-col items-center justify-center gap-1 border-dashed !border-[var(--primary)] p-2 text-center">
-            <Plus className="h-6 w-6 text-[#8a5a00]" />
-            <span className="line-clamp-2 text-[13px] font-semibold">{query.trim()}</span>
-            <span className="text-[11px] text-[var(--muted)]">{tr("صنف جديد", "New item")}</span>
-          </button>
-        )}
-        {shown.map((p) => {
-          const c = inCart(p.id);
-          return (
-            <button key={p.id} onClick={() => add(p)} className={`tile relative flex min-h-[104px] flex-col items-center gap-1.5 p-2 pt-3 text-center ${c ? "!border-[var(--night)] ring-1 ring-[var(--night)]" : ""}`}>
-              {c && <span className="num absolute -top-2 -end-2 grid h-6 min-w-6 place-items-center rounded-full bg-[var(--primary)] px-1.5 text-xs font-bold text-[var(--on-primary)]">{c.qty}</span>}
-              <Initial name={p.name} size={36} />
-              <span className="line-clamp-2 text-[13px] font-semibold leading-5">{p.name}</span>
-              {priceOf(p) > 0n
-                ? <DualPrice ctx={ctx} minor={priceOf(p)} code={false} className="mt-auto text-xs text-[var(--muted)]" subClassName="!text-[10px] leading-4" />
-                : <span className="mt-auto text-xs text-[var(--muted)]">{tr("بلا سعر", "No price")}</span>}
-            </button>
-          );
-        })}
-      </div>
-      {!products.length && !q && (
-        <p className="mt-6 text-center text-[15px] leading-7 text-[var(--muted)]">
-          {sales
-            ? tr("لا أصناف بعد. اكتب اسم أول صنف تبيعه، أو امسح الباركود.", "No items yet. Type the name of the first item you sell, or scan its barcode.")
-            : tr("اكتب اسم الصنف الذي اشتريته، أو امسح الباركود.", "Type the name of the item you bought, or scan its barcode.")}
-        </p>
-      )}
-
-      {count > 0 && !checkout && (
-        <div className="fixed inset-x-0 bottom-[84px] z-30 px-4">
-          <button onClick={() => setCheckout(true)} className="mx-auto flex w-full max-w-xl items-center gap-3 rounded-2xl bg-[var(--night)] px-4 py-3 text-white shadow-lg">
-            <span className="num grid h-8 min-w-8 place-items-center rounded-lg bg-[var(--primary)] px-2 font-bold text-[var(--on-primary)]">{count}</span>
-            <DualPrice ctx={ctx} minor={total} inline className="text-lg font-bold" subClassName="!text-white/70" />
-            <span className="ms-auto font-semibold">{sales ? tr("متابعة البيع", "Checkout") : tr("متابعة الشراء", "Review purchase")}</span>
-          </button>
-        </div>
-      )}
-
-      {checkout && (
-        <Sheet title={sales ? tr("فاتورة بيع", "Sale") : tr("فاتورة شراء", "Purchase")} onClose={() => setCheckout(false)}>
+      {/* The invoice shows as soon as the first item is added; one button records it. */}
+      {count > 0 && (
+        <section className="tile mt-3 p-3" aria-label={sales ? tr("فاتورة البيع", "Sale invoice") : tr("فاتورة الشراء", "Purchase invoice")}>
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-[16px] font-bold">{sales ? tr("فاتورة البيع", "Sale invoice") : tr("فاتورة الشراء", "Purchase invoice")}</h2>
+            <button type="button" className="text-[13px] font-semibold text-[var(--muted)]" onClick={() => { setLines([]); setCredit(false); setPay(EMPTY_PAY); }}>{tr("تفريغ", "Clear")}</button>
+          </div>
           <div className="space-y-2">
             {lines.map((l) => (
               <div key={l.key} className="tile p-3">
@@ -537,11 +499,16 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                     <button onClick={() => step(l.key, 1000n)} className="grid h-11 w-10 place-items-center" aria-label={tr("زيادة", "Increase")}><Plus className="h-4 w-4" /></button>
                   </div>
                   <span className="text-[var(--muted)]">×</span>
-                  <input className={`field num min-w-0 flex-1 ${l.price ? "" : "!border-[var(--primary)]"}`} inputMode="decimal" value={l.price} placeholder={sales ? tr("سعر البيع", "Selling price") : tr("سعر الشراء", "Cost price")} onChange={(e) => edit(l.key, { price: e.target.value })}
+                  <input className={`field num min-w-0 flex-1 !min-h-12 !text-lg font-bold ${l.price ? "" : "!border-[var(--primary)]"}`} inputMode="decimal" value={l.price} placeholder={sales ? tr("سعر البيع", "Selling price") : tr("سعر الشراء", "Cost price")} onChange={(e) => edit(l.key, { price: e.target.value })}
                     aria-label={`${tr("السعر", "Price")} (${l.cur === "other" && dual.other ? dual.other : ctx.currency})`} />
-                  <FxCurToggle ctx={ctx} dual={dual} cur={l.cur ?? "shop"} onCur={(c) => edit(l.key, { cur: c, price: dual.convertText(l.price, l.cur ?? "shop", c) })} />
                 </div>
-                <FxHint ctx={ctx} dual={dual} text={l.price} cur={l.cur ?? "shop"} className="text-end" />
+                {/* Its own row: the larger currency switch would squeeze the price on a 360px phone. */}
+                {dual.other && (
+                  <div className="mt-2 flex items-center gap-2">
+                    <FxCurToggle large ctx={ctx} dual={dual} cur={l.cur ?? "shop"} onCur={(c) => edit(l.key, { cur: c, price: dual.convertText(l.price, l.cur ?? "shop", c) })} />
+                    <FxHint ctx={ctx} dual={dual} text={l.price} cur={l.cur ?? "shop"} className="!mt-0 min-w-0 flex-1 text-end" />
+                  </div>
+                )}
                 {!sales && l.pack && (
                   <div className="mt-2 flex items-center gap-2">
                     <div className="seg flex-1" role="group" aria-label={tr("الشراء بـ", "Buy by")}>
@@ -580,11 +547,52 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
             </div>
           )}
           {!credit && <div className="mt-3 empty:hidden"><TwoCurrencyPay ctx={ctx} dual={dual} total={total} value={pay} onChange={setPay} mode="full" sales={sales} /></div>}
-          <button onClick={() => void finish()} disabled={busy || total <= 0n} className="btn btn-primary mt-4 w-full !min-h-12 text-base">
-            {busy ? tr("جارِ الحفظ…", "Saving…") : sales ? tr("إتمام البيع", "Complete sale") : tr("إتمام الشراء", "Complete purchase")}
-          </button>
-        </Sheet>
+        </section>
       )}
+
+
+      <div className="mt-3"><CategoryChips cats={cats} value={cat} onChange={setCat} withNone={products.some((p) => !p.category)} /></div>
+      <div className="mt-3 grid grid-cols-3 gap-2.5">
+        {q && !exact && (
+          <button onClick={() => add(null)} className="tile flex min-h-[104px] flex-col items-center justify-center gap-1 border-dashed !border-[var(--primary)] p-2 text-center">
+            <Plus className="h-6 w-6 text-[#8a5a00]" />
+            <span className="line-clamp-2 text-[13px] font-semibold">{query.trim()}</span>
+            <span className="text-[11px] text-[var(--muted)]">{tr("صنف جديد", "New item")}</span>
+          </button>
+        )}
+        {shown.map((p) => {
+          const c = inCart(p.id);
+          return (
+            <button key={p.id} onClick={() => add(p)} className={`tile relative flex min-h-[104px] flex-col items-center gap-1.5 p-2 pt-3 text-center ${c ? "!border-[var(--night)] ring-1 ring-[var(--night)]" : ""}`}>
+              {c && <span className="num absolute -top-2 -end-2 grid h-6 min-w-6 place-items-center rounded-full bg-[var(--primary)] px-1.5 text-xs font-bold text-[var(--on-primary)]">{c.qty}</span>}
+              <Initial name={p.name} size={36} />
+              <span className="line-clamp-2 text-[13px] font-semibold leading-5">{p.name}</span>
+              {priceOf(p) > 0n
+                ? <DualPrice ctx={ctx} minor={priceOf(p)} code={false} className="mt-auto text-xs text-[var(--muted)]" subClassName="!text-[10px] leading-4" />
+                : <span className="mt-auto text-xs text-[var(--muted)]">{tr("بلا سعر", "No price")}</span>}
+            </button>
+          );
+        })}
+      </div>
+      {!products.length && !q && (
+        <p className="mt-6 text-center text-[15px] leading-7 text-[var(--muted)]">
+          {sales
+            ? tr("لا أصناف بعد. اكتب اسم أول صنف تبيعه، أو امسح الباركود.", "No items yet. Type the name of the first item you sell, or scan its barcode.")
+            : tr("اكتب اسم الصنف الذي اشتريته، أو امسح الباركود.", "Type the name of the item you bought, or scan its barcode.")}
+        </p>
+      )}
+
+      {count > 0 && (
+        <div className="fixed inset-x-0 bottom-[84px] z-30 px-4">
+          <button type="button" onClick={() => void finish()} disabled={busy || total <= 0n} aria-label={sales ? tr("بيع", "Sell") : tr("شراء", "Buy")}
+            className="mx-auto flex w-full max-w-xl items-center gap-3 rounded-2xl bg-[var(--p-green,#18B879)] px-4 py-3 text-white shadow-lg disabled:opacity-60">
+            <span className="num grid h-8 min-w-8 place-items-center rounded-lg bg-white/25 px-2 font-bold">{count}</span>
+            <span className="num min-w-0 truncate text-lg font-bold" dir="ltr">{fmt(ctx, total)} <span className="text-[12px] font-bold text-white/80">{ctx.currency}</span></span>
+            <span className="ms-auto text-[17px] font-extrabold">{busy ? tr("جارِ الحفظ…", "Saving…") : sales ? tr("بيع", "Sell") : tr("شراء", "Buy")}</span>
+          </button>
+        </div>
+      )}
+      {count > 0 && <div className="h-24" aria-hidden />}
     </div>
   );
 }
@@ -773,9 +781,20 @@ export function ReceiptView({ ctx, receipt, fresh, onClose, notify, onReturn }: 
   const phone = normalizePhone(receipt.partyPhone, dialCodeFor(ctx.currency));
   const text = receiptText(receipt, ctx.orgName, ctx.decimals);
   const debt = receipt.total - receipt.paid;
+  // The receipt «paper» sent as a picture: WhatsApp shows it as a photo, not plain text.
+  const paperRef = useRef<HTMLDivElement>(null);
+  const [imgBusy, setImgBusy] = useState(false);
+  async function sendImage() {
+    if (!paperRef.current) return;
+    setImgBusy(true);
+    try {
+      await shareNodeAsImage(paperRef.current, `${tr("فاتورة", "invoice")}-${receipt.number}.png`, tr(`فاتورة ${receipt.number}`, `Invoice ${receipt.number}`));
+    } catch (e) { notify("err", tr("تعذر تجهيز الصورة: ", "Could not prepare the picture: ") + (e instanceof Error ? e.message : String(e))); }
+    setImgBusy(false);
+  }
   return (
     <Sheet title={receipt.kind === "sales" ? tr("إيصال البيع", "Sale receipt") : tr("إيصال الشراء", "Purchase receipt")} onClose={onClose}>
-      <div className={`paper print-area mx-1 mb-6 px-5 pb-6 pt-5 ${fresh ? "printing" : ""}`}>
+      <div ref={paperRef} className={`paper print-area mx-1 mb-6 px-5 pb-6 pt-5 ${fresh ? "printing" : ""}`}>
         <div className="text-center">
           <div className="text-xl font-bold">{ctx.orgName}</div>
           <div className="mt-1 text-sm text-[var(--muted)]">{receipt.kind === "sales" ? tr("فاتورة بيع", "Sale") : tr("فاتورة شراء", "Purchase")} <span className="num">{receipt.number}</span></div>
@@ -806,6 +825,9 @@ export function ReceiptView({ ctx, receipt, fresh, onClose, notify, onReturn }: 
         )}
         <p className="mt-4 text-center text-sm text-[var(--muted)]">{receipt.kind === "sales" ? tr("شكراً لزيارتكم", "Thank you for your visit") : tr("شكراً لتعاملكم", "Thank you for your business")}</p>
       </div>
+      <button type="button" disabled={imgBusy} className="btn mb-2 w-full !min-h-14 !bg-[#25D366] text-base font-bold !text-white" onClick={() => void sendImage()}>
+        <ImageIcon className="h-5 w-5" />{imgBusy ? tr("جارِ تجهيز الصورة…", "Preparing the picture…") : tr("إرسال الفاتورة كصورة (واتساب)", "Send as a picture (WhatsApp)")}
+      </button>
       <div className="grid grid-cols-2 gap-2">
         <button className="btn btn-night" onClick={() => void shareText(tr("إيصال", "Receipt"), text).catch((e) => notify("err", errText(e, tr)))}><Share2 className="h-4 w-4" />{tr("مشاركة", "Share")}</button>
         {phone ? (

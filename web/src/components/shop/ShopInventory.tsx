@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Camera, PackagePlus, Truck } from "lucide-react";
+import { Camera, Truck } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { qtyText } from "@/lib/share";
@@ -26,7 +26,7 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
   const [cat, setCat] = useState("");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<StockItem | "new" | null>(null);
-  const [newBarcode, setNewBarcode] = useState("");
+  const newBarcode = "";
   const [receiving, setReceiving] = useState<StockItem | null>(null);
 
   const load = useCallback(async () => {
@@ -35,9 +35,12 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
   }, [ctx, notify, tr]);
   useEffect(() => { void load(); }, [load]);
 
-  const cats = useMemo(() => categoriesOf(items), [items]);
+  // Only goods that are actually in the store room: counted items with a quantity above zero.
+  // New items and new stock come in through «شراء بضاعة»; this page only shows what is there.
+  const inStock = useMemo(() => items.filter((i) => i.track_stock && i.qtyMilli > 0n), [items]);
+  const cats = useMemo(() => categoriesOf(inStock), [inStock]);
   const q = query.trim().toLowerCase();
-  const shown = items.filter((i) => matchCategory(i.category, cat) && (!q || i.name.toLowerCase().includes(q) || i.sku === query.trim()));
+  const shown = inStock.filter((i) => matchCategory(i.category, cat) && (!q || i.name.toLowerCase().includes(q) || i.sku === query.trim()));
   const low = (i: StockItem) => i.track_stock && i.qtyMilli <= BigInt(i.min_qty_milli ?? "0") && (i.min_qty_milli !== null || i.qtyMilli <= 0n);
   // The value of what is on the shelf from the purchases actually recorded (same as the dashboard);
   // only on a database without that figure, the quantity × the card's purchase price.
@@ -50,8 +53,8 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
     try {
       const code = await listScan.scan();
       if (!code) return;
-      const found = items.find((i) => i.sku === code);
-      if (found) setEditing(found); else { setNewBarcode(code); setEditing("new"); }
+      const found = inStock.find((i) => i.sku === code);
+      if (found) setEditing(found); else notify("err", tr("هذا الصنف غير موجود في المستودع. أضفه من «شراء بضاعة».", "This item is not in stock. Add it from “Buy stock”."));
     } catch (e) { notify("err", errText(e, tr)); }
   }
 
@@ -60,18 +63,17 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
       {listScan.camera}
       <div className="flex justify-end empty:hidden"><FxBadge ctx={ctx} cta /></div>
       <div className="grid grid-cols-3 gap-2">
-        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("الأصناف", "Items")}</div><div className="num text-lg font-bold">{items.length}</div></div>
+        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("في المستودع", "In stock")}</div><div className="num text-lg font-bold">{inStock.length}</div></div>
         <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("قيمة البضاعة", "Stock value")}</div><DualPrice ctx={ctx} minor={value} code={false} className="block text-lg font-bold" subClassName="truncate !text-[11px]" /></div>
-        <button onClick={() => setCat("")} className="tile px-3 py-2.5 text-start"><div className="text-xs text-[var(--muted)]">{tr("تنقص", "Low stock")}</div><div className={`num text-lg font-bold ${lowCount ? "text-[var(--pome)]" : ""}`}>{lowCount}</div></button>
+        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("تنقص", "Low stock")}</div><div className={`num text-lg font-bold ${lowCount ? "text-[var(--pome)]" : ""}`}>{lowCount}</div></div>
       </div>
 
       <div className="flex gap-2">
         <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("ابحث عن صنف أو باركود", "Search items or barcode")} />
         <button onClick={() => void scan()} className="btn btn-soft !px-3" aria-label={tr("البحث بالباركود", "Find by barcode")}><Camera className="h-5 w-5" /></button>
-        <button onClick={() => { setNewBarcode(""); setEditing("new"); }} className="btn btn-primary !px-3" aria-label={tr("صنف جديد", "New item")}><PackagePlus className="h-5 w-5" /></button>
       </div>
 
-      <CategoryChips cats={cats} value={cat} onChange={setCat} withNone={items.some((i) => !i.category)} />
+      <CategoryChips cats={cats} value={cat} onChange={setCat} withNone={inStock.some((i) => !i.category)} />
 
       {shown.length ? (
         <ul className="tile divide-y divide-[var(--line)]">
@@ -105,21 +107,14 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
                   </span>
                 ) : <span className="text-xs text-[var(--muted)]">{tr("بلا عدّ", "Not counted")}</span>}
               </button>
-              {canReceive(ctx, i) && (
-                <button onClick={() => setReceiving(i)} className="me-2 grid h-11 w-11 shrink-0 place-items-center rounded-xl text-[var(--p-royal,#1D4ED8)] hover:bg-[var(--line)]"
-                  aria-label={tr(`استلام بضاعة: ${i.name}`, `Receive stock: ${i.name}`)} title={tr("استلام بضاعة", "Receive stock")}>
-                  <Truck className="h-5 w-5" />
-                </button>
-              )}
             </li>
           ))}
         </ul>
       ) : loaded ? (
         <div className="tile p-6 text-center">
-          <p className="text-[15px] leading-7 text-[var(--muted)]">{items.length
+          <p className="text-[15px] leading-7 text-[var(--muted)]">{inStock.length
             ? tr("لا أصناف بهذا البحث.", "No items match this search.")
-            : tr("المخزون فارغ. أضف أصنافك مع أقسامها وكمياتها، أو امسح الباركود.", "Your stock is empty. Add your items with their categories and quantities, or scan a barcode.")}</p>
-          {!items.length && <button onClick={() => setEditing("new")} className="btn btn-primary mt-3">{tr("إضافة أول صنف", "Add your first item")}</button>}
+            : tr("لا توجد بضاعة في المستودع. أضفها من «شراء بضاعة».", "Nothing in stock. Add goods from “Buy stock”.")}</p>
         </div>
       ) : <p className="py-6 text-center text-[var(--muted)]">{tr("جارِ التحميل…", "Loading…")}</p>}
 
