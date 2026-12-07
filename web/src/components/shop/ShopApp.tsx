@@ -721,6 +721,11 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
   const [remember, setRemember] = useState(true);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  // Google is the main way in on the web (one tap, no password). The e-mail form stays for the
+  // Android app (Google sign-in there needs a deep link it does not have yet) and for anyone who
+  // prefers it. An existing e-mail account and Google with the same confirmed Gmail are one account.
+  const google = !isNative();
+  const [withEmail, setWithEmail] = useState(!google);
   // Shown when the account exists but its email is not confirmed yet: lets the user ask again.
   const [unconfirmed, setUnconfirmed] = useState("");
   const [resendAt, setResendAt] = useState(0);
@@ -778,6 +783,17 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
     }
     onIn();
   }
+  async function googleIn() {
+    setBusy(true);
+    const { error } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: redirectTo(), queryParams: { prompt: "select_account" } } });
+    if (error) {
+      setBusy(false);
+      notify("err", /provider is not enabled|unsupported provider/i.test(error.message)
+        ? tr("الدخول بحساب جوجل غير مفعّل بعد. ادخل بالبريد وكلمة المرور.", "Google sign-in is not enabled yet. Use e-mail and password.")
+        : authError(error.message, (error as { code?: string }).code));
+    }
+    // On success the browser goes to Google and comes back signed in.
+  }
   async function forgot() {
     const e = email.trim().toLowerCase();
     if (!e) return notify("err", tr("اكتب بريدك أولاً.", "Enter your email first."));
@@ -791,6 +807,21 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
           <h2 className="text-[24px] font-bold">{mode === "in" ? tr("مرحباً بعودتك", "Welcome back") : tr("أنشئ حسابك", "Create your account")}</h2>
           <p className="mt-1 text-[14px] text-[var(--p-muted)]">{mode === "in" ? tr("سجّل الدخول لمتابعة أعمالك.", "Sign in to continue.") : tr("ابدأ تجربتك المجانية الكاملة الآن.", "Start your full free trial now.")}</p>
         </div>
+        {google && (
+          <>
+            <button type="button" onClick={() => void googleIn()} disabled={busy}
+              className="flex w-full items-center justify-center gap-3 rounded-2xl border border-[var(--p-line)] bg-white px-4 !min-h-14 text-[16px] font-bold text-[#1f1f1f] shadow-sm transition hover:shadow-md disabled:opacity-60">
+              <svg width="22" height="22" viewBox="0 0 48 48" aria-hidden><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+              {busy ? "…" : tr("الدخول بحساب جوجل", "Continue with Google")}
+            </button>
+            <p className="text-center text-[12.5px] leading-5 text-[var(--p-muted)]">{tr("نقرة واحدة، دون كلمة مرور. أول دخول ينشئ حسابك ويبدأ تجربتك المجانية.", "One tap, no password. The first time creates your account and starts your free trial.")}</p>
+            {!withEmail && (
+              <button type="button" onClick={() => setWithEmail(true)} className="w-full text-center text-[13.5px] font-semibold text-[var(--p-royal)]">{tr("الدخول بالبريد وكلمة المرور", "Use e-mail and password")}</button>
+            )}
+          </>
+        )}
+        {withEmail && (<>
+        {google && <div className="flex items-center gap-3 text-[12px] text-[var(--p-muted)]"><span className="h-px flex-1 bg-[var(--p-line)]" />{tr("أو بالبريد", "or with e-mail")}<span className="h-px flex-1 bg-[var(--p-line)]" /></div>}
         <div className="p-seg w-full" role="group">
           <button type="button" className="flex-1" aria-pressed={mode === "in"} onClick={() => setMode("in")}>{tr("تسجيل الدخول", "Sign in")}</button>
           <button type="button" className="flex-1" aria-pressed={mode === "up"} onClick={() => setMode("up")}>{tr("حساب جديد", "New account")}</button>
@@ -819,6 +850,7 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
           </div>
         )}
         {mode === "in" && <button type="button" onClick={() => void forgot()} className="w-full text-center text-[14px] font-semibold text-[var(--p-royal)]">{tr("نسيت كلمة المرور؟", "Forgot password?")}</button>}
+        </>)}
       </form>
     </AuthFrame>
   );

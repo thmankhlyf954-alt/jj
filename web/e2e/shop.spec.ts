@@ -343,3 +343,18 @@ test("support: a chat with typing, voice and camera", async ({ page }) => {
   await page.getByRole("button", { name: "إرسال" }).click();
   await expect(page.getByText("اذهب إلى العملاء والديون")).toBeVisible();
 });
+
+test("login: one tap on «الدخول بحساب جوجل» goes to Google; the e-mail form is one link away", async ({ page }) => {
+  await mockBackend(page);
+  await page.addInitScript(() => localStorage.setItem("sb-mock-auth-token", "null"));
+  let authorize = "";
+  await page.route("https://mock.supabase.co/auth/v1/authorize**", (r) => { authorize = r.request().url(); return r.fulfill({ body: "google" }); });
+  await page.goto("/");
+  const googleBtn = page.getByRole("button", { name: "الدخول بحساب جوجل" });
+  await expect(googleBtn).toBeVisible();
+  await expect(page.getByPlaceholder("name@example.com")).toHaveCount(0);
+  await page.getByRole("button", { name: "الدخول بالبريد وكلمة المرور" }).click();
+  await expect(page.getByPlaceholder("name@example.com")).toBeVisible();
+  await googleBtn.click();
+  await expect.poll(() => authorize).toContain("provider=google");
+});
