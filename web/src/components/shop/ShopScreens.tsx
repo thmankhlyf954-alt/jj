@@ -14,7 +14,8 @@ import { useImageMatch } from "./ImageMatch";
 import { CategoryChips, dateText, matchCategory } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { amountDueToday, type LinkedDebt } from "@/lib/linked-debt";
-import { cacheKey, loadCache, saveCache } from "@/lib/outbox";
+import { cacheKey, loadCache, mayQueue, outboxKey, readOutbox, saveCache } from "@/lib/outbox";
+import { isNetworkError } from "@/lib/op-key";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
 import { DualPrice, EMPTY_PAY, FxBadge, FxCurToggle, FxHint, payDust, payReceived, TwoCurrencyPay, useDual, type FxCur, type PayText } from "@/components/premium/fx";
 import { cashOutcome } from "@/lib/fx";
@@ -23,7 +24,8 @@ import {
   type Receipt,
 } from "@/lib/share";
 import {
-  addContact, cartTotal, categoriesOf, listBalances, listContacts, listLinkedDebts, receiveLinkedPayment, queueOfflineSale, LOST_CONNECTION, listProducts, loadRecent, loadToday, recordExpense, recordTrade, settleBalance,
+  addContact, cartTotal, categoriesOf, listBalances, listContacts, listLinkedDebts, receiveLinkedPayment, LOST_CONNECTION, listProducts, loadRecent, loadToday, recordExpense, recordTrade, settleBalance,
+  queueOfflineTrade, queueOfflineExpense, queueOfflinePayment, applyQueued, saveBalancesCopy, loadBalancesCopy,
   type Balance, type CartLine, type RecentItem, type ShopContact, type ShopContext, type ShopProduct, type TodayFigures,
 } from "@/lib/shop";
 
@@ -247,10 +249,11 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
 
   const load = useCallback(async () => {
     // The saved copy shows at once (weak connection); the fresh list replaces it when it arrives.
+    const peopleKey = cacheKey(sales ? "customers" : "suppliers", ctx.orgId, ctx.currency);
     const saved = loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency));
     if (saved.length) {
       setProducts((cur) => (cur.length ? cur : saved));
-      if (sales) setPeople((cur) => (cur.length ? cur : loadCache<ShopContact>(cacheKey("customers", ctx.orgId, ctx.currency))));
+      setPeople((cur) => (cur.length ? cur : loadCache<ShopContact>(peopleKey)));
       setLoaded(true);
     }
     try {
@@ -264,13 +267,13 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         return { ...l, price: priceTextRef.current(now) };
       }));
       saveCache(cacheKey("products", ctx.orgId, ctx.currency), p);
-      if (sales) saveCache(cacheKey("customers", ctx.orgId, ctx.currency), c);
+      saveCache(peopleKey, c);
     } catch (e) {
-      // Without a connection the sale screen works from the last saved copy of the items.
-      const cp = sales ? loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency)) : [];
+      // Without a connection the sale and purchase screens work from the last saved copy.
+      const cp = loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency));
       if (cp.length) {
-        setProducts(cp); setPeople(loadCache<ShopContact>(cacheKey("customers", ctx.orgId, ctx.currency)));
-        notify("ok", tr("لا يوجد اتصال: تعمل الآن من آخر نسخة محفوظة، والمبيعات تُرسل عند عودة الإنترنت.", "Offline: working from the last saved copy; sales are sent when the internet is back."));
+        setProducts(cp); setPeople(loadCache<ShopContact>(peopleKey));
+        notify("ok", tr("لا يوجد اتصال: تعمل الآن من آخر نسخة محفوظة، والعمليات تُرسل عند عودة الإنترنت.", "Offline: working from the last saved copy; operations are sent when the internet is back."));
       } else notify("err", errText(e, tr));
     }
     setLoaded(true);
@@ -430,10 +433,12 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       } else if (received > 0n && !cashOutcome(total, received, payDust(dual)).covered) {
         throw new Error(tr("المقبوض أقل من المجموع: أكمل المبلغ أو اختر «دَين».", "Less than the total: complete it or choose «On credit»."));
       }
-      const offlineOk = sales && cart.every((l) => l.productId) && (!credit || !!personId);
+      const offlineOk = mayQueue(ctx.role, kind) && cart.every((l) => l.productId) && (!credit || !!personId);
       const queue = () => {
-        queueOfflineSale(ctx, cart, paid, credit ? contactId : null);
-        notify("ok", tr("حُفظ البيع على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Sale saved on this device; it will be sent when the internet is back."));
+        queueOfflineTrade(ctx, kind, cart, paid, credit ? contactId : null);
+        notify("ok", sales
+          ? tr("حُفظ البيع على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Sale saved on this device; it will be sent when the internet is back.")
+          : tr("حُفظ الشراء على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Purchase saved on this device; it will be sent when the internet is back."));
         setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay(EMPTY_PAY);
         onDone();
       };
@@ -616,8 +621,21 @@ export function ExpenseScreen({ ctx, notify, onDone }: Base & { onDone: () => vo
     setBusy(true);
     try {
       const v = dual.toShopMinor(amount || "0", cur);
-      const exp = await recordExpense(supabase, ctx, v, what, note);
       const whatEn = EXPENSES.find((x) => x.label === what)?.en ?? what;
+      const offlineOk = mayQueue(ctx.role, "expense");
+      const queue = () => {
+        queueOfflineExpense(ctx, v, what, note);
+        notify("ok", tr(`حُفظ المصروف على الجهاز (${what} ${fmt(ctx, v)}) وسيُرسل عند عودة الإنترنت.`, `Expense saved on this device (${whatEn} ${fmt(ctx, v)}); it will be sent when the internet is back.`));
+        setAmount(""); setNote("");
+        onDone();
+      };
+      if (offlineOk && v > 0n && typeof navigator !== "undefined" && navigator.onLine === false) { queue(); setBusy(false); return; }
+      let exp: Awaited<ReturnType<typeof recordExpense>>;
+      try { exp = await recordExpense(supabase, ctx, v, what, note); }
+      catch (e) {
+        if (offlineOk && e instanceof Error && e.message.includes(LOST_CONNECTION)) { queue(); setBusy(false); return; }
+        throw e;
+      }
       if (exp.replayed) notify("ok", tr("هذا المصروف سُجّل من المحاولة السابقة ولم يتكرر.", "This expense was recorded by the previous attempt; not duplicated."));
       else notify("ok", tr(`تم تسجيل المصروف: ${what} ${fmt(ctx, v)} ${ctx.currency}`, `Expense recorded: ${whatEn} ${fmt(ctx, v)} ${ctx.currency}`));
       setAmount(""); setNote("");
@@ -664,12 +682,33 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   const [amount, setAmount] = useState("");
   const [amountCur, setAmountCur] = useState<FxCur>("shop");
   const [busy, setBusy] = useState(false);
+  // Debts open at once from the last saved copy (corrected by what is still queued on this
+  // device), then the fresh list replaces it; without a connection the copy stays in use.
+  // Dollar-linked customers known from the last copy: offline, they are never paid by the book value.
+  const linkedIdsKey = cacheKey("linked", ctx.orgId, ctx.currency);
+  const [savedLinked, setSavedLinked] = useState<Set<string>>(new Set());
   const load = useCallback(async () => {
+    const box = outboxKey(ctx.orgId, ctx.userId);
+    const copy = loadBalancesCopy(ctx);
+    setSavedLinked(new Set(loadCache<string>(linkedIdsKey)));
+    if (copy.length) setRows((cur) => (cur.length ? cur : applyQueued(copy, readOutbox(box))));
     try {
-      const [b, l] = await Promise.all([listBalances(supabase, ctx), listLinkedDebts(supabase, ctx).catch(() => new Map<string, LinkedDebt>())]);
-      setRows(b); setLinked(l);
-    } catch (e) { notify("err", errText(e, tr)); }
-  }, [ctx, notify, tr]);
+      const [b, got] = await Promise.all([listBalances(supabase, ctx), listLinkedDebts(supabase, ctx).catch(() => null)]);
+      const l = got ?? new Map<string, LinkedDebt>();
+      // The offline copy is kept only when the dollar-linked list is known too.
+      if (got) {
+        saveBalancesCopy(ctx, b);
+        saveCache(linkedIdsKey, [...got.keys()]);
+        setSavedLinked(new Set(got.keys()));
+      }
+      setRows(applyQueued(b, readOutbox(box))); setLinked(l);
+    } catch (e) {
+      if (copy.length && isNetworkError(e instanceof Error ? e.message : String(e))) {
+        setRows(applyQueued(copy, readOutbox(box)));
+        notify("ok", tr("لا يوجد اتصال: الديون من آخر نسخة محفوظة، والدفعات تُرسل عند عودة الإنترنت.", "Offline: debts from the last saved copy; payments are sent when the internet is back."));
+      } else notify("err", errText(e, tr));
+    }
+  }, [ctx, notify, tr, linkedIdsKey]);
   useEffect(() => { void load(); }, [load]);
 
   // A dollar-linked customer owes today's value of the dollar balance, not the last booked lira amount.
@@ -683,9 +722,25 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
     try {
       const v = dual.toShopMinor(amount || "0", amountCur);
       const ld = b.side === "receivable" ? linked.get(b.contactId) : undefined;
-      const paid = ld && ld.due !== null
-        ? await receiveLinkedPayment(supabase, ctx, b.contactId, v, ld.due)
-        : await settleBalance(supabase, ctx, b, v);
+      // A dollar-linked debt is revalued at the server's rate, so it is never queued offline.
+      const offlineOk = !ld && !savedLinked.has(b.contactId) && mayQueue(ctx.role, "payment");
+      const queue = () => {
+        queueOfflinePayment(ctx, b, v);
+        notify("ok", tr("حُفظت الدفعة على الجهاز وستُرسل عند عودة الإنترنت.", "Payment saved on this device; it will be sent when the internet is back."));
+        setOpen(null); setAmount("");
+        void load();
+        onDone();
+      };
+      if (offlineOk && typeof navigator !== "undefined" && navigator.onLine === false) { queue(); setBusy(false); return; }
+      let paid: { replayed: boolean };
+      try {
+        paid = ld && ld.due !== null
+          ? await receiveLinkedPayment(supabase, ctx, b.contactId, v, ld.due)
+          : await settleBalance(supabase, ctx, b, v);
+      } catch (e) {
+        if (offlineOk && e instanceof Error && e.message.includes(LOST_CONNECTION)) { queue(); setBusy(false); return; }
+        throw e;
+      }
       if (paid.replayed) notify("ok", tr("هذه الدفعة سُجّلت من المحاولة السابقة ولم تتكرر.", "This payment was recorded by the previous attempt; not duplicated."));
       else notify("ok", b.side === "receivable" ? tr(`تم القبض من ${b.name}`, `Received from ${b.name}`) : tr(`تم الدفع إلى ${b.name}`, `Paid to ${b.name}`));
       setOpen(null); setAmount("");
