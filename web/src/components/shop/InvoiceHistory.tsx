@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor } from "@/lib/money";
+import { invoiceSearchFilter, mergeById, normSearch as norm } from "@/lib/invoice-search";
 import type { ShopContext } from "@/lib/shop";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { Icon3D } from "@/components/premium/Icon3D";
@@ -18,10 +19,6 @@ function when(at: string, lang: "ar" | "en") {
   return new Date(at).toLocaleString(lang === "ar" ? "ar-SY-u-nu-latn" : "en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-/** Lowercase, Western digits: so «فاتورة ٢٠٢٦» and "2026" both match. */
-function norm(s: string) {
-  return s.trim().toLowerCase().replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
-}
 
 export function InvoiceHistory({ ctx, kind, onKind, openReceipt }: {
   ctx: ShopContext; kind: InvoiceKind; onKind: (k: InvoiceKind) => void; openReceipt: (id: string) => void;
@@ -51,11 +48,29 @@ export function InvoiceHistory({ ctx, kind, onKind, openReceipt }: {
 
   useEffect(() => { setRows([]); void load(null); }, [load]);
 
+  // Typing searches the server too (after a short pause), so old invoices are found without
+  // loading every page. Offline, the loaded pages are still searched on the device.
+  const [found, setFound] = useState<Row[]>([]);
+  useEffect(() => {
+    setFound([]);
+    const filter = invoiceSearchFilter(query);
+    if (!filter) return;
+    let live = true;
+    const t = window.setTimeout(async () => {
+      const { data, error } = await supabase.from("v_invoices_safe")
+        .select("id, number, party_name, currency, created_at, total_minor, paid_minor")
+        .eq("org_id", ctx.orgId).eq("kind", kind === "sales" ? "sales" : "purchase").eq("status", "posted")
+        .or(filter).order("created_at", { ascending: false }).limit(PAGE);
+      if (live && !error) setFound((data ?? []) as Row[]);
+    }, 350);
+    return () => { live = false; window.clearTimeout(t); };
+  }, [query, ctx.orgId, kind]);
+
   const shown = useMemo(() => {
     const q = norm(query);
     if (!q) return rows;
-    return rows.filter((r) => norm(r.number).includes(q) || norm(r.party_name ?? "").includes(q));
-  }, [rows, query]);
+    return mergeById(rows.filter((r) => norm(r.number).includes(q) || norm(r.party_name ?? "").includes(q)), found);
+  }, [rows, query, found]);
 
   const decimals = (cur: string) => (cur === ctx.currency ? ctx.decimals : 2);
   const sales = kind === "sales";

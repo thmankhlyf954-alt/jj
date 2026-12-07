@@ -10,7 +10,7 @@ import { parseCashShift, type CashShift } from "./till.ts";
 import { parseCashBook, type CashBook } from "./cash-book.ts";
 import { cartonLines } from "./pack.ts";
 import { sharedRead } from "./read-memo.ts";
-import { flushOutbox, makeOfflineSale, outboxKey, readOutbox, writeOutbox, type OutboxSale, type SendResult } from "./outbox.ts";
+import { flushOutbox, loadCache, cacheKey, makeOfflineExpense, makeOfflinePayment, makeOfflineTrade, outboxKey, pendingDebtChange, readOutbox, saveCache, writeOutbox, type OutboxItem, type OutboxTrade, type SendResult } from "./outbox.ts";
 import { parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
 import { hasReturnable, parseReturnContext, previewReturn, selectAll, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
 
@@ -277,13 +277,8 @@ export async function recordTrade(
 
   // One atomic server call: numbered on the server, posted in the same transaction, and
   // replayed (not duplicated) when retried with the same key after a lost response.
-  const cashbox = paidMinor > 0n ? ctx.cashboxId : null;
-  // Cartons become pieces here, at an exact piece price, so stock and cost stay per piece.
-  const wire = resolved.flatMap(({ productId, line }) => (line.pack
-    ? cartonLines(line.qtyMilli, line.pack, line.unitMinor)
-    : [{ qtyMilli: line.qtyMilli, unitMinor: line.unitMinor }]
-  ).map((p) => ({ product_id: productId, qty_milli: p.qtyMilli.toString(), unit_minor: p.unitMinor.toString() })));
-  const payload = { org: ctx.orgId, branch: ctx.branchId, kind, contact: contactId, currency: ctx.currency, lines: wire, paid: paidMinor, cashbox };
+  const wire = tradeWire(resolved).map(({ name: _n, ...w }) => w);
+  const { payload, cashbox } = tradePayload(ctx, kind, contactId, wire, paidMinor);
   const { data } = await keyed(ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => sb.rpc("record_shop_trade", {
     p_org: ctx.orgId, p_branch: ctx.branchId, p_kind: kind, p_contact: contactId, p_currency: ctx.currency,
     p_lines: wire, p_paid_minor: paidMinor.toString(), p_cashbox: cashbox, p_key: key, p_issue_date: date,
@@ -293,67 +288,185 @@ export async function recordTrade(
   return { invoiceId: r.invoice_id, number: r.number, replayed: r.replayed === true };
 }
 
-/* ---------------- البيع دون إنترنت ---------------- */
+/* ---------------- العمل دون إنترنت ---------------- */
 export const LOST_CONNECTION = "انقطع الاتصال قبل وصول الرد";
 
-/**
- * Puts a sale in the device queue. When the online attempt was lost in transit, the queued sale
- * keeps that attempt's key and date, so if it did reach the server it is replayed, never doubled.
- */
-export function queueOfflineSale(ctx: ShopContext, lines: CartLine[], paidMinor: bigint, contactId: string | null): OutboxSale {
-  const active = lines.filter((l) => l.qtyMilli > 0n);
-  const total = cartTotal(active);
-  const cashbox = paidMinor > 0n ? ctx.cashboxId : null;
-  const wire = active.map((l) => ({ product_id: l.productId ?? "", qty_milli: l.qtyMilli.toString(), unit_minor: l.unitMinor.toString() }));
-  const payload = { org: ctx.orgId, branch: ctx.branchId, kind: "sales", contact: contactId, currency: ctx.currency, lines: wire, paid: paidMinor, cashbox };
-  const slot = `${ctx.userId}:trade:${ctx.orgId}:sales`;
-  const sale = makeOfflineSale({
-    orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, cashboxId: ctx.cashboxId, contactId,
-    lines: active.map((l) => ({ productId: l.productId, name: l.name, qtyMilli: l.qtyMilli, unitMinor: l.unitMinor })),
-    paidMinor, totalMinor: total, date: todayISO(),
-  });
-  const pending = operationKey(slot, payload, "shop-sale", todayISO());
-  const queued = pending.reused ? { ...sale, key: pending.key, date: pending.date } : sale;
-  settleOperation(slot);
-  const box = outboxKey(ctx.orgId, ctx.userId);
-  writeOutbox(box, [...readOutbox(box), queued]);
-  return queued;
+// The online call and the offline queue build the request from the same helpers, so a queued
+// operation whose online attempt was lost in transit carries the same fingerprint, key and date:
+// if that attempt did reach the server, sending the queued copy replays it instead of doubling it.
+
+type WireLine = { product_id: string; qty_milli: string; unit_minor: string; name: string };
+
+/** Cartons become pieces at an exact piece price, so stock and cost stay per piece. */
+function tradeWire(resolved: Array<{ productId: string; line: CartLine }>): WireLine[] {
+  return resolved.flatMap(({ productId, line }) => (line.pack
+    ? cartonLines(line.qtyMilli, line.pack, line.unitMinor)
+    : [{ qtyMilli: line.qtyMilli, unitMinor: line.unitMinor }]
+  ).map((p) => ({ product_id: productId, qty_milli: p.qtyMilli.toString(), unit_minor: p.unitMinor.toString(), name: line.name })));
 }
 
-/** Sends one queued sale with its own key and date; tells a network failure from a refusal. */
-export async function sendOfflineSale(sb: SupabaseClient, s: OutboxSale): Promise<SendResult> {
+function tradePayload(ctx: ShopContext, kind: "sales" | "purchase", contactId: string | null, wire: Array<Omit<WireLine, "name">>, paidMinor: bigint) {
+  const cashbox = paidMinor > 0n ? ctx.cashboxId : null;
+  return { cashbox, payload: { org: ctx.orgId, branch: ctx.branchId, kind, contact: contactId, currency: ctx.currency, lines: wire, paid: paidMinor, cashbox } };
+}
+
+function expenseMemo(what: string, note: string): string {
+  return note.trim() ? `${what} — ${note.trim()}` : what;
+}
+function expensePayload(ctx: ShopContext, amountMinor: bigint, memo: string) {
+  return { org: ctx.orgId, branch: ctx.branchId, currency: ctx.currency, amount: amountMinor, memo };
+}
+function paymentPayload(ctx: ShopContext, b: Pick<Balance, "contactId" | "side">, amountMinor: bigint) {
+  return { contact: b.contactId, side: b.side, branch: ctx.branchId, cashbox: ctx.cashboxId, currency: ctx.currency, amount: amountMinor };
+}
+
+/** Takes over a lost online attempt's key and date (if any), then frees the slot for the next operation. */
+function adoptPending<T extends OutboxItem>(ctx: ShopContext, scope: string, payload: unknown, prefix: string, item: T): T {
+  const slot = `${ctx.userId}:${scope}`;
+  const pending = operationKey(slot, payload, prefix, item.date);
+  settleOperation(slot);
+  return pending.reused ? { ...item, key: pending.key, date: pending.date } : item;
+}
+
+function enqueue<T extends OutboxItem>(ctx: ShopContext, item: T): T {
+  const box = outboxKey(ctx.orgId, ctx.userId);
+  writeOutbox(box, [...readOutbox(box), item]);
+  return item;
+}
+
+/** Puts a sale or purchase of saved items in the device queue. */
+export function queueOfflineTrade(ctx: ShopContext, kind: "sales" | "purchase", lines: CartLine[], paidMinor: bigint, contactId: string | null): OutboxTrade {
+  const active = lines.filter((l) => l.qtyMilli > 0n);
+  if (active.some((l) => !l.productId)) fail("دون إنترنت يمكن استعمال الأصناف المحفوظة فقط. الصنف الجديد يحتاج اتصالاً.");
+  if (active.some((l) => l.pack && kind !== "purchase")) fail("الشراء بالكرتونة لصنف محفوظ فقط");
+  const wire = tradeWire(active.map((l) => ({ productId: l.productId!, line: l })));
+  const trade = makeOfflineTrade({
+    kind, orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, cashboxId: ctx.cashboxId, contactId,
+    lines: wire.map((w) => ({ productId: w.product_id, name: w.name, qtyMilli: BigInt(w.qty_milli), unitMinor: BigInt(w.unit_minor) })),
+    paidMinor, totalMinor: cartTotal(active), date: todayISO(),
+  });
+  const { payload } = tradePayload(ctx, kind, contactId, wire.map(({ name: _n, ...w }) => w), paidMinor);
+  return enqueue(ctx, adoptPending(ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", trade));
+}
+
+/** Kept for existing callers: a sale of saved items. */
+export function queueOfflineSale(ctx: ShopContext, lines: CartLine[], paidMinor: bigint, contactId: string | null): OutboxTrade {
+  return queueOfflineTrade(ctx, "sales", lines, paidMinor, contactId);
+}
+
+export function queueOfflineExpense(ctx: ShopContext, amountMinor: bigint, what: string, note: string) {
+  const memo = expenseMemo(what, note);
+  const item = makeOfflineExpense({ orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, amountMinor, memo, date: todayISO() });
+  return enqueue(ctx, adoptPending(ctx, `expense:${ctx.orgId}`, expensePayload(ctx, amountMinor, memo), "shop-exp", item));
+}
+
+/**
+ * A debt payment kept on the device. `b.amount` must already count what is queued (see
+ * applyQueued). Dollar-linked customers are not queued by the screens: their amount depends on
+ * the day's rate on the server, so they need a connection.
+ */
+export function queueOfflinePayment(ctx: ShopContext, b: Balance, amountMinor: bigint) {
+  const item = makeOfflinePayment({
+    orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, cashboxId: ctx.cashboxId,
+    contactId: b.contactId, contactName: b.name, side: b.side, amountMinor,
+    // b.amount already includes what is queued when it comes from offlineBalances().
+    availableMinor: b.amount, date: todayISO(),
+  });
+  return enqueue(ctx, adoptPending(ctx, `pay:${ctx.orgId}:${b.contactId}`, paymentPayload(ctx, b, amountMinor), "shop-pay", item));
+}
+
+/** Sends one queued operation with its own key and date; tells a network failure from a refusal. */
+export async function sendOffline(sb: SupabaseClient, s: OutboxItem): Promise<SendResult> {
   try {
-    const { data, error } = await sb.rpc("record_shop_trade", {
-      p_org: s.orgId, p_branch: s.branchId, p_kind: "sales", p_contact: s.contactId, p_currency: s.currency,
-      p_lines: s.lines.map(({ product_id, qty_milli, unit_minor }) => ({ product_id, qty_milli, unit_minor })),
-      p_paid_minor: s.paidMinor, p_cashbox: s.cashboxId, p_key: s.key, p_issue_date: s.date,
-    });
-    if (error) return { ok: false, network: isNetworkError(error.message), message: localizeErrorText(error.message) };
-    return (data as { invoice_id?: string } | null)?.invoice_id ? { ok: true } : { ok: false, network: false, message: "لم تُسجَّل العملية" };
+    let res: { data: unknown; error: { message: string } | null };
+    if (s.op === "trade") {
+      res = await sb.rpc("record_shop_trade", {
+        p_org: s.orgId, p_branch: s.branchId, p_kind: s.kind, p_contact: s.contactId, p_currency: s.currency,
+        p_lines: s.lines.map(({ product_id, qty_milli, unit_minor }) => ({ product_id, qty_milli, unit_minor })),
+        p_paid_minor: s.paidMinor, p_cashbox: s.cashboxId, p_key: s.key, p_issue_date: s.date,
+      });
+    } else if (s.op === "expense") {
+      res = await sb.rpc("post_smart_expense", {
+        p_org: s.orgId, p_branch: s.branchId, p_date: s.date, p_currency: s.currency,
+        p_amount_minor: s.amountMinor, p_memo: s.memo, p_key: s.key,
+      });
+    } else {
+      res = await sb.rpc("post_contact_payment", {
+        p_contact: s.contactId, p_side: s.side, p_branch: s.branchId, p_cashbox: s.cashboxId,
+        p_currency: s.currency, p_amount_minor: s.amountMinor, p_date: s.date, p_key: s.key,
+      });
+    }
+    if (res.error) return { ok: false, network: isNetworkError(res.error.message), message: localizeErrorText(res.error.message) };
+    const ok = s.op === "trade" ? !!(res.data as { invoice_id?: string } | null)?.invoice_id : typeof res.data === "string" && res.data.length > 0;
+    return ok ? { ok: true } : { ok: false, network: false, message: "لم تُسجَّل العملية" };
   } catch (e) {
     const m = e instanceof Error ? e.message : String(e);
     return { ok: false, network: true, message: m };
   }
 }
 
-/** Sends everything queued on this device for this user; safe to call often. */
-export async function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | "userId">): Promise<{ sent: number; failed: number; pending: number }> {
-  const box = outboxKey(ctx.orgId, ctx.userId);
-  const items = readOutbox(box);
-  if (!items.some((s) => s.status === "pending")) return { sent: 0, failed: 0, pending: 0 };
-  const r = await flushOutbox(items, (s) => sendOfflineSale(sb, s));
-  // Re-read before writing: a sale queued meanwhile must not be lost.
-  const now = readOutbox(box);
-  const handled = new Set(items.map((s) => s.key));
-  writeOutbox(box, [...r.left, ...now.filter((s) => !handled.has(s.key))]);
-  return { sent: r.sent, failed: r.failed, pending: r.left.filter((s) => s.status === "pending").length };
+/** Kept for existing callers. */
+export const sendOfflineSale = sendOffline;
+
+let syncing: Promise<{ sent: number; failed: number; pending: number }> | null = null;
+
+/** Sends everything queued on this device for this user; safe to call often (one run at a time). */
+export function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | "userId">): Promise<{ sent: number; failed: number; pending: number }> {
+  if (syncing) return syncing;
+  syncing = (async () => {
+    const box = outboxKey(ctx.orgId, ctx.userId);
+    const items = readOutbox(box);
+    if (!items.some((s) => s.status === "pending")) return { sent: 0, failed: 0, pending: 0 };
+    const r = await flushOutbox(items, (s) => sendOffline(sb, s));
+    // Re-read before writing: an operation queued meanwhile must not be lost, one deleted
+    // meanwhile by the user must not come back, and one the user retried meanwhile keeps the retry.
+    const now = readOutbox(box);
+    const before = new Map(items.map((s) => [s.key, JSON.stringify(s)]));
+    const current = new Map(now.map((s) => [s.key, s]));
+    const kept = r.left.flatMap((s) => {
+      const cur = current.get(s.key);
+      if (!cur) return [];
+      return [JSON.stringify(cur) !== before.get(s.key) ? cur : s];
+    });
+    writeOutbox(box, [...kept, ...now.filter((s) => !before.has(s.key))]);
+    return { sent: r.sent, failed: r.failed, pending: r.left.filter((s) => s.status === "pending").length };
+  })().finally(() => { syncing = null; });
+  return syncing;
+}
+
+/** Debts from the last saved copy, corrected by what is still queued on this device. */
+export function offlineBalances(ctx: Pick<ShopContext, "orgId" | "userId" | "currency">, saved: Balance[]): Balance[] {
+  const queued = readOutbox(outboxKey(ctx.orgId, ctx.userId));
+  return applyQueued(saved, queued);
+}
+
+/** Pure: applies queued credit trades and payments to balances (names unknown to the copy are skipped). */
+export function applyQueued(saved: Balance[], queued: OutboxItem[]): Balance[] {
+  return saved
+    .map((b) => ({ ...b, amount: b.amount + pendingDebtChange(queued, b.contactId, b.side) }))
+    .filter((b) => b.amount > 0n);
+}
+
+export function saveBalancesCopy(ctx: Pick<ShopContext, "orgId" | "currency">, rows: Balance[]): void {
+  saveCache(cacheKey("balances", ctx.orgId, ctx.currency), rows);
+}
+
+export function loadBalancesCopy(ctx: Pick<ShopContext, "orgId" | "currency">): Balance[] {
+  const out: Balance[] = [];
+  for (const r of loadCache<Record<string, unknown>>(cacheKey("balances", ctx.orgId, ctx.currency))) {
+    try {
+      if (typeof r.contactId !== "string" || typeof r.name !== "string" || (r.side !== "receivable" && r.side !== "payable")) continue;
+      out.push({ contactId: r.contactId, name: r.name, phone: typeof r.phone === "string" ? r.phone : null, side: r.side, amount: BigInt(String(r.amount)) });
+    } catch { /* skip a damaged row */ }
+  }
+  return out;
 }
 
 export async function recordExpense(sb: SupabaseClient, ctx: ShopContext, amountMinor: bigint, what: string, note: string): Promise<{ replayed: boolean }> {
   if (amountMinor <= 0n) fail("اكتب المبلغ");
   if (!ctx.branchId) fail("لا يوجد فرع للمحل");
-  const memo = note.trim() ? `${what} — ${note.trim()}` : what;
-  const payload = { org: ctx.orgId, branch: ctx.branchId, currency: ctx.currency, amount: amountMinor, memo };
+  const memo = expenseMemo(what, note);
+  const payload = expensePayload(ctx, amountMinor, memo);
   const { reused } = await keyed(ctx, `expense:${ctx.orgId}`, payload, "shop-exp", (key, date) => sb.rpc("post_smart_expense", {
     p_org: ctx.orgId, p_branch: ctx.branchId, p_date: date, p_currency: ctx.currency,
     p_amount_minor: amountMinor.toString(), p_memo: memo, p_key: key,
@@ -376,7 +489,7 @@ export async function settleBalance(sb: SupabaseClient, ctx: ShopContext, b: Bal
   if (amountMinor <= 0n) fail("اكتب المبلغ");
   if (amountMinor > b.amount) fail("المبلغ أكبر من الدين");
   if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
-  const payload = { contact: b.contactId, side: b.side, branch: ctx.branchId, cashbox: ctx.cashboxId, currency: ctx.currency, amount: amountMinor };
+  const payload = paymentPayload(ctx, b, amountMinor);
   const { reused } = await keyed(ctx, `pay:${ctx.orgId}:${b.contactId}`, payload, "shop-pay", (key, date) => sb.rpc("post_contact_payment", {
     p_contact: b.contactId, p_side: b.side, p_branch: ctx.branchId, p_cashbox: ctx.cashboxId,
     p_currency: ctx.currency, p_amount_minor: amountMinor.toString(), p_date: date, p_key: key,

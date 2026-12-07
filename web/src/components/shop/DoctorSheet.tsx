@@ -67,18 +67,18 @@ function buildChecks(ctx: ShopContext): Check[] {
       },
     },
     {
-      id: "outbox", title: ["المبيعات المحفوظة دون إنترنت", "Sales kept offline"], where: "lib/outbox.ts · syncOutbox",
+      id: "outbox", title: ["العمليات المحفوظة دون إنترنت", "Operations kept offline"], where: "lib/outbox.ts · syncOutbox",
       run: async () => {
         const box = outboxKey(ctx.orgId, ctx.userId);
         const before = outboxSummary(readOutbox(box));
-        if (!before.pending && !before.failed) return { status: "ok", detail: ["لا مبيعات معلّقة", "No pending sales"] };
-        if (!online()) return { status: "warn", detail: [`${before.pending} بيع ينتظر الإنترنت`, `${before.pending} sales wait for the internet`] };
+        if (!before.pending && !before.failed) return { status: "ok", detail: ["لا عمليات معلّقة", "No pending operations"] };
+        if (!online()) return { status: "warn", detail: [`${before.pending} عملية تنتظر الإنترنت`, `${before.pending} operations wait for the internet`] };
         const r = await syncOutbox(supabase, ctx);
         const failed = readOutbox(box).filter((s) => s.status === "failed");
         if (failed.length) {
-          return { status: "fail", detail: [`${failed.length} بيع رفضه الخادم ويحتاج مراجعة من شريط المبيعات المعلّقة`, `${failed.length} sales were refused and need review in the pending bar`], error: failed.map((s) => s.error ?? "?").join(" | ").slice(0, 400) };
+          return { status: "fail", detail: [`${failed.length} عملية رفضها الخادم وتحتاج مراجعة من شريط العمليات المعلّقة`, `${failed.length} operations were refused and need review in the pending bar`], error: failed.map((s) => s.error ?? "?").join(" | ").slice(0, 400) };
         }
-        return r.sent ? { status: "fixed", detail: [`أُرسل ${r.sent} بيع`, `Sent ${r.sent} sales`] } : { status: "ok", detail: ["لا مبيعات معلّقة", "No pending sales"] };
+        return r.sent ? { status: "fixed", detail: [`أُرسلت ${r.sent} عملية`, `Sent ${r.sent} operations`] } : { status: "ok", detail: ["لا عمليات معلّقة", "No pending operations"] };
       },
     },
     {

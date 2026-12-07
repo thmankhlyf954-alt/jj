@@ -48,6 +48,62 @@ test("offline: the sale is kept on the phone and sent when the internet returns"
   await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length, { timeout: 15_000 }).toBe(1);
 });
 
+test("offline: an expense is kept on the phone and sent when the internet returns", async ({ page, context }) => {
+  const calls = await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المصروفات").click();
+  await page.locator("#exp-amount").fill("5");
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "تسجيل المصروف" }).click();
+  await expect(page.getByText("حُفظ المصروف على الجهاز")).toBeVisible();
+  await expect(page.getByText("1 عملية بانتظار الإرسال")).toBeVisible();
+  expect(calls.filter((c) => c.fn === "post_smart_expense")).toHaveLength(0);
+  await context.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => calls.filter((c) => c.fn === "post_smart_expense").length, { timeout: 15_000 }).toBe(1);
+  const sent = calls.find((c) => c.fn === "post_smart_expense")!;
+  expect(sent.args.p_amount_minor).toBe("500");
+  expect(String(sent.args.p_key)).toMatch(/^offline-exp-/);
+  await expect(page.getByText("1 عملية بانتظار الإرسال")).toHaveCount(0);
+});
+
+test("offline: a debt payment uses the saved debts and is sent when the internet returns", async ({ page, context }) => {
+  const calls = await mockBackend(page);
+  // Mocked routes answer even when the browser is offline, so they fail on purpose while offline.
+  let offline = false;
+  let paid = false;
+  await page.route("https://mock.supabase.co/rest/v1/v_contact_balances*", (r) => (offline ? r.abort("internetdisconnected") : r.fulfill({ json: paid ? [] : [
+    { contact_id: "c1", name: "أبو خالد", phone: null, account_side: "receivable", currency: "USD", balance_minor: "1250" },
+  ] })));
+  await page.route("https://mock.supabase.co/rest/v1/rpc/post_contact_payment", async (r) => {
+    if (offline) return r.abort("internetdisconnected");
+    calls.push({ fn: "post_contact_payment", args: JSON.parse(r.request().postData() || "{}") });
+    paid = true;
+    return r.fulfill({ json: "pay-1" });
+  });
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("العملاء والديون").click();
+  const row = page.getByRole("button", { name: /أبو خالد/ });
+  await expect(row).toBeVisible();
+  await context.setOffline(true); offline = true;
+  await row.click();
+  await page.getByRole("button", { name: "قبضت" }).click();
+  await expect(page.getByText("حُفظت الدفعة على الجهاز")).toBeVisible();
+  // Fully paid on this device: it leaves the list until the server says otherwise.
+  await expect(page.getByRole("button", { name: /أبو خالد/ })).toHaveCount(0);
+  expect(calls.filter((c) => c.fn === "post_contact_payment")).toHaveLength(0);
+  await context.setOffline(false); offline = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => calls.filter((c) => c.fn === "post_contact_payment").length, { timeout: 15_000 }).toBe(1);
+  const sent = calls.find((c) => c.fn === "post_contact_payment")!;
+  expect(sent.args).toMatchObject({ p_contact: "c1", p_side: "receivable", p_amount_minor: "1250" });
+  expect(String(sent.args.p_key)).toMatch(/^offline-pay-/);
+});
+
 test("inventory and purchases are one section; a carton purchase is sent as exact piece lines", async ({ page }) => {
   const calls = await mockBackend(page);
   await page.goto("/");

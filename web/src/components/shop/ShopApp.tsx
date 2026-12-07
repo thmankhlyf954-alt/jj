@@ -23,7 +23,7 @@ import { PlatformScreen, SubscriptionSheet } from "./Subscriptions";
 import { ScanSell } from "./ScanSell";
 import { ReturnSheet, canReturn } from "./ReturnSheet";
 import { OutboxBar } from "./OutboxBar";
-import { outboxKey, readOutbox, writeOutbox, type OutboxSale } from "@/lib/outbox";
+import { OUTBOX_EVENT, outboxKey, readOutbox, writeOutbox, type OutboxItem } from "@/lib/outbox";
 import { TillSheet, canCloseTill } from "./TillSheet";
 import { CashBook } from "./CashBook";
 import { DoctorSheet } from "./DoctorSheet";
@@ -328,8 +328,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     }).catch(() => { /* offline: try next time */ });
   }, [phase, ctx, notify, tr, changed]);
 
-  // Offline sales: send the device queue now, when the connection returns, and every minute.
-  const [outbox, setOutbox] = useState<OutboxSale[]>([]);
+  // Offline operations: send the device queue now, when the connection returns, and every minute.
+  const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const refreshOutbox = useCallback(() => { if (ctx) setOutbox(readOutbox(outboxKey(ctx.orgId, ctx.userId))); }, [ctx]);
   const syncing = useRef(false);
   const sync = useCallback(async () => {
@@ -337,8 +337,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     syncing.current = true;
     try {
       const r = await syncOutbox(supabase, ctx);
-      if (r.sent) { notify("ok", tr(`أُرسلت ${r.sent} عملية بيع محفوظة على الجهاز.`, `${r.sent} saved sale(s) sent.`)); changed(); }
-      if (r.failed) notify("err", tr(`رُفضت ${r.failed} عملية بيع محفوظة؛ افتحها من الشريط أعلى الشاشة.`, `${r.failed} saved sale(s) were refused; open them from the bar at the top.`));
+      if (r.sent) { notify("ok", tr(`أُرسلت ${r.sent} عملية محفوظة على الجهاز.`, `${r.sent} saved operation(s) sent.`)); changed(); }
+      if (r.failed) notify("err", tr(`رُفضت ${r.failed} عملية محفوظة؛ افتحها من الشريط أعلى الشاشة.`, `${r.failed} saved operation(s) were refused; open them from the bar at the top.`));
     } catch { /* still offline */ }
     syncing.current = false;
     refreshOutbox();
@@ -348,8 +348,9 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     void sync();
     const onLine = () => void sync();
     window.addEventListener("online", onLine);
+    window.addEventListener(OUTBOX_EVENT, refreshOutbox);
     const t = window.setInterval(() => { if (readOutbox(outboxKey(ctx.orgId, ctx.userId)).some((s) => s.status === "pending")) void sync(); else refreshOutbox(); }, 60000);
-    return () => { window.removeEventListener("online", onLine); window.clearInterval(t); };
+    return () => { window.removeEventListener("online", onLine); window.removeEventListener(OUTBOX_EVENT, refreshOutbox); window.clearInterval(t); };
   }, [phase, ctx, sync, refreshOutbox]);
   const [outboxOpen, setOutboxOpen] = useState(false);
 
@@ -580,7 +581,12 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
             )}
             {outbox.length > 0 && (
               <OutboxBar ctx={ctx} items={outbox} open={outboxOpen} onToggle={() => setOutboxOpen((v) => !v)} onSync={() => void sync()}
-                onChange={(next) => { writeOutbox(outboxKey(ctx.orgId, ctx.userId), next); refreshOutbox(); if (next.some((x) => x.status === "pending")) void sync(); }} />
+                onChange={(change) => {
+                  // Applied to the stored queue as it is now (another tab or a sync may have changed it).
+                  const box = outboxKey(ctx.orgId, ctx.userId);
+                  const next = change(readOutbox(box));
+                  writeOutbox(box, next); refreshOutbox(); if (next.some((x) => x.status === "pending")) void sync();
+                }} />
             )}
             {sub?.kind === "expired" && (
               <div className="mb-4 rounded-2xl border border-[var(--p-red)] bg-[var(--p-red-soft)] p-3 text-[14px] leading-6">
