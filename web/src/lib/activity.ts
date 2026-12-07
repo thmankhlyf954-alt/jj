@@ -1,4 +1,5 @@
 // «سجل العمليات»: every past operation of the shop, newest first (get_activity_feed, 0069).
+import { readCopyKey, withCopy } from "./offline-read.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type ActivityKind = "sale" | "purchase" | "return" | "received" | "paid" | "expense" | "stock";
@@ -41,8 +42,11 @@ export const ACTIVITY_LABEL: Record<ActivityKind, [string, string]> = {
   expense: ["مصروف", "Expense"], stock: ["تعديل مخزون", "Stock change"],
 };
 
-export async function fetchActivity(sb: SupabaseClient, orgId: string, before: string | null, limit = 40): Promise<Activity[]> {
-  const { data, error } = await sb.rpc("get_activity_feed", { p_org: orgId, p_before: before, p_limit: limit });
+/** The newest page is kept on the device and shown offline; onSaved tells the screen it is a copy. */
+export async function fetchActivity(sb: SupabaseClient, orgId: string, before: string | null, limit = 40, onSaved?: (saved: boolean) => void): Promise<Activity[]> {
+  const call = () => sb.rpc("get_activity_feed", { p_org: orgId, p_before: before, p_limit: limit });
+  const { data, error, saved } = before ? { ...(await call()), saved: false } : await withCopy(readCopyKey("activity", orgId, String(limit)), call);
   if (error) throw new Error(error.message);
+  onSaved?.(saved);
   return (Array.isArray(data) ? data : []).map((r) => toActivity(r as Record<string, unknown>)).filter((a): a is Activity => a !== null);
 }

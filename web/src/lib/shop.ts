@@ -10,6 +10,7 @@ import { parseCashShift, type CashShift } from "./till.ts";
 import { parseCashBook, type CashBook } from "./cash-book.ts";
 import { cartonLines } from "./pack.ts";
 import { sharedRead } from "./read-memo.ts";
+import { readCopyKey, withCopy } from "./offline-read.ts";
 import { flushOutbox, loadCache, cacheKey, makeOfflineExpense, makeOfflinePayment, makeOfflineTrade, outboxKey, pendingDebtChange, readOutbox, saveCache, writeOutbox, type OutboxItem, type OutboxTrade, type SendResult } from "./outbox.ts";
 import { parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
 import { hasReturnable, parseReturnContext, previewReturn, selectAll, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
@@ -465,7 +466,11 @@ export function saveBalancesCopy(ctx: Pick<ShopContext, "orgId" | "currency">, r
   saveCache(cacheKey("balances", ctx.orgId, ctx.currency), rows);
 }
 
-export function loadBalancesCopy(ctx: Pick<ShopContext, "orgId" | "currency">): Balance[] {
+/** The saved debts, or null when this device never saved them (an empty list is a real answer). */
+export function loadBalancesCopy(ctx: Pick<ShopContext, "orgId" | "currency">): Balance[] | null {
+  try {
+    if (typeof localStorage !== "undefined" && localStorage.getItem(cacheKey("balances", ctx.orgId, ctx.currency)) === null) return null;
+  } catch { return null; }
   const out: Balance[] = [];
   for (const r of loadCache<Record<string, unknown>>(cacheKey("balances", ctx.orgId, ctx.currency))) {
     try {
@@ -693,10 +698,12 @@ export async function cancelOperation(sb: SupabaseClient, ctx: ShopContext, kind
 }
 
 /* ---------------- الصندوق: صندوق اليوم والصندوق العام ---------------- */
-export async function loadCashBook(sb: SupabaseClient, ctx: ShopContext, before: string | null = null): Promise<CashBook> {
-  const { data, error } = await sb.rpc("get_cash_book", { p_org: ctx.orgId, p_currency: ctx.currency, p_before: before, p_days: 30, p_today: todayISO() });
+/** The cash book; its latest page is kept on the device and shown offline (offline: true). */
+export async function loadCashBook(sb: SupabaseClient, ctx: ShopContext, before: string | null = null): Promise<CashBook & { offline?: boolean }> {
+  const call = () => sb.rpc("get_cash_book", { p_org: ctx.orgId, p_currency: ctx.currency, p_before: before, p_days: 30, p_today: todayISO() });
+  const { data, error, saved } = before ? { ...(await call()), saved: false } : await withCopy(readCopyKey("cash-book", ctx.orgId, ctx.currency), call);
   if (error) fail("تعذر تحميل الصندوق", error.message);
-  return parseCashBook(data);
+  return { ...parseCashBook(data), offline: saved };
 }
 
 /** Date of the newest dollar rate saved for the shop currency: null if none, undefined if unknown (offline). */

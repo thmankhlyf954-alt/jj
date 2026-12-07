@@ -16,6 +16,7 @@ import { Icon3D, type Icon3DName, type Icon3DTone } from "./Icon3D";
 import { useLang, useTr } from "./i18n";
 import type { Tab } from "./types";
 import type { QuickAction } from "./Chrome";
+import { versionLabel } from "@/lib/app-update";
 
 const COLORS = { sales: "#1769E0", purchases: "#18B879", expenses: "#F08A3C" };
 
@@ -99,6 +100,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
   userName: string; reloadKey: number; shortcuts: QuickAction[]; learned: boolean;
 }) {
   const tr = useTr();
+  const version = versionLabel(tr);
   const lang = useLang();
   const [period, setPeriod] = useState<Period>("30d");
   const [data, setData] = useState<DashboardData | null>(null);
@@ -171,6 +173,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
                 <div className="min-w-0">
                   <div className="text-[12.5px] font-medium text-white/80">{greeting(tr)}</div>
                   <h1 className="truncate text-[26px] font-extrabold leading-tight tracking-tight">{ctx.orgName}</h1>
+                  {version && <div className="num text-[11px] font-medium text-white/70" dir="auto">{version}</div>}
                 </div>
               </div>
               {fxLine && (

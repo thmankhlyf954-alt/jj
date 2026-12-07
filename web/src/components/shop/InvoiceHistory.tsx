@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor } from "@/lib/money";
+import { readCopyKey, withCopy } from "@/lib/offline-read";
 import { invoiceSearchFilter, mergeById, normSearch as norm } from "@/lib/invoice-search";
 import type { ShopContext } from "@/lib/shop";
 import { useLang, useTr } from "@/components/premium/i18n";
@@ -29,6 +30,7 @@ export function InvoiceHistory({ ctx, kind, onKind, openReceipt }: {
   const [busy, setBusy] = useState(true);
   const [more, setMore] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [savedCopy, setSavedCopy] = useState(false);
   const [query, setQuery] = useState("");
 
   const load = useCallback(async (before: string | null) => {
@@ -38,8 +40,11 @@ export function InvoiceHistory({ ctx, kind, onKind, openReceipt }: {
       .eq("org_id", ctx.orgId).eq("kind", kind === "sales" ? "sales" : "purchase").eq("status", "posted")
       .order("created_at", { ascending: false }).limit(PAGE);
     if (before) q = q.lt("created_at", before);
-    const { data, error } = await q;
+    // The newest page is kept on the device, so the log still opens without a connection.
+    const { data, error, saved } = before ? { ...(await q), saved: false }
+      : await withCopy(readCopyKey("invoices", ctx.orgId, kind), () => q);
     if (error) { setFailed(true); setBusy(false); return; }
+    setSavedCopy(saved);
     const page = (data ?? []) as Row[];
     setRows((cur) => (before ? [...cur, ...page] : page));
     setMore(page.length === PAGE);
@@ -84,6 +89,9 @@ export function InvoiceHistory({ ctx, kind, onKind, openReceipt }: {
       <input className="field mb-3" value={query} onChange={(e) => setQuery(e.target.value)}
         placeholder={tr("ابحث برقم الفاتورة أو الاسم", "Search by invoice number or name")} aria-label={tr("بحث في الفواتير", "Search invoices")} />
 
+      {savedCopy && !failed && (
+        <p className="mb-3 rounded-2xl bg-[var(--warn-soft,#FFF4E5)] p-3 text-[13px]">{tr("دون إنترنت: آخر نسخة محفوظة على الجهاز.", "Offline: the last copy saved on this device.")}</p>
+      )}
       {failed && (
         <div className="mb-3 rounded-2xl border border-[var(--p-red)] bg-[var(--p-red-soft)] p-3 text-center text-[14px]">
           <p>{tr("تعذر تحميل الفواتير. تحقق من الاتصال.", "Could not load the invoices. Check the connection.")}</p>
