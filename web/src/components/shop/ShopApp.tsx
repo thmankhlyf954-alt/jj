@@ -14,7 +14,8 @@ import { isNetworkError } from "@/lib/op-key";
 import { checkForUpdate, type UpdateInfo } from "@/lib/app-update";
 import { installErrorReporting } from "@/lib/error-report";
 import { isNative, openExternal } from "@/lib/native-share";
-import { createShop, loadContext, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
+import { createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
+import { needsTodayRate } from "@/lib/cash-book";
 import { parseMinor } from "@/lib/money";
 import { canManage, StaffSheet, subscriptionLine } from "./ShopAdmin";
 import { PlatformScreen, SubscriptionSheet } from "./Subscriptions";
@@ -23,6 +24,7 @@ import { ReturnSheet, canReturn } from "./ReturnSheet";
 import { OutboxBar } from "./OutboxBar";
 import { outboxKey, readOutbox, writeOutbox, type OutboxSale } from "@/lib/outbox";
 import { TillSheet, canCloseTill } from "./TillSheet";
+import { CashBook } from "./CashBook";
 import { DoctorSheet } from "./DoctorSheet";
 import { ActivityFeed } from "./ActivityFeed";
 import { InvoiceHistory } from "./InvoiceHistory";
@@ -54,7 +56,7 @@ const TITLES: Record<Tab, [string, string]> = {
   expense: ["المصروفات", "Expenses"], debts: ["الديون والحقوق", "Debts & receivables"], contacts: ["العملاء والموردون", "Customers & suppliers"],
   settings: ["الإعدادات", "Settings"], help: ["الدعم", "Support"],
   history: ["سجل العمليات", "Activity history"], invoices: ["سجل الفواتير", "Invoice history"],
-  cash: ["الصناديق والتحويلات", "Cash & transfers"], reports: ["التقارير والتحليلات", "Reports & analytics"],
+  cash: ["الصندوق", "Cash box"], reports: ["التقارير والتحليلات", "Reports & analytics"],
   partners: ["كشوف الحسابات وأعمار الديون", "Statements & aging"],
   owner: ["لوحة مالك المنصة", "Platform owner"],
 };
@@ -112,8 +114,9 @@ function signOutClean() {
 const BRANCH_KEY = "sama-branch:";
 // The journal/accounts, warehouses and company sections of ProWorkspace have no tab any more,
 // so a link inside ProWorkspace to one of them goes nowhere (see onSection below).
+// «الصندوق» (cash) is a shop screen now (CashBook); transfers between cash boxes were removed.
 const PRO_SECTION: Partial<Record<Tab, ProSection>> = {
-  cash: "cash", reports: "reports", partners: "contacts", owner: "owner",
+  reports: "reports", partners: "contacts", owner: "owner",
 };
 
 function readStore(key: string): string | null {
@@ -186,6 +189,14 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     try { rate = formatRate(rate); } catch { /* shown raw */ }
     fxLine = `${ctx.currency} + ${fxOther} · 1$ = ${rate} ${fxSetting.local}`;
   }
+  // The shop types the dollar rate every day; until it does, a reminder sits in the notifications.
+  const [rateDate, setRateDate] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!ctx?.orgId || ctx.currency === "USD") return;
+    let live = true;
+    void loadRateDate(supabase, ctx).then((d) => { if (live) setRateDate(d); });
+    return () => { live = false; };
+  }, [ctx, fxSetting?.rate, todayKey]);
   const [returning, setReturning] = useState<string | null>(null);
   const [statementVersion, setStatementVersion] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -414,9 +425,10 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     else if (sub?.kind === "trial" && (sub.daysLeft ?? 99) <= 7) list.push({ id: "sub-trial", tone: "gold", title: tr(`باقي ${daysText("ar", sub.daysLeft ?? 0)} من التجربة`, `${daysText("en", sub.daysLeft ?? 0)} left in your trial`), body: tr("فعّل اشتراكك حتى لا يتوقف التسجيل.", "Activate to keep recording without interruption."), action: () => setSheet("subscription") });
     if (today && fullAccess) for (const p of today.lowStock.slice(0, 5)) list.push({ id: `low-${p.name}`, tone: "blue", title: tr(`«${p.name}» ينفد`, `"${p.name}" is running low`), body: tr("راجع الكمية في المخزون.", "Check the quantity in Inventory."), action: () => go("stock") });
     if (today?.profit?.estimated) list.push({ id: "estimated", tone: "gold", title: tr("ربح اليوم تقديري", "Today's profit is an estimate"), body: tr("بعض الأصناف المبيعة بلا سعر شراء مسجّل.", "Some items sold have no recorded purchase cost."), action: fullAccess ? () => go("buy") : undefined });
+    if (fullAccess && rateDate !== undefined && needsTodayRate(rateDate, todayISO())) list.push({ id: "rate-today", tone: "gold", title: tr("اكتب سعر صرف اليوم", "Set today's exchange rate"), body: tr("يُحفظ مع كل عملية اليوم.", "It is saved with every operation today."), action: () => setFxOpen(true) });
     if (today && today.owedToMe > 0n) list.push({ id: "receivables", tone: "green", title: tr("ديون لك عند الزبائن", "Customers owe you"), body: tr("ذكّرهم بواتساب من شاشة الديون.", "Send WhatsApp reminders from Debts."), action: () => go("debts") });
     return list;
-  }, [ctx, sub, today, fullAccess, go, tr]);
+  }, [ctx, sub, today, fullAccess, go, tr, rateDate]);
 
   if (!isSupabaseConfigured) {
     return <Shell><p className="pt-20 text-center text-[var(--p-red)]">{tr("التطبيق غير مربوط بقاعدة البيانات.", "The app is not connected to its database.")}</p></Shell>;
@@ -495,7 +507,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   ] as Array<QuickAction | false>).filter((a): a is QuickAction => !!a);
   const extra: QuickAction[] = fullAccess ? [
     { id: "invoices", ar: "سجل الفواتير", en: "Invoice history", hintAr: "الداخلة والخارجة", hintEn: "Incoming and outgoing", icon: "invoice", tile: "blue", run: () => go("invoices") },
-    { id: "cash", ar: "الصناديق", en: "Cash boxes", hintAr: "أرصدة وتحويلات", hintEn: "Balances & transfers", icon: "cashbox", tile: "navy", run: () => go("cash") },
+    { id: "cash", ar: "الصندوق", en: "Cash box", hintAr: "اليوم والعام", hintEn: "Today and overall", icon: "cashbox", tile: "navy", run: () => go("cash") },
     { id: "reports", ar: "التقارير", en: "Reports", hintAr: "ميزان وقوائم مالية", hintEn: "Trial balance & statements", icon: "reports", tile: "purple", run: () => go("reports") },
     { id: "history", ar: "سجل العمليات", en: "Activity history", hintAr: "كل ما سُجّل بالترتيب", hintEn: "Everything recorded, in order", icon: "revenue", tile: "green", run: () => go("history") },
   ] : [];
@@ -609,6 +621,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                 onFx={fullAccess ? () => setFxOpen(true) : null} fxLine={fxLine} onDoctor={() => setDoctorOpen(true)} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
               {tab === "help" && <SupportChat ctx={ctx} />}
               {tab === "owner" && ctx.isPlatformOwner && <PlatformScreen notify={notify} />}
+              {tab === "cash" && <CashBook ctx={ctx} onRate={fullAccess ? () => setFxOpen(true) : null} reloadKey={todayKey} />}
               {tab === "history" && <ActivityFeed ctx={ctx} canCancelOps={manager} notify={notify} onChanged={changed} />}
               {tab === "invoices" && <InvoiceHistory ctx={ctx} kind={invoiceKind} onKind={setInvoiceKind} openReceipt={(id) => void openReceipt(id)} />}
               {isProTab(tab) && PRO_SECTION[tab] && (

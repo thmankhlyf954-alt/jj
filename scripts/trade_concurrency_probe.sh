@@ -112,3 +112,33 @@ echo "returns=$nret distinct=$dret range=$rmn..$rmx stock_milli=$stock unbalance
 [ "$nret" = "6" ] && [ "$dret" = "6" ] && [ "$rmn" = "R2026-000001" ] && [ "$rmx" = "R2026-000006" ] \
   && [ "$stock" = "969000" ] && [ "$unbalanced" = "0" ] && [ "$cogs" = "18600" ] || { echo "FAIL: return invariants broken"; exit 1; }
 echo "PASS: returns never exceed the sale, no duplicates, gap-free numbers, stock and cost restored exactly"
+
+# ---------------------------------------------------------------- D) cancelling a payment (0072)
+q -c "insert into contacts(id, org_id, name, kind, currency, created_by, creation_key, request_hash)
+      values ('c5300000-0000-0000-0000-000000000009', '$ORG', 'Probe customer', 'customer', 'USD', '$USR', 'probe-cus', '\x00')" > /dev/null
+pay_id=$({ as_user; cat <<SQL
+select public.record_shop_trade('$ORG','e5300000-0000-0000-0000-000000000001','sales','c5300000-0000-0000-0000-000000000009','USD',
+ '[{"product_id":"f5300000-0000-0000-0000-000000000001","qty_milli":"1000","unit_minor":"1000"}]','0',null,'probe-cancel-sale','2026-04-04');
+select public.post_contact_payment('c5300000-0000-0000-0000-000000000009','receivable','e5300000-0000-0000-0000-000000000001',
+ 'f5310000-0000-0000-0000-000000000001','USD','600','2026-04-04','probe-cancel-pay');
+commit;
+SQL
+} | q | grep -E '^[0-9a-f-]{36}$' | tail -1)
+cancel_one() { { as_user; cat <<SQL
+select public.cancel_contact_payment('$ORG','$pay_id','$1')->>'replayed';
+select pg_sleep(0.2);
+commit;
+SQL
+} | q 2>/dev/null | grep -E '^(true|false)$' || echo refused; }
+for i in $(seq -w 1 8); do cancel_one "probe-cancel-diff-0$i" > "$tmp/can$i" & done; wait
+cacc=$(cat "$tmp"/can* | grep -c '^false$' || true)
+winner=$(q -c "select idempotency_key from operation_requests where org_id='$ORG' and operation='cancel_payment'")
+for i in 1 2 3 4 5; do cancel_one "$winner" > "$tmp/csame$i" & done; wait
+crep=$(cat "$tmp"/csame* | grep -c '^true$' || true)
+bal=$(q -c "select sum(direction::bigint * amount_minor) from contact_transactions where contact_id='c5300000-0000-0000-0000-000000000009'")
+ncan=$(q -c "select count(*) from operation_cancellations where org_id='$ORG'")
+unbalanced=$(q -c "select count(*) from (select 1 from journal_lines where org_id='$ORG' group by entry_id, currency having sum(debit) <> sum(credit)) x")
+echo "8 concurrent cancels of one payment: accepted=$cacc; same key x5 replayed=$crep; balance=$bal cancellations=$ncan unbalanced=$unbalanced"
+[ "$cacc" = "1" ] && [ "$crep" = "5" ] && [ "$bal" = "1000" ] && [ "$ncan" = "1" ] && [ "$unbalanced" = "0" ] \
+  || { echo "FAIL: a payment was cancelled more than once"; exit 1; }
+echo "PASS: a payment is cancelled exactly once under concurrency"

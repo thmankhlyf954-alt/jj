@@ -278,11 +278,56 @@ test("history: the owner cancels an expense in two taps", async ({ page }) => {
   await page.getByRole("button", { name: "المزيد" }).click();
   await page.getByRole("dialog").getByText("سجل العمليات").click();
   await expect(page.getByText("كهرباء")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^إلغاء/ })).toHaveCount(1); // purchases have no cancel yet
-  await page.getByRole("button", { name: /^إلغاء/ }).click();
+  await expect(page.getByRole("button", { name: /^إلغاء/ })).toHaveCount(2);
+  await page.getByRole("button", { name: /^إلغاء/ }).first().click();
   await page.getByRole("button", { name: "تأكيد الإلغاء" }).click();
   await expect.poll(() => calls.filter((c) => c.fn === "reverse_journal_entry").length).toBe(1);
   expect(calls.find((c) => c.fn === "reverse_journal_entry")!.args.p_entry).toBe("1d3c9599-2e19-484e-abe0-4009e7fb06fd");
+});
+
+test("history: a purchase and a payment are cancelled, each by its own server operation", async ({ page }) => {
+  const calls = await mockBackend(page);
+  await page.route("https://mock.supabase.co/rest/v1/rpc/get_activity_feed", (r) => r.fulfill({ json: [
+    { id: "2d3c9599-2e19-484e-abe0-4009e7fb06fd", kind: "purchase", ref: "P2026-000003", party: "مستودع الشام", amount_minor: "4200", paid_minor: "4200", currency: "USD", at: "2026-12-07T10:00:00Z", voided: false, fx_rate: null },
+    { id: "3d3c9599-2e19-484e-abe0-4009e7fb06fd", kind: "received", ref: null, party: "أبو سمير", amount_minor: "900", paid_minor: null, currency: "USD", at: "2026-12-06T10:00:00Z", voided: false, fx_rate: null },
+  ] }));
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("سجل العمليات").click();
+  await expect(page.getByText("مستودع الشام")).toBeVisible();
+  await page.getByRole("button", { name: /^إلغاء/ }).first().click();
+  await page.getByRole("button", { name: "تأكيد الإلغاء" }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "cancel_purchase").length).toBe(1);
+  expect(calls.find((c) => c.fn === "cancel_purchase")!.args.p_invoice).toBe("2d3c9599-2e19-484e-abe0-4009e7fb06fd");
+  await page.getByRole("button", { name: /^إلغاء/ }).last().click();
+  await page.getByRole("button", { name: "تأكيد الإلغاء" }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "cancel_contact_payment").length).toBe(1);
+  expect(calls.find((c) => c.fn === "cancel_contact_payment")!.args.p_transaction).toBe("3d3c9599-2e19-484e-abe0-4009e7fb06fd");
+});
+
+test("cash box: today's box and the general box with their dollar value, and past days", async ({ page }) => {
+  await mockBackend(page);
+  await page.route("https://mock.supabase.co/rest/v1/rpc/get_cash_book", (r) => r.fulfill({ json: {
+    currency: "SYP", decimals: 2, today: "2026-12-07", rate: "15000", rate_date: "2026-12-06",
+    days: [
+      { day: "2026-12-07", rate: "15000", in_minor: "1400000", out_minor: "300000", in_usd_minor: "100", out_usd_minor: "20", operations: 2, closing_minor: "3800000", closing_usd_minor: "253" },
+      { day: "2026-12-06", rate: "13000", in_minor: "2600000", out_minor: "0", in_usd_minor: "200", out_usd_minor: "0", operations: 1, closing_minor: "2700000", closing_usd_minor: "208" },
+    ],
+  } }));
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("الصندوق", { exact: true }).click();
+  await expect(page.getByText("صندوق اليوم")).toBeVisible();
+  await expect(page.getByText("الصندوق العام")).toBeVisible();
+  await expect(page.getByText("11,000.00")).toBeVisible(); // today's box: 14,000 in − 3,000 out
+  await expect(page.getByText("≈ $0.80")).toBeVisible();
+  await expect(page.getByText("38,000.00")).toBeVisible();
+  await expect(page.getByText("≈ $2.53")).toBeVisible();
+  await expect(page.getByText("1$ = 13,000")).toBeVisible(); // yesterday keeps its own rate
+  await expect(page.getByRole("button", { name: "اكتب سعر اليوم" })).toBeVisible(); // the saved rate is from yesterday
+  await expect(page.getByText(/تحويل/)).toHaveCount(0);
 });
 
 test("support: a chat with typing, voice and camera", async ({ page }) => {

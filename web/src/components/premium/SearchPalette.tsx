@@ -56,7 +56,7 @@ const SECTIONS: ReadonlyArray<{ tab: Tab; ar: string; en: string; icon: IconT }>
   { tab: "help", ar: "الدعم", en: "Support", icon: Headset },
   { tab: "invoices", ar: "سجل الفواتير", en: "Invoice history", icon: ShoppingCart },
   { tab: "history", ar: "سجل العمليات", en: "Activity history", icon: Wallet },
-  { tab: "cash", ar: "الصناديق والتحويلات", en: "Cash & transfers", icon: Wallet },
+  { tab: "cash", ar: "الصندوق", en: "Cash box", icon: Wallet },
   { tab: "reports", ar: "التقارير والتحليلات", en: "Reports & analytics", icon: Settings },
   { tab: "partners", ar: "كشوف الحسابات وأعمار الديون", en: "Statements & aging", icon: Users },
 ];

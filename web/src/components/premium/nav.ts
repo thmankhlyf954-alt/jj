@@ -28,7 +28,7 @@ export const NAV_ENTRIES: NavEntry[] = [
   { id: "expense", ar: "المصروفات", en: "Expenses", icon: "expenses", tab: "expense", full: true, group: "main" },
   // Replaces «القيود ودليل الحسابات»: every operation in plain words, for every role.
   { id: "history", ar: "سجل العمليات", en: "Activity history", icon: "invoice", tab: "history", group: "accounts" },
-  { id: "cash", ar: "الصناديق والتحويلات", en: "Cash & transfers", icon: "cashbox", tab: "cash", full: true, group: "accounts" },
+  { id: "cash", ar: "الصندوق", en: "Cash box", icon: "cashbox", tab: "cash", full: true, group: "accounts" },
   { id: "reports", ar: "التقارير والتحليلات", en: "Reports & analytics", icon: "reports", tab: "reports", full: true, group: "accounts" },
   { id: "staff", ar: "الموظفون", en: "Employees", icon: "employees", manage: true, group: "manage" },
   { id: "owner", ar: "لوحة مالك المنصة", en: "Platform owner", icon: "crown", tab: "owner", platform: true, group: "manage" },
