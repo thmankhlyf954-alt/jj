@@ -6,12 +6,14 @@ export type Activity = {
   kind: ActivityKind; ref: string | null; party: string | null; amountMinor: bigint; paidMinor: bigint | null; currency: string; at: string;
   /** The source row (invoice, return, payment or journal entry); null from a server before 0070. */
   id: string | null;
-  /** Already cancelled: a sale returned in full, or an expense reversed. */
+  /** Already cancelled: a sale returned in full, a purchase or payment cancelled, an expense reversed. */
   voided: boolean;
+  /** Dollar rate saved with the operation (1 USD = fxRate in the shop currency); null if none. */
+  fxRate: string | null;
 };
 
-/** Kinds that can be cancelled from the history (sale → full return, expense → reversal). */
-export const CANCELLABLE: ReadonlySet<ActivityKind> = new Set<ActivityKind>(["sale", "expense"]);
+/** Kinds that can be cancelled from the history (sale → full return, purchase/payment → cancel, expense → reversal). */
+export const CANCELLABLE: ReadonlySet<ActivityKind> = new Set<ActivityKind>(["sale", "expense", "purchase", "received", "paid"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function canCancel(a: Activity): boolean {
@@ -29,6 +31,7 @@ export function toActivity(r: Record<string, unknown>): Activity | null {
     kind, at, ref: typeof r.ref === "string" ? r.ref : null, party: typeof r.party === "string" ? r.party : null,
     amountMinor: big(r.amount_minor) ?? 0n, paidMinor: big(r.paid_minor), currency: typeof r.currency === "string" ? r.currency : "",
     id: typeof r.id === "string" && UUID.test(r.id) ? r.id : null, voided: r.voided === true,
+    fxRate: typeof r.fx_rate === "string" && /^\d{1,18}(\.\d{1,10})?$/.test(r.fx_rate) ? r.fx_rate : null,
   };
 }
 

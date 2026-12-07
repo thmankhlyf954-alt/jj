@@ -7,6 +7,7 @@ import { operationKey, settleOperation, isNetworkError, pendingOperations } from
 import { resolveBranchSelection } from "./branch-selection.ts";
 import { localizeErrorText } from "./rpc-errors.ts";
 import { parseCashShift, type CashShift } from "./till.ts";
+import { parseCashBook, type CashBook } from "./cash-book.ts";
 import { cartonLines } from "./pack.ts";
 import { sharedRead } from "./read-memo.ts";
 import { flushOutbox, makeOfflineSale, outboxKey, readOutbox, writeOutbox, type OutboxSale, type SendResult } from "./outbox.ts";
@@ -537,8 +538,22 @@ export async function recordSalesReturn(
  * first, the rest refunded from the cash box, goods back in stock); an expense → its journal
  * entry reversed. Retrying with the same operation reuses the same key, so nothing is doubled.
  */
-export async function cancelOperation(sb: SupabaseClient, ctx: ShopContext, kind: "sale" | "expense", id: string): Promise<void> {
+export type CancelKind = "sale" | "expense" | "purchase" | "received" | "paid";
+
+export async function cancelOperation(sb: SupabaseClient, ctx: ShopContext, kind: CancelKind, id: string): Promise<void> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) fail("لم تُلغَ العملية", "رقم العملية غير صالح");
+  if (kind === "purchase") {
+    await keyed(ctx, `cancel:${ctx.orgId}:${id}`, { id, kind }, "shop-cancel-buy", (key) => sb.rpc("cancel_purchase", {
+      p_org: ctx.orgId, p_invoice: id, p_key: key,
+    }), "لم تُلغَ العملية");
+    return;
+  }
+  if (kind === "received" || kind === "paid") {
+    await keyed(ctx, `cancel:${ctx.orgId}:${id}`, { id, kind }, "shop-cancel-pay", (key) => sb.rpc("cancel_contact_payment", {
+      p_org: ctx.orgId, p_transaction: id, p_key: key,
+    }), "لم تُلغَ العملية");
+    return;
+  }
   if (kind === "sale") {
     const rc = await loadReturnContext(sb, id);
     if (!hasReturnable(rc)) fail("لم تُلغَ العملية", "هذه الفاتورة أُرجعت كاملة من قبل");
@@ -548,6 +563,23 @@ export async function cancelOperation(sb: SupabaseClient, ctx: ShopContext, kind
   await keyed(ctx, `cancel:${ctx.orgId}:${id}`, { id }, "shop-cancel", (key) => sb.rpc("reverse_journal_entry", {
     p_entry: id, p_key: key, p_memo: "إلغاء مصروف", p_date: null,
   }), "لم تُلغَ العملية");
+}
+
+/* ---------------- الصندوق: صندوق اليوم والصندوق العام ---------------- */
+export async function loadCashBook(sb: SupabaseClient, ctx: ShopContext, before: string | null = null): Promise<CashBook> {
+  const { data, error } = await sb.rpc("get_cash_book", { p_org: ctx.orgId, p_currency: ctx.currency, p_before: before, p_days: 30, p_today: todayISO() });
+  if (error) fail("تعذر تحميل الصندوق", error.message);
+  return parseCashBook(data);
+}
+
+/** Date of the newest dollar rate saved for the shop currency: null if none, undefined if unknown (offline). */
+export async function loadRateDate(sb: SupabaseClient, ctx: ShopContext): Promise<string | null | undefined> {
+  let res: { data: unknown; error: unknown };
+  try { res = await sb.rpc("get_exchange_rates", { p_org: ctx.orgId, p_base: "USD", p_date: todayISO() }); } catch { return undefined; }
+  const { data, error } = res;
+  if (error || !Array.isArray(data)) return undefined;
+  const row = (data as Array<{ quote?: unknown; rate_date?: unknown }>).find((r) => r.quote === ctx.currency);
+  return typeof row?.rate_date === "string" ? row.rate_date.slice(0, 10) : null;
 }
 
 /* ---------------- إغلاق الصندوق ---------------- */

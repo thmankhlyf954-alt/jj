@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { ACTIVITY_LABEL, canCancel, fetchActivity, type Activity, type ActivityKind } from "@/lib/activity";
 import { cancelOperation } from "@/lib/shop";
 import { formatMinor } from "@/lib/money";
+import { usdCents } from "@/lib/cash-book";
 import type { ShopContext } from "@/lib/shop";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { Icon3D, type Icon3DName, type Icon3DTone } from "@/components/premium/Icon3D";
@@ -12,6 +13,20 @@ import { Icon3D, type Icon3DName, type Icon3DTone } from "@/components/premium/I
 const ICON: Record<ActivityKind, { icon: Icon3DName; tile: Icon3DTone }> = {
   sale: { icon: "sales", tile: "green" }, purchase: { icon: "purchases", tile: "blue" }, return: { icon: "invoice", tile: "orange" },
   received: { icon: "wallet", tile: "green" }, paid: { icon: "wallet", tile: "red" }, expense: { icon: "expenses", tile: "red" }, stock: { icon: "inventory", tile: "purple" },
+};
+
+/** What a cancel does, shown before the confirm tap. */
+const EFFECT: Partial<Record<ActivityKind, [string, string]>> = {
+  sale: ["ترجع البضاعة للمخزون، ويُخصم الدين أولاً ثم يُعاد الباقي من الصندوق.", "Goods go back to stock; the debt is cleared first, the rest refunded from the cash box."],
+  purchase: ["تخرج البضاعة من المخزون، ويرجع المدفوع إلى الصندوق.", "Goods leave stock; what was paid returns to the cash box."],
+  received: ["يرجع الدين على الزبون ويخرج المبلغ من الصندوق.", "The customer owes it again; the amount leaves the cash box."],
+  paid: ["يرجع الدين للمورد ويعود المبلغ إلى الصندوق.", "The supplier is owed it again; the amount returns to the cash box."],
+  expense: ["يُلغى المصروف ويرجع مبلغه إلى الصندوق.", "The expense is cancelled and its amount returns to the cash box."],
+};
+const DONE: Record<ActivityKind, [string, string]> = {
+  sale: ["تم إلغاء البيع", "Sale cancelled"], purchase: ["تم إلغاء الشراء", "Purchase cancelled"],
+  received: ["تم إلغاء الدفعة", "Payment cancelled"], paid: ["تم إلغاء الدفعة", "Payment cancelled"],
+  expense: ["تم إلغاء المصروف", "Expense cancelled"], return: ["تم", "Done"], stock: ["تم", "Done"],
 };
 
 function when(at: string, lang: "ar" | "en") {
@@ -46,12 +61,12 @@ export function ActivityFeed({ ctx, canCancelOps = false, notify, onChanged }: {
   const [asking, setAsking] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<string | null>(null);
   async function cancel(a: Activity) {
-    if (!a.id || (a.kind !== "sale" && a.kind !== "expense")) return;
+    if (!a.id || !canCancel(a) || (a.kind !== "sale" && a.kind !== "expense" && a.kind !== "purchase" && a.kind !== "received" && a.kind !== "paid")) return;
     setCancelling(a.id);
     try {
       await cancelOperation(supabase, ctx, a.kind, a.id);
       setItems((cur) => cur.map((x) => (x.id === a.id ? { ...x, voided: true } : x)));
-      notify?.("ok", a.kind === "sale" ? tr("أُلغيت الفاتورة: رجعت البضاعة للمخزون وأُعيد المبلغ.", "Sale cancelled: goods back in stock, money returned.") : tr("أُلغي المصروف.", "Expense cancelled."));
+      notify?.("ok", tr(...DONE[a.kind]));
       onChanged?.();
       void load(null);
     } catch (e) { notify?.("err", e instanceof Error ? e.message : String(e)); }
@@ -59,6 +74,8 @@ export function ActivityFeed({ ctx, canCancelOps = false, notify, onChanged }: {
   }
 
   const decimals = (cur: string) => (cur === ctx.currency ? ctx.decimals : 2);
+  // Dollar equivalent at the rate saved with the operation (shop currency only).
+  const usd = (a: Activity) => (a.currency === ctx.currency && a.currency !== "USD" ? usdCents(a.amountMinor, a.fxRate, ctx.decimals) : null);
   return (
     <div>
       {error && <p className="mb-2 rounded-xl bg-[var(--warn-soft,#FFF4E5)] p-3 text-[13px]">{tr("تعذر تحميل السجل. تحقق من الإنترنت.", "Could not load the history. Check the internet.")}</p>}
@@ -74,6 +91,7 @@ export function ActivityFeed({ ctx, canCancelOps = false, notify, onChanged }: {
             </span>
             <span className="shrink-0 text-end">
               <span className="num block text-[14px] font-extrabold" dir="ltr">{formatMinor(a.amountMinor, decimals(a.currency))} <span className="text-[10px] font-bold text-[var(--p-muted)]">{a.currency}</span></span>
+              {usd(a) !== null && <span className="num block text-[10.5px] font-bold text-[var(--p-muted)]" dir="ltr">≈ ${formatMinor(usd(a)!, 2)}</span>}
               {a.paidMinor !== null && a.paidMinor < a.amountMinor && (a.kind === "sale" || a.kind === "purchase") && (
                 <span className="block text-[10.5px] font-bold text-[#9a6b0b]">{tr("دَين", "On credit")} <span className="num" dir="ltr">{formatMinor(a.amountMinor - a.paidMinor, decimals(a.currency))}</span></span>
               )}
@@ -83,7 +101,7 @@ export function ActivityFeed({ ctx, canCancelOps = false, notify, onChanged }: {
               asking === a.id ? (
                 <div className="mt-2 flex items-center gap-2 rounded-xl bg-[var(--p-red-soft)] p-2">
                   <span className="min-w-0 flex-1 text-[12.5px] leading-5">
-                    {a.kind === "sale" ? tr("ترجع البضاعة للمخزون، ويُخصم الدين أولاً ثم يُعاد الباقي من الصندوق.", "Goods go back to stock; the debt is cleared first, the rest refunded from the cash box.") : tr("يُلغى المصروف ويرجع مبلغه إلى الصندوق.", "The expense is cancelled and its amount returns to the cash box.")}
+                    {EFFECT[a.kind] ? tr(...EFFECT[a.kind]!) : null}
                   </span>
                   <button type="button" className="btn !min-h-9 shrink-0 !bg-[var(--p-red)] !px-3 text-[13px] !text-white" disabled={cancelling === a.id} onClick={() => void cancel(a)}>{cancelling === a.id ? "…" : tr("تأكيد الإلغاء", "Confirm")}</button>
                   <button type="button" className="btn btn-soft !min-h-9 shrink-0 !px-3 text-[13px]" disabled={cancelling === a.id} onClick={() => setAsking(null)}>{tr("تراجع", "Keep")}</button>

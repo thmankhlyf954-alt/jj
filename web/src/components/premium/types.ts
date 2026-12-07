@@ -16,8 +16,9 @@ export type Tab =
   | "history"
   // Sales and purchase invoices only, as a simple list.
   | "invoices"
-  // Accountant screens (former /pro), hosted by ProWorkspace.
+  // «الصندوق»: today's box and the general box (CashBook). No transfers between boxes.
   | "cash"
+  // Accountant screens (former /pro), hosted by ProWorkspace.
   | "reports"
   | "partners"
   | "owner";
@@ -25,7 +26,7 @@ export type Tab =
 /** Screens a cashier may open. Purchases, stock, expenses, contacts and accounting stay with owner/admin/accountant. */
 export const CASHIER_TABS: readonly Tab[] = ["home", "sell", "debts", "history", "settings", "help"];
 
-export const PRO_TABS: readonly Tab[] = ["cash", "reports", "partners"];
+export const PRO_TABS: readonly Tab[] = ["reports", "partners"];
 
 export function isProTab(tab: Tab): boolean {
   return PRO_TABS.includes(tab);
