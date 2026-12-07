@@ -24,6 +24,7 @@ import { OutboxBar } from "./OutboxBar";
 import { outboxKey, readOutbox, writeOutbox, type OutboxSale } from "@/lib/outbox";
 import { TillSheet, canCloseTill } from "./TillSheet";
 import { DoctorSheet } from "./DoctorSheet";
+import { ActivityFeed } from "./ActivityFeed";
 import { FxEditor, useFx } from "@/components/premium/fx";
 import { formatRate, otherCurrency } from "@/lib/fx";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } from "./ShopScreens";
@@ -267,13 +268,16 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       p_message: r.message, p_stack: r.stack, p_path: r.path, p_build: r.build, p_org: org,
     }), process.env.NEXT_PUBLIC_APP_BUILD || null);
   }, [phase, ctx?.orgId]);
-  // Android app: a newer signed release on the download page (checked at most every 12 hours).
+  // Android app: a newer signed release (checked at launch and whenever the app comes back to the front).
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   useEffect(() => {
     if (phase !== "ready" || !isNative()) return;
     let live = true;
-    void checkForUpdate().then((u) => { if (live) setUpdate(u); });
-    return () => { live = false; };
+    const check = () => { void checkForUpdate().then((u) => { if (live) setUpdate(u); }); };
+    check();
+    const onVisible = () => { if (document.visibilityState === "visible") check(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { live = false; document.removeEventListener("visibilitychange", onVisible); };
   }, [phase]);
   const todayFor = useRef("");
   const loadTodayFigures = useCallback(async () => {
@@ -627,7 +631,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} ctx={ctx} notify={notify} fullAccess={fullAccess}
         onNavigate={go} onOpenReceipt={(id) => void openReceipt(id)} />
       {sheet === "add" && <AddSheet actions={actions} onClose={() => setSheet(null)} />}
-      {sheet === "notes" && <PSheet title={tr("الإشعارات", "Notifications")} onClose={() => setSheet(null)}><NotificationsList notes={notes} onPick={() => setSheet(null)} /></PSheet>}
+      {sheet === "notes" && <PSheet title={tr("الإشعارات وسجل العمليات", "Notifications & history")} onClose={() => setSheet(null)}><NotesAndHistory ctx={ctx} notes={notes} onPick={() => setSheet(null)} /></PSheet>}
       {sheet === "more" && (
         <MoreSheet entries={entries} onPick={pickEntry} onClose={() => setSheet(null)} footer={
           <>
@@ -928,6 +932,21 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
       </div>
       <button onClick={() => void go()} disabled={busy} className="btn btn-primary w-full !min-h-12 text-base">{busy ? "…" : tr("ابدأ", "Start")}</button>
       <button onClick={() => setMode("choose")} className="w-full py-2 text-sm text-[var(--p-muted)]">{tr("رجوع", "Back")}</button>
+    </div>
+  );
+}
+
+/** Alerts first (low stock, subscription), then every past operation of the shop. */
+function NotesAndHistory({ ctx, notes, onPick }: { ctx: ShopContext; notes: Note[]; onPick: () => void }) {
+  const tr = useTr();
+  const [tab, setTab] = useState<"history" | "alerts">("history");
+  return (
+    <div>
+      <div className="seg mb-3">
+        <button aria-pressed={tab === "history"} onClick={() => setTab("history")}>{tr("سجل العمليات", "History")}</button>
+        <button aria-pressed={tab === "alerts"} onClick={() => setTab("alerts")}>{tr(`التنبيهات${notes.length ? ` (${notes.length})` : ""}`, `Alerts${notes.length ? ` (${notes.length})` : ""}`)}</button>
+      </div>
+      {tab === "alerts" ? <NotificationsList notes={notes} onPick={onPick} /> : <ActivityFeed ctx={ctx} />}
     </div>
   );
 }
