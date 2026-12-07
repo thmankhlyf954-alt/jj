@@ -12,6 +12,12 @@ create function public.as_036(u uuid) returns void language plpgsql as $$ begin
   perform set_config('request.jwt.claim.sub', u::text, true);
   set local role authenticated; end $$;
 
+create function public.fund_036(p_box uuid, p_key text) returns uuid language sql as $$
+  select public.post_journal_entry_safe(current_setting('t.org')::uuid, (select branch_id from public.cashboxes where id = p_box), current_date, 'opening cash', p_key,
+    jsonb_build_array(
+      jsonb_build_object('account_id', (select account_id from public.cashboxes where id = p_box), 'currency', 'SYP', 'debit', '1000', 'credit', '0'),
+      jsonb_build_object('account_id', (select id from public.accounts where org_id = current_setting('t.org')::uuid and code = '3000'), 'currency', 'SYP', 'debit', '0', 'credit', '1000'))) $$;
+
 select public.as_036('e3600000-0000-0000-0000-000000000001');
 select set_config('t.org', public.create_organization('Box 036', 'USD')::text, true);
 select set_config('t.main', (select id::text from public.branches where org_id = current_setting('t.org')::uuid limit 1), true);
@@ -34,11 +40,6 @@ select is((select currency from public.cashboxes where id = current_setting('t.s
 select is((select a.type::text from public.cashboxes c join public.accounts a on a.id = c.account_id where c.id = current_setting('t.syp')::uuid), 'asset', 'on its own asset account');
 select isnt((select account_id from public.cashboxes where id = current_setting('t.syp')::uuid), (select account_id from public.cashboxes where id = current_setting('t.main_box')::uuid), 'not on the USD box account');
 select is(public.ensure_shop_cashbox(current_setting('t.org')::uuid, current_setting('t.main')::uuid, 'SYP'), current_setting('t.syp')::uuid, 'calling again returns the same box');
-create function public.fund_036(p_box uuid, p_key text) returns uuid language sql as $$
-  select public.post_journal_entry_safe(current_setting('t.org')::uuid, (select branch_id from public.cashboxes where id = p_box), current_date, 'opening cash', p_key,
-    jsonb_build_array(
-      jsonb_build_object('account_id', (select account_id from public.cashboxes where id = p_box), 'currency', 'SYP', 'debit', '1000', 'credit', '0'),
-      jsonb_build_object('account_id', (select id from public.accounts where org_id = current_setting('t.org')::uuid and code = '3000'), 'currency', 'SYP', 'debit', '0', 'credit', '1000'))) $$;
 select throws_ok($$select public.post_smart_expense(current_setting('t.org')::uuid, current_setting('t.main')::uuid, current_date, 'SYP', '500', 'x', 'k036-e0b')$$,
   '23514', null, 'a new box starts empty: no expense paid from nothing');
 select public.fund_036(current_setting('t.syp')::uuid, 'k036-f1');
