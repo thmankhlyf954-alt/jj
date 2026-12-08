@@ -217,10 +217,17 @@ test("the four boxes on the home screen add up, in both currencies, and open the
   await expect(card.locator("[data-box=cash]")).toContainText("2,500,000.00"); // the lira box, apart
   await expect(card.locator("[data-box=stock]")).toContainText("3,200.00");
   await expect(card.locator("[data-box=stock]")).toContainText("41,600,000.00"); // ≈ in lira at 13,000
-  await expect(card.locator("[data-part=collected]")).toContainText("610.00");
-  await expect(card.locator("[data-part=collected]")).toContainText("95%");
-  await expect(card.locator("[data-part=pending]")).toContainText("30.00");
-  await expect(card.locator("[data-box=general]")).toContainText("3,305.00");
+  await expect(card.locator("[data-box=collected]")).toContainText("610.00");
+  await expect(card.locator("[data-box=collected]")).toContainText("95%");
+  await expect(card.locator("[data-box=pending]")).toContainText("30.00");
+  await expect(card.locator("[data-box=general]")).toContainText("3,305.00"); // one line
+  await expect(card.getByText("عليك للموردين")).toHaveCount(0);
+  await card.locator("[data-box=general] button").click(); // opens what it is made of
+  await expect(card.getByText("عليك للموردين")).toBeVisible();
+  // The boxes come first on the home screen, then the quick shortcuts.
+  const boxesTop = (await card.boundingBox())!.y;
+  const shortcutsTop = (await page.getByRole("region", { name: "اختصاراتك الذكية" }).boundingBox())!.y;
+  expect(boxesTop).toBeLessThan(shortcutsTop);
   await card.locator("[data-box=stock]").click();
   await expect(page.getByRole("button", { name: "صنف جديد" })).toBeVisible();
 });

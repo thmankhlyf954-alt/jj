@@ -2,7 +2,7 @@
 // Premium dashboard: real figures only. Period KPIs and charts come from lib/dashboard.ts (read-only);
 // "today" figures come from the existing loadToday (same numbers the old Today screen showed).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Clock3, HandCoins, PiggyBank, RefreshCw, Store, TrendingUp, Wallet } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Clock3, PiggyBank, RefreshCw, Store, TrendingUp } from "lucide-react";
 import { dualText, Money, useDual, useFx } from "./fx";
 import { formatRate, otherCurrency } from "@/lib/fx";
 import { supabase } from "@/lib/supabase";
@@ -162,52 +162,42 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
 
   return (
     <div className="space-y-5">
-      {/* Phone welcome + quick sections (mirrors the mobile mockup) */}
-      <section className="space-y-4 lg:hidden">
-        <div className="p-welcome p-rise">
-          <div className="relative z-[1]">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/20 ring-1 ring-white/30 backdrop-blur"><Store className="h-6 w-6" /></span>
-                <div className="min-w-0">
-                  <div className="text-[12.5px] font-medium text-white/80">{greeting(tr)}</div>
-                  <h1 className="truncate text-[26px] font-extrabold leading-tight tracking-tight">{ctx.orgName}</h1>
-                  {version && <div className="num text-[11px] font-medium text-white/70" dir="auto">{version}</div>}
-                </div>
+      {/* The shop's name on top, compact: name, exchange rate, and today's sales and net profit in one line. */}
+      <section className="p-welcome p-rise !p-3.5" aria-label={ctx.orgName}>
+        <div className="relative z-[1]">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/20 ring-1 ring-white/30"><Store className="h-5 w-5" /></span>
+              <div className="min-w-0">
+                <div className="text-[11.5px] font-medium text-white/80">{greeting(tr)}{version && <span className="num ms-2 opacity-80" dir="auto">{version}</span>}</div>
+                <h1 className="truncate text-[21px] font-extrabold leading-tight tracking-tight">{ctx.orgName}</h1>
               </div>
-              {fxLine && (
-                <span className="shrink-0 rounded-2xl bg-white px-3 py-1.5 text-center text-[#1E3A8A] shadow-lg" title={tr("سعر الصرف", "Exchange rate")}>
-                  <span className="block text-[10px] font-bold opacity-70">{tr("سعر الصرف", "Exchange rate")}</span>
-                  <span className="num block text-[15px] font-extrabold" dir="ltr">{fxLine}</span>
-                </span>
-              )}
             </div>
-            {(() => {
-              // «صافي ربح اليوم» = sales − cost of goods sold − expenses, today. Owner/admin/accountant
-              // only: the server gives a cashier no profit figure (today.profit is null for them).
-              const cards: Array<{ ar: string; en: string; v: bigint | undefined | null; sub: string; icon: React.ReactNode; neg?: boolean }> = [
-                { ar: "مبيعات اليوم", en: "Sales today", v: today?.salesToday, sub: today ? tr(`${today.salesCount} فاتورة`, `${today.salesCount} invoices`) : ctx.currency, icon: <TrendingUp className="h-4 w-4" /> },
-                ...(fullAccess ? [{ ar: "صافي ربح اليوم", en: "Net profit today", v: profitToday?.net, neg: !!profitToday && profitToday.net < 0n,
-                  sub: profitToday?.estimated ? tr("تقديري", "Estimate") : ctx.currency, icon: <PiggyBank className="h-4 w-4" /> }] : []),
-                { ar: "في الصندوق", en: "Cash", v: today?.cash, sub: ctx.currency, icon: <Wallet className="h-4 w-4" /> },
-                { ar: "الديون", en: "Debts", v: today?.owedToMe, sub: ctx.currency, icon: <HandCoins className="h-4 w-4" /> },
-              ];
-              return (
-                <div className={`mt-4 grid gap-2 ${cards.length === 4 ? "grid-cols-2" : "grid-cols-3"}`}>
-                  {cards.map((k) => (
-                    <div key={k.ar} className="min-w-0 rounded-2xl bg-white/15 px-2.5 py-2.5 shadow-inner ring-1 ring-white/25 backdrop-blur">
-                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/85"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/20">{k.icon}</span><span className="truncate">{tr(k.ar, k.en)}</span></div>
-                      <div className={`num mt-1.5 truncate text-[19px] font-extrabold ${k.neg ? "text-[#FFC2C8]" : ""}`} dir="ltr">{k.v === undefined || k.v === null ? (todayBusy ? "…" : "—") : <Money ctx={ctx} minor={k.v} code={false} subClassName="!text-[10.5px] !font-bold !text-white/75" />}</div>
-                      <div className="truncate text-[10.5px] font-bold text-white/70">{k.sub}</div>
-                    </div>
-                  ))}
-                </div>
-              );
-            })()}
+            {fxLine && (
+              <span className="shrink-0 rounded-xl px-2.5 py-1 text-center text-[#1E3A8A] shadow-lg" style={{ background: "#FFFFFF" }} title={tr("سعر الصرف", "Exchange rate")}>
+                <span className="block text-[9.5px] font-bold opacity-70">{tr("سعر الصرف", "Exchange rate")}</span>
+                <span className="num block text-[13.5px] font-extrabold" dir="ltr">{fxLine}</span>
+              </span>
+            )}
+          </div>
+          <div className="mt-2.5 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/20 pt-2 text-[12px]">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <TrendingUp className="h-3.5 w-3.5 shrink-0 text-white/85" />
+              <span className="text-white/85">{tr("مبيعات اليوم", "Sales today")}</span>
+              <span className="num font-extrabold" dir="ltr">{today?.salesToday === undefined || today?.salesToday === null ? (todayBusy ? "…" : "—") : <Money ctx={ctx} minor={today.salesToday} code={false} inline subClassName="!text-[10px] !text-white/70" />}</span>
+            </span>
+            {fullAccess && (
+              <span className="flex min-w-0 items-center gap-1.5">
+                <PiggyBank className="h-3.5 w-3.5 shrink-0 text-white/85" />
+                <span className="text-white/85">{tr("صافي ربح اليوم", "Net profit today")}{profitToday?.estimated ? tr(" (تقديري)", " (estimate)") : ""}</span>
+                <span className={`num font-extrabold ${profitToday && profitToday.net < 0n ? "text-[#FFC2C8]" : ""}`} dir="ltr">{!profitToday ? (todayBusy ? "…" : "—") : <Money ctx={ctx} minor={profitToday.net} code={false} inline subClassName="!text-[10px] !text-white/70" />}</span>
+              </span>
+            )}
           </div>
         </div>
       </section>
 
+      {/* First what the owner checks and uses most: the shop's boxes, then the quick shortcuts. */}
       {boxes}
 
       {/* Smart shortcuts: ranked by this user's own habits */}
@@ -229,6 +219,8 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
           ))}
         </div>
       </section>
+
+
 
       <section className="lg:hidden">
         <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
