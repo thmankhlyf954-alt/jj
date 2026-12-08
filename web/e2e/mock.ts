@@ -42,6 +42,8 @@ function table(name: string, single: boolean): unknown {
     v_products_safe: PRODUCTS,
     v_stock_on_hand: [{ product_id: "p1", qty_milli: "77000", branch_id: BR }],
     v_stock_value_by_branch: [{ product_id: "p1", qty_milli: "77000", branch_id: BR, value_minor: "3500" }],
+    // The owner already allowed the AI assistant (0076); the consent test overrides this.
+    ai_consents: single ? { org_id: ORG } : [{ org_id: ORG }],
     v_contacts_safe: [{ id: "s1", name: "مستودع الشام", kind: "supplier", phone: null, currency: "USD" }],
   };
   return t[name] ?? (single ? null : []);

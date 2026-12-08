@@ -263,6 +263,9 @@ insert into sama_pre_reset_20261128.platform_owners(user_id,created_at)
 values('ca000000-0000-0000-0000-000000000001','2026-11-28T00:00:00Z');
 
 select set_config('test.restore_result',private.restore_sama_pre_reset_20261128()::text,true);
+-- 0076: the AI assistant needs the owner's consent before any request.
+insert into public.ai_consents(org_id, granted_by)
+values ('b1000000-0000-0000-0000-000000000001','ca000000-0000-0000-0000-000000000001');
 
 select set_config('request.jwt.claim.sub','ca000000-0000-0000-0000-000000000001',true);
 select set_config('request.jwt.claim.role','authenticated',true);

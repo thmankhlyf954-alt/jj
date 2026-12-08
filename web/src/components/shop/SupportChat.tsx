@@ -5,7 +5,7 @@
 // own permissions (RLS); nothing is recorded or changed from here.
 import { useEffect, useRef, useState } from "react";
 import { Camera, Mic, MicOff, Send } from "lucide-react";
-import { invokeAiCfo, invokeAiOcr } from "@/lib/aiBrain";
+import { getAiConsent, invokeAiCfo, invokeAiOcr, isConsentError, setAiConsent } from "@/lib/aiBrain";
 import type { ShopContext } from "@/lib/shop";
 import { useTr } from "@/components/premium/i18n";
 import { Icon3D } from "@/components/premium/Icon3D";
@@ -56,10 +56,22 @@ export function SupportChat({ ctx }: { ctx: ShopContext }) {
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs, busy]);
   useEffect(() => () => rec.current?.stop(), []);
+  // Shop data goes to the AI provider (Google) only after the owner agrees (0076).
+  const owner = ctx.role === "owner";
+  const [consent, setConsent] = useState<boolean | null>(null);
+  const [consentBusy, setConsentBusy] = useState(false);
+  useEffect(() => { let live = true; void getAiConsent(ctx.orgId).then((c) => { if (live) setConsent(c); }); return () => { live = false; }; }, [ctx.orgId]);
+  async function changeConsent(on: boolean) {
+    setConsentBusy(true);
+    try { await setAiConsent(ctx.orgId, on); setConsent(on); }
+    catch (e) { push({ from: "bot", text: e instanceof Error ? e.message : String(e) }); }
+    setConsentBusy(false);
+  }
 
   const push = (m: Msg) => setMsgs((cur) => [...cur, m]);
   const failText = (e: unknown) => {
     const m = e instanceof Error ? e.message : String(e);
+    if (isConsentError(e)) { setConsent(false); return tr("المساعد متوقف حتى يوافق صاحب المحل على إرسال بيانات المحل إليه.", "The assistant is off until the shop owner allows it to read shop data."); }
     if (/quota|429/i.test(m)) return tr("انتهى رصيد الأسئلة لهذا الشهر. تواصل معنا بواتساب من صفحة الاشتراك.", "This month's question allowance is used up.");
     if (/fetch|network|Failed/i.test(m)) return tr("لا يوجد اتصال بالإنترنت. الدعم يحتاج الإنترنت.", "No internet connection. Support needs the internet.");
     return tr("تعذر الحصول على رد الآن. حاول بعد قليل.", "Could not get an answer now. Try again shortly.");
@@ -67,7 +79,7 @@ export function SupportChat({ ctx }: { ctx: ShopContext }) {
 
   async function ask() {
     const q = text.trim().slice(0, MAX_QUESTION);
-    if (!q || busy) return;
+    if (!q || busy || consent === false) return;
     setText(""); push({ from: "me", text: q }); setBusy(true);
     try {
       const r = await invokeAiCfo(ctx.orgId, `${GUIDE}\n\nسؤال المستخدم:\n${q}`);
@@ -77,7 +89,7 @@ export function SupportChat({ ctx }: { ctx: ShopContext }) {
   }
 
   async function photo(file: File | undefined) {
-    if (!file || busy) return;
+    if (!file || busy || consent === false) return;
     setBusy(true);
     try {
       const { b64, url } = await photoToJpeg(file);
@@ -129,6 +141,24 @@ export function SupportChat({ ctx }: { ctx: ShopContext }) {
         <div ref={end} />
       </div>
 
+      {consent === false ? (
+        <section className="mb-3 rounded-2xl border border-[var(--p-line)] bg-[var(--p-surface)] p-4 text-[13.5px] leading-6">
+          <p className="font-bold">{tr("المساعد يحتاج موافقة صاحب المحل", "The assistant needs the owner's permission")}</p>
+          <p className="mt-1 text-[var(--p-muted)]">{tr(
+            "ليجيب عن أرقام محلك، يرسل المساعد إلى خدمة Google Gemini: أسماء الأصناف وأسعارها وتكلفتها، وديون الزبائن والموردين، وآخر الفواتير، وأرصدة الحسابات. وعند تصوير فاتورة تُرسل الصورة. لا تُرسل أرقام الهواتف ولا كلمات المرور، ولا يحفظ التطبيق نص الأسئلة. لا يسجّل المساعد أي عملية بنفسه.",
+            "To answer about your figures, the assistant sends Google Gemini your item names, prices and costs, customer and supplier balances, recent invoices and account balances; a photographed invoice is sent too. Phone numbers and passwords are not sent, the app keeps no question text, and the assistant never records an operation itself.")}</p>
+          {owner ? (
+            <button type="button" className="btn btn-pome mt-3 w-full" disabled={consentBusy} onClick={() => void changeConsent(true)}>{consentBusy ? "…" : tr("أوافق، فعّل المساعد", "I agree, turn it on")}</button>
+          ) : (
+            <p className="mt-2 font-semibold">{tr("اطلب من صاحب المحل فتح «الدعم» والموافقة.", "Ask the shop owner to open Support and agree.")}</p>
+          )}
+        </section>
+      ) : owner && consent === true ? (
+        <button type="button" className="mb-2 self-start text-[12px] font-semibold text-[var(--p-muted)] underline" disabled={consentBusy} onClick={() => void changeConsent(false)}>
+          {tr("إيقاف مشاركة بيانات المحل مع المساعد", "Stop sending shop data to the assistant")}
+        </button>
+      ) : null}
+
       {voiceTip && (
         <p className="mb-2 rounded-xl bg-[var(--p-gold-soft)] p-2.5 text-[12.5px] leading-5">
           {tr("التحدث المباشر غير متاح على هذا الجهاز. اضغط على ميكروفون لوحة المفاتيح وتحدّث، ثم أرسل.", "Voice input is not available here. Use the keyboard's microphone, then send.")}
@@ -147,7 +177,7 @@ export function SupportChat({ ctx }: { ctx: ShopContext }) {
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void ask(); } }}
           placeholder={tr("اكتب سؤالك…", "Type your question…")} aria-label={tr("سؤالك", "Your question")}
           className="max-h-32 min-h-11 min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] outline-none" />
-        <button type="button" onClick={() => void ask()} disabled={busy || !text.trim()} aria-label={tr("إرسال", "Send")}
+        <button type="button" onClick={() => void ask()} disabled={busy || !text.trim() || consent === false} aria-label={tr("إرسال", "Send")}
           className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[var(--p-royal)] text-white disabled:opacity-40">
           <Send className="h-5 w-5 rtl:-scale-x-100" />
         </button>

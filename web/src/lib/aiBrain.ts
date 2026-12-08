@@ -60,3 +60,18 @@ export const invokeAiCfo = (orgId: string, question: string) =>
   callBrain<{ ok: true; model: string; quota: AiQuota; reply: string }>({
     org_id: orgId, mode: "cfo", question,
   });
+
+/** True/false once known; null when it cannot be read (offline, or a database before 0076). */
+export async function getAiConsent(orgId: string): Promise<boolean | null> {
+  const { data, error } = await supabase.from("ai_consents").select("org_id").eq("org_id", orgId).maybeSingle();
+  if (error) return null;
+  return !!data;
+}
+
+/** Owner only (the server checks): allow or stop sending shop data to the AI provider. */
+export async function setAiConsent(orgId: string, on: boolean): Promise<void> {
+  const { error } = await supabase.rpc("set_ai_consent", { p_org: orgId, p_on: on });
+  if (error) throw new Error(error.message);
+}
+
+export const isConsentError = (e: unknown) => /consent/i.test(e instanceof Error ? e.message : String(e));
