@@ -87,8 +87,8 @@ select throws_ok($$insert into public.invoices(org_id, branch_id, kind, number, 
           'c5700000-0000-0000-0000-000000000002')$$, '42501', null, 'cannot create invoices in another organization');
 select is_empty($$update public.products set price_minor = 1 where org_id = 'a5700000-0000-0000-0000-000000000001' returning id$$,
   'cannot update another organization''s products');
-select is_empty($$delete from public.invoices where org_id = 'a5700000-0000-0000-0000-000000000001' returning id$$,
-  'cannot delete another organization''s invoices');
+select throws_ok($$delete from public.invoices where org_id = 'a5700000-0000-0000-0000-000000000001'$$, '42501', null,
+  'cannot delete invoices at all (0078 removed the unused delete right; cancelling is a reversing entry)');
 select throws_ok($$select public.record_shop_trade('a5700000-0000-0000-0000-000000000001', 'e5700000-0000-0000-0000-000000000001', 'sales', null, 'USD',
   '[{"product_id":"f5700000-0000-0000-0000-000000000001","qty_milli":"1000","unit_minor":"1000"}]', '0', null, 'matrix-intruder-01', current_date)$$,
   '42501', null, 'cannot trade in another organization through RPC');
