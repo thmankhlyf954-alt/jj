@@ -50,7 +50,7 @@ const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 const APPEARANCE_KEY = "sama-appearance";
 
 const TITLES: Record<Tab, [string, string]> = {
-  home: ["لوحة التحكم", "Dashboard"], sell: ["المبيعات", "Sales"], buy: ["المخزون والمشتريات", "Inventory & purchases"], stock: ["المخزون والمشتريات", "Inventory & purchases"],
+  home: ["لوحة التحكم", "Dashboard"], sell: ["المبيعات", "Sales"], buy: ["المخزون · فاتورة مورد", "Inventory · supplier invoice"], stock: ["المخزون", "Inventory"],
   expense: ["المصروفات", "Expenses"], debts: ["الديون والحقوق", "Debts & receivables"], contacts: ["العملاء والموردون", "Customers & suppliers"],
   settings: ["الإعدادات", "Settings"], help: ["الدعم", "Support"],
   history: ["سجل العمليات", "Activity history"], invoices: ["سجل الفواتير", "Invoice history"],
@@ -556,7 +556,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const actions: QuickAction[] = ([
     { id: "scan", ar: "بيع بالكاميرا", en: "Scan & sell", hintAr: "امسح الباركود وبِع فوراً", hintEn: "Scan a barcode and sell", icon: "scan", tile: "navy", run: scanSell },
     { id: "sell", ar: "بيع", en: "Sell", hintAr: "فاتورة مبيعات وإيصال", hintEn: "Sales invoice & receipt", icon: "sales", tile: "green", run: () => go("sell") },
-    fullAccess && { id: "buy", ar: "شراء", en: "Buy", hintAr: "بضاعة من مورد", hintEn: "Stock from a supplier", icon: "purchases", tile: "blue", run: () => go("buy") },
+    fullAccess && { id: "buy", ar: "المخزون", en: "Inventory", hintAr: "استلام بضاعة وأصناف", hintEn: "Receive goods, items", icon: "purchases", tile: "blue", run: () => go("stock") },
     fullAccess && { id: "expense", ar: "مصروف", en: "Expense", hintAr: "إيجار، كهرباء، رواتب", hintEn: "Rent, utilities, wages", icon: "expenses", tile: "orange", run: () => go("expense") },
     canCloseTill(ctx) && { id: "till", ar: "إغلاق الصندوق", en: "Close the till", hintAr: "عدّ النقد ومطابقته", hintEn: "Count and match the cash", icon: "cashbox", tile: "navy", run: () => { recordUse(ctx.orgId, ctx.userId, "till"); setSheet("till"); } },
     { id: "debts", ar: "قبض أو دفع دَين", en: "Settle a debt", hintAr: "من زبون أو لمورد", hintEn: "From a customer or to a supplier", icon: "debts", tile: "gold", run: () => go("debts") },
@@ -673,9 +673,15 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               )}
               {tab === "home" && <Dashboard shortcuts={shortcuts} learned={learned} ctx={ctx} notify={notify} today={todayShown} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
                 fullAccess={fullAccess} go={go} openReceipt={(id) => void openReceipt(id)} openPro={fullAccess ? openPro : null} userName={userName} reloadKey={todayKey} />}
-              {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} />}
+              {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} openReceipt={(id) => void openReceipt(id)} onInvoice={() => go("buy")} />}
+              {tab === "buy" && (
+                <div className="space-y-2">
+                  {/* Part of the inventory section, not a separate one: back goes to the items. */}
+                  <button type="button" onClick={() => go("stock")} className="btn btn-soft mt-3 !min-h-10 text-sm">{tr("← المخزون", "← Inventory")}</button>
+                  <TradeScreen ctx={ctx} notify={notify} kind="purchase" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />
+                </div>
+              )}
               {tab === "sell" && <TradeScreen autoScan={scanPending} onAutoScanned={consumeScan} initialCode={pendingCode} onInitialCode={consumeCode} ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
-              {tab === "buy" && <TradeScreen ctx={ctx} notify={notify} kind="purchase" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
               {tab === "expense" && <ExpenseScreen ctx={ctx} notify={notify} onDone={changed} />}
               {tab === "debts" && <DebtsScreen ctx={ctx} notify={notify} onDone={changed} onStatement={(b) => setStatement({ id: b.contactId, name: b.name, phone: b.phone, side: b.side })} />}
               {tab === "contacts" && <ContactsScreen ctx={ctx} notify={notify} onDone={changed} />}

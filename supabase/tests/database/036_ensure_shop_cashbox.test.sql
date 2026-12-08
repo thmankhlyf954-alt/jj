@@ -40,8 +40,8 @@ select is((select currency from public.cashboxes where id = current_setting('t.s
 select is((select a.type::text from public.cashboxes c join public.accounts a on a.id = c.account_id where c.id = current_setting('t.syp')::uuid), 'asset', 'on its own asset account');
 select isnt((select account_id from public.cashboxes where id = current_setting('t.syp')::uuid), (select account_id from public.cashboxes where id = current_setting('t.main_box')::uuid), 'not on the USD box account');
 select is(public.ensure_shop_cashbox(current_setting('t.org')::uuid, current_setting('t.main')::uuid, 'SYP'), current_setting('t.syp')::uuid, 'calling again returns the same box');
-select throws_ok($$select public.post_smart_expense(current_setting('t.org')::uuid, current_setting('t.main')::uuid, current_date, 'SYP', '500', 'x', 'k036-e0b')$$,
-  '23514', null, 'a new box starts empty: no expense paid from nothing');
+select lives_ok($$select public.post_smart_expense(current_setting('t.org')::uuid, current_setting('t.main')::uuid, current_date, 'SYP', '500', 'x', 'k036-e0b')$$,
+  'a new box may go below zero (0082): the expense is recorded and the box shows -500');
 select public.fund_036(current_setting('t.syp')::uuid, 'k036-f1');
 select lives_ok($$select public.post_smart_expense(current_setting('t.org')::uuid, current_setting('t.main')::uuid, current_date, 'SYP', '500', 'x', 'k036-e1')$$,
   'after: the SYP expense is recorded');

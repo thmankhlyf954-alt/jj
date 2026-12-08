@@ -116,8 +116,8 @@ test("buying goods by hand: no camera needed, a new item is typed with its quant
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
-  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
-  await page.getByRole("tab", { name: "شراء بضاعة" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await page.getByRole("button", { name: "فاتورة مورد" }).click();
   // An empty line to fill in by hand.
   await page.getByRole("button", { name: "إضافة يدوية بدون كاميرا" }).click();
   await page.getByPlaceholder("اسم الصنف", { exact: true }).fill("سكر 1 كغ");
@@ -150,8 +150,8 @@ test("by hand, safely: a typed saved name is that item, Enter never invents item
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
-  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
-  await page.getByRole("tab", { name: "شراء بضاعة" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await page.getByRole("button", { name: "فاتورة مورد" }).click();
   // A blank manual line given the exact name of a saved item buys that item (no new item, price kept).
   await page.getByRole("button", { name: "إضافة يدوية بدون كاميرا" }).click();
   await page.getByPlaceholder("اسم الصنف", { exact: true }).fill("صابون غار حلبي");
@@ -218,8 +218,8 @@ test("inventory and purchases are one section; a carton purchase is sent as exac
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
   await expect(page.getByRole("dialog").getByText("المشتريات", { exact: true })).toHaveCount(0);
-  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
-  await page.getByRole("tab", { name: "شراء بضاعة" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await page.getByRole("button", { name: "فاتورة مورد" }).click();
   await page.getByText("مياه معدنية 500 مل").first().click();
   const price = page.getByPlaceholder("سعر الشراء");
   await price.fill("10");
@@ -239,13 +239,13 @@ test("Back closes the open sheet, then returns to the dashboard instead of leavi
   await page.goto("/");
   await expect(page.locator("h1", { hasText: "بقالة سما" })).toBeVisible();
   await page.getByRole("button", { name: "المزيد" }).click();
-  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
-  await expect(page.getByRole("tab", { name: "شراء بضاعة" })).toBeVisible();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "فاتورة مورد" })).toBeVisible();
   await page.getByText("مياه معدنية 500 مل").first().click(); // opens the item sheet
   await expect(page.getByRole("dialog", { name: "تعديل صنف" })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("dialog", { name: "تعديل صنف" })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "شراء بضاعة" })).toBeVisible(); // still in the section
+  await expect(page.getByRole("button", { name: "فاتورة مورد" })).toBeVisible(); // still in the section
   await page.goBack();
   await expect(page.locator("h1", { hasText: "بقالة سما" })).toBeVisible(); // dashboard, app still open
   expect(page.url()).toContain("127.0.0.1");
@@ -257,8 +257,8 @@ test("errors and confirmations show at the top, on screen, above any sheet", asy
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
-  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
-  await page.getByRole("tab", { name: "شراء بضاعة" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await page.getByRole("button", { name: "فاتورة مورد" }).click();
   await page.getByText("مياه معدنية 500 مل").first().click();
   await page.getByPlaceholder("سعر الشراء").fill("10");
   await page.getByRole("button", { name: "شراء", exact: true }).click(); // the server refuses
@@ -279,8 +279,8 @@ test("notifications stay readable in dark mode", async ({ page }) => {
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
-  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
-  await page.getByRole("tab", { name: "شراء بضاعة" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await page.getByRole("button", { name: "فاتورة مورد" }).click();
   await page.getByText("مياه معدنية 500 مل").first().click();
   await page.getByPlaceholder("سعر الشراء").fill("10");
   await page.getByRole("button", { name: "شراء", exact: true }).click();
@@ -299,8 +299,8 @@ test("the journal, warehouses and company screens are gone; «سجل العمل�
   await more.getByText("سجل العمليات").click();
   await expect(page.locator("main h1", { hasText: "سجل العمليات" })).toBeVisible();
   await page.getByRole("button", { name: "المزيد" }).click();
-  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
-  await expect(page.getByRole("tab", { name: "شراء بضاعة" })).toBeVisible();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "فاتورة مورد" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "المستودعات والتحويل" })).toHaveCount(0);
   await page.getByRole("button", { name: "المزيد" }).click();
   await page.getByRole("dialog").getByText("الإعدادات", { exact: true }).click();
@@ -344,8 +344,8 @@ test("two currencies: pay part in dollars and part in pounds; the change and the
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
-  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
-  await page.getByRole("tab", { name: "شراء بضاعة" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await page.getByRole("button", { name: "فاتورة مورد" }).click();
   await page.getByText("مياه معدنية 500 مل").first().click();
   await page.getByPlaceholder("سعر الشراء").fill("10");
   // $10.00 total: $5 + 52,000 SYP (= $4) is $1 short; adding 26,000 SYP more leaves $1 change.
@@ -419,16 +419,47 @@ test("selling: the invoice shows at once and one tap on «بيع» records the s
   expect(calls.find((c) => c.fn === "record_shop_trade")!.args.p_lines).toEqual([{ product_id: "p2", qty_milli: "1000", unit_minor: "150" }]);
 });
 
-test("inventory shows only goods in the store room, with no other actions", async ({ page }) => {
-  await mockBackend(page);
+test("inventory is one screen: every item, a new item, and receiving goods from the item's row", async ({ page }) => {
+  const calls = await mockBackend(page);
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
-  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await expect(page.getByRole("tab")).toHaveCount(0); // no tabs in this section
   await expect(page.getByText("مياه معدنية 500 مل")).toBeVisible(); // 77 in stock
-  await expect(page.getByText("صابون غار حلبي")).toHaveCount(0); // none in stock
-  await expect(page.getByRole("button", { name: "صنف جديد" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /استلام بضاعة/ })).toHaveCount(0);
+  await expect(page.getByText("صابون غار حلبي")).toBeVisible(); // none in stock, still listed
+  await expect(page.getByRole("button", { name: "صنف جديد" })).toBeVisible();
+  await page.getByRole("button", { name: "استلام بضاعة: صابون غار حلبي" }).click();
+  const sheet = page.getByRole("dialog", { name: /استلام بضاعة/ });
+  await sheet.getByRole("textbox").first().fill("10");
+  await sheet.getByRole("textbox").nth(1).fill("0.50");
+  await sheet.getByRole("button", { name: "استلام وتحديث المخزون" }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
+  expect(calls.find((c) => c.fn === "record_shop_trade")!.args).toMatchObject({
+    p_kind: "purchase", p_lines: [{ product_id: "p2", qty_milli: "10000", unit_minor: "50" }], p_paid_minor: "500",
+  });
+});
+
+test("receiving: the cost can be typed in the other currency and is converted exactly at the shop rate", async ({ page }) => {
+  // The shop works in USD; the rate is 13,000 SYP a dollar.
+  const calls = await mockBackend(page);
+  await page.addInitScript(() => localStorage.setItem("sama-fx:11111111-1111-1111-1111-111111111111", JSON.stringify({ local: "SYP", rate: "13000" })));
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await page.getByRole("button", { name: "استلام بضاعة: صابون غار حلبي" }).click();
+  const sheet = page.getByRole("dialog", { name: /استلام بضاعة/ });
+  await sheet.getByRole("textbox").first().fill("2");
+  await sheet.getByRole("group", { name: "عملة السعر" }).getByRole("button", { name: "SYP" }).click();
+  await sheet.getByRole("textbox").nth(1).fill("19500");
+  await expect(sheet.getByText("3.00").first()).toBeVisible(); // the total in dollars
+  await sheet.getByRole("button", { name: "استلام وتحديث المخزون" }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
+  // 19,500 SYP ÷ 13,000 = 1.50 USD a piece; 2 pieces = 3.00 USD.
+  expect(calls.find((c) => c.fn === "record_shop_trade")!.args).toMatchObject({
+    p_lines: [{ product_id: "p2", qty_milli: "2000", unit_minor: "150" }], p_paid_minor: "300",
+  });
 });
 
 test("history: the owner cancels an expense in two taps", async ({ page }) => {
