@@ -12,6 +12,8 @@ export function OutboxBar({ ctx, items, open, onToggle, onSync, onChange }: {
 }) {
   const tr = useTr();
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [confirmAll, setConfirmAll] = useState(false);
+  const stockRefused = items.some((x) => x.status === "failed" && /المخزون|stock/i.test(x.error ?? ""));
   const s = outboxSummary(items);
   const m = (v: string) => formatMinor(BigInt(v), ctx.decimals);
   return (
@@ -27,6 +29,25 @@ export function OutboxBar({ ctx, items, open, onToggle, onSync, onChange }: {
       </button>
       {open && (
         <div className="mt-2 space-y-2">
+          {s.failed > 1 && (
+            <div className="rounded-xl bg-white/70 p-2 text-xs">
+              {stockRefused && <p className="mb-2 leading-5">{tr("رُفض البيع لأن المخزون المسجّل لا يكفي. إن كانت البضاعة موجودة فعلاً: سجّل شراءها من «المخزون والمشتريات»، ثم اضغط «أعد إرسال الكل».", "Refused because recorded stock is too low. If the goods really exist, record their purchase, then tap «Retry all».")}</p>}
+              {confirmAll ? (
+                <div className="flex items-center gap-2">
+                  <span className="flex-1">{tr(`حذف ${s.failed} عملية مرفوضة نهائياً؟ لن تُسجَّل أبداً.`, `Delete ${s.failed} refused operations for good? They will never be recorded.`)}</span>
+                  <button type="button" className="btn btn-soft !min-h-8 !px-2 text-xs" onClick={() => { onChange((cur) => cur.filter((i) => i.status !== "failed")); setConfirmAll(false); }}>{tr("احذف", "Delete")}</button>
+                  <button type="button" className="btn btn-soft !min-h-8 !px-2 text-xs" onClick={() => setConfirmAll(false)}>{tr("لا", "No")}</button>
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <button type="button" className="btn btn-primary !min-h-9 flex-1 text-xs" onClick={() => onChange((cur) => cur.map((i) => (i.status === "failed" ? { ...i, status: "pending" as const, error: undefined } : i)))}>
+                    <RefreshCw className="h-4 w-4" />{tr("أعد إرسال الكل", "Retry all")}
+                  </button>
+                  <button type="button" className="btn btn-soft !min-h-9 text-xs" onClick={() => setConfirmAll(true)}>{tr("احذف المرفوض كله", "Delete all refused")}</button>
+                </div>
+              )}
+            </div>
+          )}
           {items.map((x) => { const d = describeItem(x, tr); return (
             <div key={x.key} className="rounded-xl bg-white/70 p-2">
               <div className="flex items-baseline justify-between gap-2">

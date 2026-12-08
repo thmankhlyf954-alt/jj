@@ -354,3 +354,20 @@ test("known offline: a money operation is refused at once with a clear reason, n
     if (nav) Object.defineProperty(globalThis, "navigator", nav); else delete (globalThis as Record<string, unknown>).navigator;
   }
 });
+
+test("offline sale: the saved stock (with queued purchases and sales) must cover it, like the server", async () => {
+  outbox.saveCache(outbox.cacheKey("products", ctx.orgId, ctx.currency), [{ id: P1, sku: "1", name: "هواتف", price_minor: "7500", cost_minor: "0", track_stock: true, currency: "SYP", category: null, unit: "piece", min_qty_milli: null }]);
+  ls.setItem(`sama-cache:stock:${ctx.orgId}:${ctx.branchId}`, JSON.stringify({ [P1]: "2000" }));
+  const sell = (n: bigint) => queueOfflineTrade(ctx, "sales", [{ productId: P1, name: "هواتف", qtyMilli: n, unitMinor: 7500n }], 7500n * n / 1000n, null);
+  sell(2000n);
+  assert.throws(() => sell(1000n), /الكمية المتوفرة من «هواتف» لا تكفي \(المتوفر 0\)/);
+  // A purchase kept offline makes the goods available again.
+  queueOfflineTrade(ctx, "purchase", [{ productId: P1, name: "هواتف", qtyMilli: 3000n, unitMinor: 5000n }], 15000n, null);
+  sell(3000n);
+  assert.throws(() => sell(1000n), /لا تكفي/);
+  // Once sent, the saved stock takes the quantities over (2 − 2 + 3 − 3 = 0).
+  const { sb } = fakeSb(() => ({ data: { invoice_id: "i", number: "S" } }));
+  await syncOutbox(sb, ctx);
+  assert.equal(JSON.parse(ls.getItem(`sama-cache:stock:${ctx.orgId}:${ctx.branchId}`)!)[P1], "0");
+  assert.throws(() => sell(1000n), /لا تكفي/);
+});
