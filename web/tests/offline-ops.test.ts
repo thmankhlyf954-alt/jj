@@ -355,29 +355,29 @@ test("known offline: a money operation is refused at once with a clear reason, n
   }
 });
 
-test("offline sale: today's saved stock (with queued purchases and sales) must cover it; a second press passes", async () => {
+test("offline sale: the saved stock (with queued purchases and sales) must cover it, with no override", async () => {
   outbox.saveCache(outbox.cacheKey("products", ctx.orgId, ctx.currency), [{ id: P1, sku: "1", name: "هواتف", price_minor: "7500", cost_minor: "0", track_stock: true, currency: "SYP", category: null, unit: "piece", min_qty_milli: null }]);
   const sk = `sama-cache:stock:${ctx.orgId}:${ctx.branchId}`;
   ls.setItem(sk, JSON.stringify({ day: todayISO(), qty: { [P1]: "2000" } }));
   const sell = (n: bigint, force = false) => queueOfflineTrade(ctx, "sales", [{ productId: P1, name: "هواتف", qtyMilli: n, unitMinor: 7500n }], 7500n * n / 1000n, null, { force });
   sell(2000n);
-  assert.throws(() => sell(1000n), (e: Error) => shop.isSoftCheck(e) && /«هواتف» 0 فقط/.test(e.message));
-  sell(1000n, true); // the seller pressed again: kept
+  assert.throws(() => sell(1000n), (e: Error) => !shop.isSoftCheck(e) && /نفد المخزون: المتوفر من «هواتف» 0 فقط/.test(e.message));
+  assert.throws(() => sell(1000n, true), /نفد المخزون/, "pressing again does not pass it");
   data.delete(outbox.outboxKey(ctx.orgId, ctx.userId));
   // A purchase kept offline makes the goods available again.
   sell(2000n);
   queueOfflineTrade(ctx, "purchase", [{ productId: P1, name: "هواتف", qtyMilli: 3000n, unitMinor: 5000n }], 0n, "s1");
   sell(3000n);
-  assert.throws(() => sell(1000n), /فقط/);
+  assert.throws(() => sell(1000n), /نفد المخزون/);
   // Sent: the saved stock takes them over once, when they leave the queue (2 − 2 + 3 − 3 = 0);
   // a sale the server only replayed is not moved again.
   let n = 0;
   const { sb } = fakeSb(() => ({ data: { invoice_id: "i", number: "S", replayed: ++n === 1 } }));
   await syncOutbox(sb, ctx);
   assert.equal(JSON.parse(ls.getItem(sk)!).qty[P1], "2000", "the replayed first sale (2) was not subtracted again");
-  // A copy from another day checks nothing (stock may have come in since).
-  ls.setItem(sk, JSON.stringify({ day: "2000-01-01", qty: { [P1]: "0" } }));
-  sell(5000n);
+  // An older copy still refuses (the same rule as online); an item never counted is 0.
+  ls.setItem(sk, JSON.stringify({ day: "2000-01-01", qty: {} }));
+  assert.throws(() => sell(1000n), /نفد المخزون/);
 });
 
 test("offline cash out (expense, cash purchase, paying a supplier) must be covered by today's saved cash", async () => {
