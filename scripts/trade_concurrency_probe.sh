@@ -142,3 +142,40 @@ echo "8 concurrent cancels of one payment: accepted=$cacc; same key x5 replayed=
 [ "$cacc" = "1" ] && [ "$crep" = "5" ] && [ "$bal" = "1000" ] && [ "$ncan" = "1" ] && [ "$unbalanced" = "0" ] \
   || { echo "FAIL: a payment was cancelled more than once"; exit 1; }
 echo "PASS: a payment is cancelled exactly once under concurrency"
+
+# ---------------------------------------------------------------- E) purchase returns (0081)
+# 8 simultaneous 1-unit returns of a 4-unit cash purchase -> exactly 4 accepted, never more than
+# bought; 5 with one key -> 1 created, 4 replayed.
+buy_n() { { as_user; cat <<SQL
+select public.record_shop_trade('$ORG','e5300000-0000-0000-0000-000000000001','purchase',null,'USD',
+ '[{"product_id":"f5300000-0000-0000-0000-000000000001","qty_milli":"$2","unit_minor":"600"}]','$(( $2 * 600 / 1000 ))',
+ 'f5310000-0000-0000-0000-000000000001','$1','2026-04-05')->>'invoice_id';
+commit;
+SQL
+} | q | grep -E '^[0-9a-f-]{36}$' | tail -1; }
+pret_one() { { as_user; cat <<SQL
+select public.record_purchase_return('$ORG','$1',
+ jsonb_build_array(jsonb_build_object('invoice_line_id', (select id from invoice_lines where invoice_id='$1')::text, 'qty_milli', '1000')),
+ '600','f5310000-0000-0000-0000-000000000001','$2','2026-04-06')->>'replayed';
+select pg_sleep(0.2);
+commit;
+SQL
+} | q 2>/dev/null | grep -E '^(true|false)$' || echo refused; }
+pinv=$(buy_n probe-pret-buy-four 4000)
+for i in $(seq -w 1 8); do pret_one "$pinv" "probe-pret-diff-0$i" > "$tmp/pret$i" & done; wait
+pacc=$(cat "$tmp"/pret* | grep -c '^false$' || true)
+pret=$(q -c "select coalesce(sum(rl.qty_milli),0) from purchase_return_lines rl join purchase_returns r on r.id = rl.return_id where r.invoice_id='$pinv'")
+pinv1=$(buy_n probe-pret-buy-one 1000)
+for i in 1 2 3 4 5; do pret_one "$pinv1" probe-pret-same-key-01 > "$tmp/psame$i" & done; wait
+pc=$(cat "$tmp"/psame* | grep -c '^false$' || true); pr=$(cat "$tmp"/psame* | grep -c '^true$' || true)
+unbalanced=$(q -c "select count(*) from (select 1 from journal_lines where org_id='$ORG' group by entry_id, currency having sum(debit) <> sum(credit)) x")
+inv_gl=$(q -c "select sum(debit) - sum(credit) from journal_lines where account_id='d5300000-0000-0000-0000-000000000004'")
+inv_stock=$(q -c "select round(sum(qty_milli::numeric * unit_cost_minor) / 1000) from stock_movements where org_id='$ORG'")
+echo "8 concurrent purchase returns of 4 units: accepted=$pacc returned_milli=$pret; same key x5 created=$pc replayed=$pr; unbalanced=$unbalanced"
+# The seed puts 1,000 units at cost 600 straight into stock with no journal entry (600,000), so
+# the inventory account must equal the stock value less that seed, to the minor unit.
+seeded=600000
+[ "$(( inv_stock - seeded ))" = "$inv_gl" ] || { echo "FAIL: inventory GL $inv_gl <> stock value $inv_stock - seed $seeded"; exit 1; }
+[ "$pacc" = "4" ] && [ "$pret" = "4000" ] && [ "$pc" = "1" ] && [ "$pr" = "4" ] && [ "$unbalanced" = "0" ] \
+  || { echo "FAIL: purchase returns exceeded the purchase or were duplicated"; exit 1; }
+echo "PASS: purchase returns never exceed the purchase, no duplicates, balanced ledger, inventory GL = stock value ($inv_gl)"

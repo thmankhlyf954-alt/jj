@@ -7,7 +7,7 @@ import { supabase } from "@/lib/supabase";
 import { parseMinor } from "@/lib/money";
 import { dualText, Money, useDual } from "@/components/premium/fx";
 import { qtyText } from "@/lib/share";
-import { loadReturnContext, recordSalesReturn, type ShopContext } from "@/lib/shop";
+import { loadPurchaseReturnContext, loadReturnContext, recordPurchaseReturn, recordSalesReturn, type ShopContext } from "@/lib/shop";
 import {
   hasReturnable, previewReturn, selectAll, splitRefund,
   type RefundMode, type ReturnContext, type ReturnSelection,
@@ -21,8 +21,9 @@ const GREEN = "var(--p-green, #18B879)";
 const GOLD_TEXT = "#9a6b0b";
 const STEP = 1000n;
 
-export function canReturn(ctx: ShopContext): boolean {
-  return ["owner", "admin", "accountant", "cashier"].includes(ctx.role);
+/** Sales returns: up to the cashier. Purchase returns (money back from a supplier): owner, admin, accountant. */
+export function canReturn(ctx: ShopContext, kind: "sales" | "purchase" = "sales"): boolean {
+  return (kind === "purchase" ? ["owner", "admin", "accountant"] : ["owner", "admin", "accountant", "cashier"]).includes(ctx.role);
 }
 
 function QtyField({ value, max, onChange, label }: { value: bigint; max: bigint; onChange: (v: bigint) => void; label: string }) {
@@ -55,9 +56,10 @@ function QtyField({ value, max, onChange, label }: { value: bigint; max: bigint;
   );
 }
 
-export function ReturnSheet({ ctx, notify, invoiceId, onClose, onDone }: {
-  ctx: ShopContext; notify: Notify; invoiceId: string; onClose: () => void; onDone: (number: string) => void;
+export function ReturnSheet({ ctx, notify, invoiceId, kind = "sales", onClose, onDone }: {
+  ctx: ShopContext; notify: Notify; invoiceId: string; kind?: "sales" | "purchase"; onClose: () => void; onDone: (number: string) => void;
 }) {
+  const purchase = kind === "purchase";
   const tr = useTr();
   const [rc, setRc] = useState<ReturnContext | null>(null);
   const [failed, setFailed] = useState(false);
@@ -70,11 +72,11 @@ export function ReturnSheet({ ctx, notify, invoiceId, onClose, onDone }: {
 
   useEffect(() => {
     let live = true;
-    loadReturnContext(supabase, invoiceId)
+    (purchase ? loadPurchaseReturnContext(supabase, invoiceId) : loadReturnContext(supabase, invoiceId))
       .then((c) => { if (live) setRc(c); })
       .catch((e: unknown) => { if (live) { setFailed(true); notifyRef.current("err", e instanceof Error ? e.message : String(e)); } });
     return () => { live = false; };
-  }, [invoiceId]);
+  }, [invoiceId, purchase]);
 
   const preview = useMemo(() => {
     if (!rc) return null;
@@ -88,10 +90,10 @@ export function ReturnSheet({ ctx, notify, invoiceId, onClose, onDone }: {
     if (!rc || !preview || preview.total <= 0n || busy) return;
     setBusy(true);
     try {
-      const r = await recordSalesReturn(supabase, ctx, rc, sel, mode, reason);
+      const r = purchase ? await recordPurchaseReturn(supabase, ctx, rc, sel, mode, reason) : await recordSalesReturn(supabase, ctx, rc, sel, mode, reason);
       const parts = [
-        r.refund > 0n ? tr(`رُدّ نقداً ${m(r.refund)}`, `refunded ${m(r.refund)} in cash`) : "",
-        r.credit > 0n ? tr(`خُصم من الدين ${m(r.credit)}`, `${m(r.credit)} taken off the debt`) : "",
+        r.refund > 0n ? (purchase ? tr(`استلمت من المورد نقداً ${m(r.refund)}`, `received ${m(r.refund)} in cash from the supplier`) : tr(`رُدّ نقداً ${m(r.refund)}`, `refunded ${m(r.refund)} in cash`)) : "",
+        r.credit > 0n ? (purchase ? tr(`خُصم من دين المورد ${m(r.credit)}`, `${m(r.credit)} taken off what you owe the supplier`) : tr(`خُصم من الدين ${m(r.credit)}`, `${m(r.credit)} taken off the debt`)) : "",
       ].filter(Boolean).join(tr("، ", ", "));
       notify("ok", r.replayed
         ? tr(`المرتجع ${r.number} مسجّل من قبل، لم يتكرر.`, `Return ${r.number} was already recorded; nothing was repeated.`)
@@ -102,7 +104,9 @@ export function ReturnSheet({ ctx, notify, invoiceId, onClose, onDone }: {
     } finally { setBusy(false); }
   };
 
-  const title = rc ? tr(`مرتجع من الفاتورة ${rc.number}`, `Return from ${rc.number}`) : tr("مرتجع مبيعات", "Sales return");
+  const title = rc
+    ? (purchase ? tr(`إرجاع بضاعة للمورد من ${rc.number}`, `Return to supplier from ${rc.number}`) : tr(`مرتجع من الفاتورة ${rc.number}`, `Return from ${rc.number}`))
+    : purchase ? tr("مرتجع مشتريات", "Purchase return") : tr("مرتجع مبيعات", "Sales return");
 
   return (
     <Sheet title={title} onClose={onClose}>
@@ -121,7 +125,7 @@ export function ReturnSheet({ ctx, notify, invoiceId, onClose, onDone }: {
       ) : (
         <div className="space-y-3 pb-2">
           <div className="flex items-center justify-between">
-            <p className="text-sm" style={{ color: MUTED }}>{tr("اختر الكمية التي أعادها الزبون", "Choose what the customer brought back")}</p>
+            <p className="text-sm" style={{ color: MUTED }}>{purchase ? tr("اختر الكمية التي ترجعها للمورد", "Choose what goes back to the supplier") : tr("اختر الكمية التي أعادها الزبون", "Choose what the customer brought back")}</p>
             <button type="button" className="btn btn-soft !min-h-9 text-sm" onClick={() => setSel(selectAll(rc))}>{tr("إرجاع الكل", "Return all")}</button>
           </div>
           {rc.returned > 0n && (
@@ -152,7 +156,9 @@ export function ReturnSheet({ ctx, notify, invoiceId, onClose, onDone }: {
 
           {rc.hasContact && (
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={tr("طريقة الرد", "How to settle")}>
-              {([["credit_first", "خصم من الدين أولاً", "Take off the debt first"], ["cash", "رد المبلغ نقداً", "Refund in cash"]] as const).map(([k, ar, en]) => (
+              {(purchase
+                ? [["credit_first", "خصم من دين المورد أولاً", "Off what I owe first"], ["cash", "استلام المبلغ نقداً", "Take it in cash"]] as const
+                : [["credit_first", "خصم من الدين أولاً", "Take off the debt first"], ["cash", "رد المبلغ نقداً", "Refund in cash"]] as const).map(([k, ar, en]) => (
                 <button key={k} type="button" role="radio" aria-checked={mode === k} onClick={() => setMode(k)}
                   className="chip border px-3 py-2 text-sm font-semibold"
                   style={mode === k ? { background: "var(--p-royal, #1769E0)", borderColor: "var(--p-royal, #1769E0)", color: "#fff" } : { borderColor: LINE }}>
@@ -172,8 +178,8 @@ export function ReturnSheet({ ctx, notify, invoiceId, onClose, onDone }: {
               <div className="flex justify-between"><span style={{ color: MUTED }}>{tr("منها ضريبة", "Of which tax")}</span><Money ctx={ctx} minor={preview.tax} code={false} inline /></div>
             )}
             <div className="flex justify-between text-base font-bold"><span>{tr("قيمة المرتجع", "Return value")}</span><Money ctx={ctx} minor={preview?.total ?? 0n} className="text-end" /></div>
-            {split.credit > 0n && <div className="flex justify-between font-semibold" style={{ color: GOLD_TEXT }}><span>{tr("يُخصم من دين الزبون", "Off the customer's debt")}</span><Money ctx={ctx} minor={split.credit} code={false} className="text-end" /></div>}
-            {split.refund > 0n && <div className="flex justify-between font-semibold" style={{ color: GREEN }}><span>{tr("يُرَدّ نقداً من الصندوق", "Cash back from the till")}</span><Money ctx={ctx} minor={split.refund} code={false} className="text-end" /></div>}
+            {split.credit > 0n && <div className="flex justify-between font-semibold" style={{ color: GOLD_TEXT }}><span>{purchase ? tr("يُخصم مما عليك للمورد", "Off what you owe the supplier") : tr("يُخصم من دين الزبون", "Off the customer's debt")}</span><Money ctx={ctx} minor={split.credit} code={false} className="text-end" /></div>}
+            {split.refund > 0n && <div className="flex justify-between font-semibold" style={{ color: GREEN }}><span>{purchase ? tr("تستلمه نقداً في الصندوق", "Cash into the till") : tr("يُرَدّ نقداً من الصندوق", "Cash back from the till")}</span><Money ctx={ctx} minor={split.refund} code={false} className="text-end" /></div>}
           </div>
 
           <button type="button" className="btn btn-primary w-full" disabled={busy || !preview || preview.total <= 0n} onClick={() => void submit()}>

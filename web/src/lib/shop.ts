@@ -18,6 +18,7 @@ import {
 } from "./outbox.ts";
 import { readSavedToday } from "./fast-start.ts";
 import { amountDueToday, parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
+import { parseLedger, type LedgerAccount } from "./financial-reports.ts";
 import { hasReturnable, parseReturnContext, previewReturn, selectAll, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
 
 export type ShopContext = {
@@ -1069,6 +1070,61 @@ export async function recordSalesReturn(
   };
 }
 
+/* ---------------- القوائم المالية وإقفال الفترة ---------------- */
+export type FinancialReportsData = { period: LedgerAccount[]; toDate: LedgerAccount[]; closedThrough: string | null };
+
+/** Ledger totals for the period (profit and loss) and from the start up to its end (balance sheet, trial balance). */
+export async function loadFinancialReports(sb: SupabaseClient, ctx: ShopContext, from: string, to: string): Promise<FinancialReportsData> {
+  const [p, t, o] = await Promise.all([
+    sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: from, p_to: to }),
+    sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: null, p_to: to }),
+    sb.from("organizations").select("books_closed_through").eq("id", ctx.orgId).maybeSingle(),
+  ]);
+  if (p.error || t.error) fail("تعذر تحميل القوائم المالية", (p.error ?? t.error)?.message);
+  return { period: parseLedger(p.data), toDate: parseLedger(t.data), closedThrough: (o.data as { books_closed_through?: string | null } | null)?.books_closed_through ?? null };
+}
+
+/** Locks every entry dated on or before `through`. There is no reopening. */
+export async function closeBooks(sb: SupabaseClient, ctx: ShopContext, through: string): Promise<string> {
+  const { data, error } = await sb.rpc("close_books", { p_org: ctx.orgId, p_through: through });
+  if (error) fail("لم تُقفَل الفترة", error.message);
+  return String(data ?? through);
+}
+
+/* ---------------- مرتجع المشتريات (0081) ---------------- */
+export async function loadPurchaseReturnContext(sb: SupabaseClient, invoiceId: string): Promise<ReturnContext> {
+  const { data, error } = await sb.rpc("purchase_return_context", { p_invoice: invoiceId });
+  if (error) fail("تعذر تحميل أصناف فاتورة الشراء للمرتجع", error.message);
+  return parseReturnContext(data);
+}
+
+/**
+ * Returns goods to the supplier. The value first comes off what the shop still owes on this
+ * purchase (a debit note), the rest comes back in cash (splitRefund with the same rule as sales).
+ */
+export async function recordPurchaseReturn(
+  sb: SupabaseClient, ctx: ShopContext, rc: ReturnContext, selection: ReturnSelection, mode: RefundMode, reason: string,
+): Promise<{ returnId: string; number: string; total: bigint; refund: bigint; credit: bigint; replayed: boolean }> {
+  const preview = previewReturn(rc, selection);
+  if (!preview.lines.length || preview.total <= 0n) fail("اختر الكمية المرتجعة");
+  const { refund, credit } = splitRefund(preview.total, rc, mode);
+  if (refund > 0n && !ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل لاستلام المبلغ");
+  const wire = preview.lines.map((l) => ({ invoice_line_id: l.line.invoiceLineId, qty_milli: l.qtyMilli.toString() }));
+  const cashbox = refund > 0n ? ctx.cashboxId : null;
+  const why = reason.trim().slice(0, 300);
+  const payload = { org: ctx.orgId, invoice: rc.invoiceId, lines: wire, refund, cashbox, why, purchase: true };
+  const { data } = await keyed(ctx, `preturn:${ctx.orgId}:${rc.invoiceId}`, payload, "shop-preturn", (key, date) => sb.rpc("record_purchase_return", {
+    p_org: ctx.orgId, p_invoice: rc.invoiceId, p_lines: wire, p_refund_minor: refund.toString(), p_cashbox: cashbox,
+    p_key: key, p_date: date, p_reason: why || null,
+  }), "لم يُسجَّل مرتجع الشراء");
+  const r = data as { return_id?: string; number?: string; total_minor?: string; refund_minor?: string; debit_minor?: string; replayed?: boolean } | null;
+  if (!r?.return_id || !r.number) fail("لم يُسجَّل مرتجع الشراء");
+  return {
+    returnId: r.return_id, number: r.number, total: BigInt(r.total_minor ?? preview.total.toString()),
+    refund: BigInt(r.refund_minor ?? refund.toString()), credit: BigInt(r.debit_minor ?? credit.toString()), replayed: r.replayed === true,
+  };
+}
+
 /* ---------------- إلغاء عملية من سجل العمليات ---------------- */
 /**
  * Cancels an operation through the existing server workflows, never by deleting anything:
@@ -1081,6 +1137,14 @@ export type CancelKind = "sale" | "expense" | "purchase" | "received" | "paid";
 export async function cancelOperation(sb: SupabaseClient, ctx: ShopContext, kind: CancelKind, id: string): Promise<void> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) fail("لم تُلغَ العملية", "رقم العملية غير صالح");
   if (kind === "purchase") {
+    // Part of it already went back to the supplier: cancelling returns what is left. If the
+    // context cannot be read, cancel_purchase is tried and the server refuses it when returns exist.
+    const prc = await loadPurchaseReturnContext(sb, id).catch(() => null);
+    if (prc && prc.returned > 0n) {
+      if (!hasReturnable(prc)) fail("لم تُلغَ العملية", "هذه الفاتورة أُرجعت كاملة من قبل");
+      await recordPurchaseReturn(sb, ctx, prc, selectAll(prc), "credit_first", "إلغاء الشراء");
+      return;
+    }
     await keyed(ctx, `cancel:${ctx.orgId}:${id}`, { id, kind }, "shop-cancel-buy", (key, date) => sb.rpc("cancel_purchase", {
       p_org: ctx.orgId, p_invoice: id, p_key: key, p_date: date,
     }), "لم تُلغَ العملية");
