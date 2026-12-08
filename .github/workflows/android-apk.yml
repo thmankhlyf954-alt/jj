@@ -12,15 +12,16 @@ on:
         description: "نسخة للتوزيع: موقّعة بالمفتاح الدائم وتُنشر في صفحة التنزيل (production فقط)"
         type: boolean
         default: false
-  push:
-    branches:
-      - feat/update-6-global-platform-v3
-      - feat/party-subledger-foundation
-      - main
-    paths:
-      - "web/**"
-      - ".github/workflows/android-apk.yml"
-      - "docs/ANDROID_APP_BUILD.md"
+      ref:
+        description: "للرجوع إلى نسخة سابقة: اسم tag (مثل v1.0.60) أو commit. فارغ = آخر main"
+        type: string
+        default: ""
+  # A merge into main is released only after the full CI has passed on that exact commit.
+  # A red CI never reaches phones.
+  workflow_run:
+    workflows: ["ci"]
+    types: [completed]
+    branches: [main]
 
 concurrency:
   group: sama-android-${{ github.ref }}-${{ inputs.backend || 'production' }}
@@ -30,14 +31,44 @@ permissions:
   contents: read
 
 jobs:
+  gate:
+    name: Passed CI and the app changed?
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.changed.outputs.build }}
+      sha: ${{ steps.changed.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Build exactly the commit that passed CI (or the one asked for when rolling back).
+          ref: ${{ github.event.workflow_run.head_sha || inputs.ref || github.sha }}
+          fetch-depth: 0
+      # CI runs for every merge; only release when the app itself changed since the last release.
+      - id: changed
+        run: |
+          set -euo pipefail
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" != "workflow_run" ]; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          last=$(git tag --list 'v1.0.*' --sort=-v:refname | head -1)
+          if [ -n "$last" ] && git diff --quiet "$last" HEAD -- web .github/workflows/android-apk.yml; then
+            echo "لا تغيير في التطبيق منذ $last"; echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build-debug-apk:
     name: Build installable Android APK
+    needs: gate
+    if: ${{ needs.gate.outputs.build == 'true' }}
     runs-on: ubuntu-latest
     outputs:
       release: ${{ steps.mode.outputs.release }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
 
       # Every merge into main produces the signed release (same permanent key every time), so a
       # phone can install each new version over the old one and the app can offer the update.
@@ -50,7 +81,7 @@ jobs:
         run: |
           release=false
           if [ "${{ inputs.release }}" = "true" ]; then release=true; fi
-          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
             if [ "$HAS_KEY" = "true" ]; then release=true; else echo "::warning::لا يوجد مفتاح التوقيع الدائم: تُبنى نسخة Debug لا تصلح للتحديث فوق القديمة"; fi
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
@@ -212,7 +243,7 @@ jobs:
 
   publish:
     name: Publish on the download page
-    needs: build-debug-apk
+    needs: [gate, build-debug-apk]
     if: ${{ needs.build-debug-apk.outputs.release == 'true' }}
     runs-on: ubuntu-latest
     permissions:
@@ -227,9 +258,11 @@ jobs:
         run: |
           set -euo pipefail
           v="1.0.${{ github.run_number }}"
-          gh release create "v$v" sama.apk --repo "${{ github.repository }}" --target "${{ github.sha }}" \
-            --title "سما $v" --latest \
-            --notes "نسخة سما $v. رابط التنزيل الدائم لآخر نسخة: https://github.com/${{ github.repository }}/releases/latest/download/sama.apk"
+          gh release create "v$v" sama.apk --repo "${{ github.repository }}" --target "${{ needs.gate.outputs.sha }}" \
+            --title "سما $v" --latest --generate-notes \
+            --notes "نسخة سما $v. رابط التنزيل الدائم لآخر نسخة: https://github.com/${{ github.repository }}/releases/latest/download/sama.apk
+
+          ما الجديد في هذه النسخة (التغييرات المدموجة منذ النسخة السابقة):"
           echo "### تنزيل: https://github.com/${{ github.repository }}/releases/latest/download/sama.apk" >> "$GITHUB_STEP_SUMMARY"
       # Installed apps ask our own database for the newest build (GitHub's API is rate-limited per IP).
       - name: Tell installed apps about this build

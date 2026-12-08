@@ -16,12 +16,15 @@
 
 الملف: `.github/workflows/android-apk.yml`.
 
-يعمل عند دفع تغييرات ذات صلة إلى:
-- `main`
-- `feat/update-6-global-platform-v3`
-- `feat/party-subledger-foundation`
+يعمل تلقائياً بعد **نجاح CI** على `main` فقط، ويبني الـ commit نفسه الذي نجح. إذا فشل CI لا تُنشر أي نسخة. ويُتخطى البناء إن لم يتغير شيء في `web/` منذ آخر نسخة منشورة.
+الموقع (`pages.yml`) يعمل بالطريقة نفسها.
 
 كما يمكن تشغيله يدوياً عبر **Actions → Android APK → Run workflow**.
+
+### الرجوع إلى نسخة سابقة
+إن ظهرت مشكلة في نسخة جديدة:
+1. **Actions → Android APK → Run workflow**: اختر `release = true` واكتب في `ref` رقم النسخة السليمة (مثل `v1.0.60`). تُبنى منها نسخة جديدة برقم أعلى، فيقبلها الهاتف تحديثاً.
+2. **Actions → Deploy Sama Business to GitHub Pages → Run workflow**: اكتب `ref` نفسه.
 
 يتطلب نجاح البناء إعداد هذه القيم في GitHub Actions Variables أو Secrets:
 - `NEXT_PUBLIC_SUPABASE_URL`

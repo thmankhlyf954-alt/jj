@@ -3,6 +3,11 @@ name: Deploy Sama Business to GitHub Pages
 on:
   # Manual deployment stays available for release control.
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "للرجوع إلى نسخة سابقة من الموقع: tag (مثل v1.0.60) أو commit. فارغ = آخر main"
+        type: string
+        default: ""
   # Publish only after the full CI (unit, type, build, pgTAP, isolation and concurrency probes)
   # has passed on main. A red CI never reaches users.
   workflow_run:
@@ -21,14 +26,14 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           # Deploy exactly the commit that passed CI.
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.event.workflow_run.head_sha || inputs.ref || github.sha }}
 
       - name: Setup Node
         uses: actions/setup-node@v4
