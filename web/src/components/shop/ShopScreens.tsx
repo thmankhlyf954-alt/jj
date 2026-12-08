@@ -164,7 +164,7 @@ export function TodayScreen({ ctx, notify, openReceipt, go, quick }: Base & { op
               <Money ctx={ctx} value={data.owedToMe} className="mt-1 block text-lg font-bold text-[#8a5a00]" />
             </button>
             <button onClick={() => go("debts")} className="tile px-4 py-3 text-start">
-              <div className="text-[13px] text-[var(--muted)]">{tr("عليّ للناس", "I owe")}</div>
+              <div className="text-[13px] text-[var(--muted)]">{tr("دين خاص بي", "My debts")}</div>
               <Money ctx={ctx} value={data.iOwe} className="mt-1 block text-lg font-bold text-[var(--pome)]" />
             </button>
           </div>
@@ -815,7 +815,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
     <div className="space-y-3 pt-4">
       <div className="seg">
         <button aria-pressed={side === "receivable"} onClick={() => { setSide("receivable"); setOpen(null); }}>{tr("الديون", "Debts")}</button>
-        <button aria-pressed={side === "payable"} onClick={() => { setSide("payable"); setOpen(null); }}>{tr("عليّ للناس", "I owe")}</button>
+        <button aria-pressed={side === "payable"} onClick={() => { setSide("payable"); setOpen(null); }}>{tr("دين خاص بي", "My debts")}</button>
       </div>
       <div className="flex items-baseline justify-between px-1">
         <span className="text-sm text-[var(--muted)]">{side === "receivable"

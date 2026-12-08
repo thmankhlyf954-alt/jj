@@ -427,7 +427,7 @@ function TodayPanel({ ctx, today, busy, onRefresh, profitToday, go }: {
               <Amount ctx={ctx} value={today.owedToMe} className="text-[16px] font-bold text-[var(--p-gold)]" />
             </button>
             <button type="button" onClick={() => go("debts")} className="rounded-2xl bg-[var(--p-surface-2)] px-3 py-2.5 text-start">
-              <div className="text-[12px] text-[var(--p-muted)]">{tr("عليّ للناس", "I owe")}</div>
+              <div className="text-[12px] text-[var(--p-muted)]">{tr("دين خاص بي", "My debts")}</div>
               <Amount ctx={ctx} value={today.iOwe} className="text-[16px] font-bold text-[var(--p-red)]" />
             </button>
             <div className="col-span-2 flex items-center gap-3 rounded-2xl bg-[var(--p-surface-2)] px-3 py-2.5">
