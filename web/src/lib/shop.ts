@@ -11,7 +11,11 @@ import { parseCashBook, type CashBook } from "./cash-book.ts";
 import { cartonLines } from "./pack.ts";
 import { sharedRead } from "./read-memo.ts";
 import { readCopyKey, withCopy } from "./offline-read.ts";
-import { flushOutbox, loadCache, cacheKey, makeOfflineExpense, makeOfflinePayment, makeOfflineTrade, outboxKey, pendingDebtChange, readOutbox, saveCache, writeOutbox, type OutboxItem, type OutboxTrade, type SendResult } from "./outbox.ts";
+import {
+  flushOutbox, loadCache, cacheKey, makeOfflineContact, makeOfflineExpense, makeOfflinePayment, makeOfflineTrade, outboxKey, pendingDebtChange,
+  readOutbox, saveCache, writeOutbox, idMapKey, readIdMap, writeIdMap, withRealIds, isLocalId, queuedContacts, queuedItems, newItemOf,
+  type OutboxContact, type OutboxItem, type OutboxTrade, type SendResult,
+} from "./outbox.ts";
 import { parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
 import { hasReturnable, parseReturnContext, previewReturn, selectAll, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
 
@@ -76,6 +80,8 @@ function fail(prefix: string, message?: string): never {
   throw new Error(message ? `${prefix}: ${message}` : prefix);
 }
 
+export const NEEDS_NET = "لا يوجد اتصال بالإنترنت. هذه العملية تحتاج الإنترنت: أعد المحاولة عند عودته.";
+
 /**
  * Runs a money operation with a key that stays the same across retries of the same request
  * (see op-key.ts); the server stores the key with a fingerprint and replays the first result.
@@ -85,6 +91,9 @@ async function keyed<T>(
   run: (key: string, date: string) => PromiseLike<{ data: T; error: { message: string } | null }>,
   failPrefix: string,
 ): Promise<{ data: T; reused: boolean }> {
+  // Known to be offline: nothing is sent and no key is reserved. Screens that can keep the
+  // operation on the device do so before calling; the others say plainly that it needs internet.
+  if (typeof navigator !== "undefined" && navigator.onLine === false) fail(failPrefix, NEEDS_NET);
   const slot = `${ctx.userId}:${scope}`;
   const { key, date, reused } = operationKey(slot, payload, prefix, todayISO());
   const lost = "انقطع الاتصال قبل وصول الرد. أعد المحاولة: لن تتكرر العملية.";
@@ -208,7 +217,64 @@ export async function createShop(sb: SupabaseClient, name: string, currency: str
 
 const PRODUCT_COLS = "id, sku, name, price_minor, cost_minor, track_stock, currency, category, unit, min_qty_milli";
 
+export const LOCAL_PENDING = "أُضيف دون إنترنت ولم يُرسل بعد";
+
+/** True for a failure that means "no connection", never for a refusal from the server. */
+function offlineFailure(e: unknown): boolean {
+  const m = e instanceof Error ? e.message : String(e ?? "");
+  return isNetworkError(m) || (typeof navigator !== "undefined" && navigator.onLine === false);
+}
+
+/**
+ * True when an operation failed only for want of a connection, before anything was recorded (or,
+ * for LOST_CONNECTION, when a queued copy takes over the same key): it can be kept on the device.
+ */
+export function canKeepOffline(e: unknown): boolean {
+  const m = e instanceof Error ? e.message : String(e ?? "");
+  return m.includes(LOST_CONNECTION) || m.includes(LOCAL_PENDING) || offlineFailure(e);
+}
+
+/** The lines and contact a failed recordTrade had already resolved (same fingerprint when queued). */
+export function resolvedTrade(e: unknown, lines: CartLine[], contactId: string | null): { lines: CartLine[]; contactId: string | null } {
+  const x = e as { resolvedLines?: CartLine[]; resolvedContact?: string | null } | null;
+  return x?.resolvedLines ? { lines: x.resolvedLines, contactId: x.resolvedContact ?? contactId } : { lines, contactId };
+}
+
+/** Items saved on the device plus new items waiting in the queue (so they can be sold again offline). */
+export function offlineProducts(ctx: Pick<ShopContext, "orgId" | "userId" | "currency">, saved?: ShopProduct[]): ShopProduct[] {
+  const list = saved ?? loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency));
+  const known = new Set(list.map((p) => p.name.trim().toLowerCase()));
+  const skus = new Set(list.map((p) => p.sku).filter(Boolean));
+  const extra = queuedItems(readOutbox(outboxKey(ctx.orgId, ctx.userId)), ctx.currency)
+    .filter((n) => (n.sku ? !skus.has(n.sku) : !known.has(n.name.toLowerCase())))
+    .map((n): ShopProduct => ({ id: n.id, sku: n.sku, name: n.name, price_minor: n.price_minor, cost_minor: n.cost_minor, track_stock: false, currency: ctx.currency, category: null, unit: "piece", min_qty_milli: null }));
+  return [...list, ...extra];
+}
+
+/** Names saved on the device plus names added offline and not sent yet. */
+export function offlineContacts(ctx: Pick<ShopContext, "orgId" | "userId" | "currency">, kind: "customer" | "supplier", saved?: ShopContact[]): ShopContact[] {
+  const list = saved ?? loadCache<ShopContact>(cacheKey(kind === "customer" ? "customers" : "suppliers", ctx.orgId, ctx.currency));
+  const ids = new Set(list.map((c) => c.id));
+  return [...list, ...queuedContacts(readOutbox(outboxKey(ctx.orgId, ctx.userId)), kind, ctx.currency).filter((c) => !ids.has(c.id))];
+}
+
 export async function listProducts(sb: SupabaseClient, ctx: ShopContext): Promise<ShopProduct[]> {
+  try {
+    const list = await listProductsOnline(sb, ctx);
+    saveCache(cacheKey("products", ctx.orgId, ctx.currency), list);
+    return list;
+  } catch (e) {
+    // No connection: the last saved list (and new items still queued), if this device has one.
+    if (offlineFailure(e) && hasCache(cacheKey("products", ctx.orgId, ctx.currency))) return offlineProducts(ctx);
+    throw e;
+  }
+}
+
+function hasCache(key: string): boolean {
+  try { return typeof localStorage !== "undefined" && localStorage.getItem(key) !== null; } catch { return false; }
+}
+
+async function listProductsOnline(sb: SupabaseClient, ctx: ShopContext): Promise<ShopProduct[]> {
   const query = (cols: string) => sb.from("v_products_safe").select(cols)
     .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).order("name");
   const missing = (e: { message: string; code?: string } | null, re: RegExp) => !!e && re.test(`${e.message} ${e.code ?? ""}`);
@@ -221,14 +287,70 @@ export async function listProducts(sb: SupabaseClient, ctx: ShopContext): Promis
 }
 
 export async function listContacts(sb: SupabaseClient, ctx: ShopContext, kind: "customer" | "supplier"): Promise<ShopContact[]> {
-  const { data, error } = await sb.from("v_contacts_safe").select("id, name, kind, phone, currency")
-    .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).in("kind", [kind, "both"]).order("name");
-  if (error) fail("تعذر تحميل الأسماء", error.message);
-  return (data ?? []) as ShopContact[];
+  const key = cacheKey(kind === "customer" ? "customers" : "suppliers", ctx.orgId, ctx.currency);
+  try {
+    const { data, error } = await sb.from("v_contacts_safe").select("id, name, kind, phone, currency")
+      .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).in("kind", [kind, "both"]).order("name");
+    if (error) fail("تعذر تحميل الأسماء", error.message);
+    const list = (data ?? []) as ShopContact[];
+    saveCache(key, list);
+    // Names added offline and not sent yet stay visible until the server has them.
+    return offlineContacts(ctx, kind, list);
+  } catch (e) {
+    if (offlineFailure(e)) return offlineContacts(ctx, kind);
+    throw e;
+  }
+}
+
+function contactPayload(ctx: ShopContext, name: string, kind: "customer" | "supplier", phone: string) {
+  return { org: ctx.orgId, name: name.trim(), kind, phone: phone.trim(), currency: ctx.currency, branch: ctx.branchId };
+}
+
+/**
+ * A new customer or supplier kept on the device; returns its local id, usable at once in a queued
+ * sale, purchase or payment. A lost online attempt for the same name is taken over (same key), so
+ * the server never gets the name twice.
+ */
+export function queueOfflineContact(ctx: ShopContext, name: string, kind: "customer" | "supplier", phone: string): string {
+  if (!name.trim()) fail("اكتب الاسم");
+  const box = outboxKey(ctx.orgId, ctx.userId);
+  // The same new name typed again offline is the same person, not a second one.
+  const same = readOutbox(box).find((s): s is OutboxContact => s.op === "contact" && s.kind === kind && s.status !== "failed" && s.name.trim().toLowerCase() === name.trim().toLowerCase());
+  if (same) return same.localId;
+  const item = makeOfflineContact({ orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, name, kind, phone, date: todayISO() });
+  return enqueue(ctx, adoptPending(ctx, `contact:${ctx.orgId}`, contactPayload(ctx, name, kind, phone), "shop-contact", item)).localId;
+}
+
+/**
+ * Adds a name online, or on the device when there is no connection (then a local id comes back).
+ * Use queueOfflineContact directly when the screen already knows it is offline.
+ */
+export async function addContactAnyway(sb: SupabaseClient, ctx: ShopContext, name: string, kind: "customer" | "supplier", phone: string): Promise<{ id: string; offline: boolean }> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return { id: queueOfflineContact(ctx, name, kind, phone), offline: true };
+  try { return { id: await addContact(sb, ctx, name, kind, phone), offline: false }; }
+  catch (e) {
+    // A lost reply is safe to keep too: the queued name takes over the same key (adoptPending).
+    if (canKeepOffline(e)) return { id: queueOfflineContact(ctx, name, kind, phone), offline: true };
+    throw e;
+  }
+}
+
+/**
+ * The server id for a name added offline: sends what is queued first when needed. Throws when the
+ * name is still only on this device (no connection), so an online call never gets a local id.
+ */
+export async function resolveContactId(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | "userId">, id: string | null): Promise<string | null> {
+  if (!id || !isLocalId(id)) return id;
+  const known = readIdMap(idMapKey(ctx.orgId, ctx.userId)).get(id);
+  if (known) return known;
+  await syncOutbox(sb, ctx);
+  const now = readIdMap(idMapKey(ctx.orgId, ctx.userId)).get(id);
+  if (now) return now;
+  fail(`هذا الاسم ${LOCAL_PENDING}`, "انتظر حتى يُرسل ثم أعد المحاولة");
 }
 
 export async function addContact(sb: SupabaseClient, ctx: ShopContext, name: string, kind: "customer" | "supplier", phone: string): Promise<string> {
-  const payload = { org: ctx.orgId, name: name.trim(), kind, phone: phone.trim(), currency: ctx.currency, branch: ctx.branchId };
+  const payload = contactPayload(ctx, name, kind, phone);
   const { data } = await keyed(ctx, `contact:${ctx.orgId}`, payload, "shop-contact", (key) => sb.rpc("create_contact", {
     p_org: ctx.orgId, p_name: name.trim(), p_kind: kind, p_currency: ctx.currency,
     p_phone: phone.trim() || null, p_email: null, p_credit_limit_minor: "0", p_notes: null,
@@ -248,6 +370,9 @@ export async function recordTrade(
   sb: SupabaseClient, ctx: ShopContext, kind: "sales" | "purchase",
   lines: CartLine[], paidMinor: bigint, contactId: string | null,
 ): Promise<{ invoiceId: string; number: string; replayed: boolean }> {
+  // An item that exists only in this device's queue is a new item here too (saved by name or code).
+  lines = lines.map((l) => { const n = newItemOf(l.productId); return n ? { ...l, productId: null, barcode: l.barcode ?? n.barcode } : l; });
+  contactId = await resolveContactId(sb, ctx, contactId);
   // A line with a quantity but no name is refused below, never dropped: the total on screen
   // includes it, so leaving it out would record less than the shopkeeper saw.
   const active = lines.filter((l) => l.qtyMilli > 0n);
@@ -292,12 +417,20 @@ export async function recordTrade(
 
   // One atomic server call: numbered on the server, posted in the same transaction, and
   // replayed (not duplicated) when retried with the same key after a lost response.
-  const wire = tradeWire(resolved).map(({ name: _n, ...w }) => w);
+  const wire = tradeWire(resolved).map(({ name: _n, barcode: _b, ...w }) => w);
   const { payload, cashbox } = tradePayload(ctx, kind, contactId, wire, paidMinor);
-  const { data } = await keyed(ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => sb.rpc("record_shop_trade", {
-    p_org: ctx.orgId, p_branch: ctx.branchId, p_kind: kind, p_contact: contactId, p_currency: ctx.currency,
-    p_lines: wire, p_paid_minor: paidMinor.toString(), p_cashbox: cashbox, p_key: key, p_issue_date: date,
-  }), "لم تُسجَّل العملية");
+  let data: unknown;
+  try {
+    ({ data } = await keyed(ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => sb.rpc("record_shop_trade", {
+      p_org: ctx.orgId, p_branch: ctx.branchId, p_kind: kind, p_contact: contactId, p_currency: ctx.currency,
+      p_lines: wire, p_paid_minor: paidMinor.toString(), p_cashbox: cashbox, p_key: key, p_issue_date: date,
+    }), "لم تُسجَّل العملية"));
+  } catch (e) {
+    // The lines now carry the saved items' ids and the real contact, so a queued copy of this
+    // trade has the same fingerprint and takes over the lost attempt's key (never a duplicate).
+    if (e instanceof Error) Object.assign(e, { resolvedLines: resolved.map(({ productId, line }) => ({ ...line, productId })), resolvedContact: contactId });
+    throw e;
+  }
   const r = data as { invoice_id?: string; number?: string; replayed?: boolean } | null;
   if (!r?.invoice_id || !r.number) fail("لم تُسجَّل العملية");
   return { invoiceId: r.invoice_id, number: r.number, replayed: r.replayed === true };
@@ -310,14 +443,17 @@ export const LOST_CONNECTION = "انقطع الاتصال قبل وصول الر
 // operation whose online attempt was lost in transit carries the same fingerprint, key and date:
 // if that attempt did reach the server, sending the queued copy replays it instead of doubling it.
 
-type WireLine = { product_id: string; qty_milli: string; unit_minor: string; name: string };
+type WireLine = { product_id: string; qty_milli: string; unit_minor: string; name: string; barcode?: string | null };
 
 /** Cartons become pieces at an exact piece price, so stock and cost stay per piece. */
 function tradeWire(resolved: Array<{ productId: string; line: CartLine }>): WireLine[] {
   return resolved.flatMap(({ productId, line }) => (line.pack
     ? cartonLines(line.qtyMilli, line.pack, line.unitMinor)
     : [{ qtyMilli: line.qtyMilli, unitMinor: line.unitMinor }]
-  ).map((p) => ({ product_id: productId, qty_milli: p.qtyMilli.toString(), unit_minor: p.unitMinor.toString(), name: line.name })));
+  ).map((p) => ({
+    product_id: productId, qty_milli: p.qtyMilli.toString(), unit_minor: p.unitMinor.toString(), name: line.name,
+    ...(productId ? {} : { barcode: line.barcode ?? null }),
+  })));
 }
 
 function tradePayload(ctx: ShopContext, kind: "sales" | "purchase", contactId: string | null, wire: Array<Omit<WireLine, "name">>, paidMinor: bigint) {
@@ -351,16 +487,19 @@ function enqueue<T extends OutboxItem>(ctx: ShopContext, item: T): T {
 
 /** Puts a sale or purchase of saved items in the device queue. */
 export function queueOfflineTrade(ctx: ShopContext, kind: "sales" | "purchase", lines: CartLine[], paidMinor: bigint, contactId: string | null): OutboxTrade {
-  const active = lines.filter((l) => l.qtyMilli > 0n);
-  if (active.some((l) => !l.productId)) fail("دون إنترنت يمكن استعمال الأصناف المحفوظة فقط. الصنف الجديد يحتاج اتصالاً.");
-  if (active.some((l) => l.pack && kind !== "purchase")) fail("الشراء بالكرتونة لصنف محفوظ فقط");
-  const wire = tradeWire(active.map((l) => ({ productId: l.productId!, line: l })));
+  const active = lines.filter((l) => l.qtyMilli > 0n)
+    .map((l) => { const n = newItemOf(l.productId); return n ? { ...l, productId: null, barcode: l.barcode ?? n.barcode } : l; });
+  if (active.some((l) => !l.productId && !l.name.trim())) fail("اكتب اسم كل صنف جديد");
+  if (active.some((l) => l.pack && (kind !== "purchase" || !l.productId))) fail("الشراء بالكرتونة لصنف محفوظ فقط");
+  const wire = tradeWire(active.map((l) => ({ productId: l.productId ?? "", line: l })));
   const trade = makeOfflineTrade({
     kind, orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, cashboxId: ctx.cashboxId, contactId,
-    lines: wire.map((w) => ({ productId: w.product_id, name: w.name, qtyMilli: BigInt(w.qty_milli), unitMinor: BigInt(w.unit_minor) })),
+    lines: wire.map((w) => ({ productId: w.product_id || null, name: w.name, qtyMilli: BigInt(w.qty_milli), unitMinor: BigInt(w.unit_minor), barcode: w.barcode })),
     paidMinor, totalMinor: cartTotal(active), date: todayISO(),
   });
-  const { payload } = tradePayload(ctx, kind, contactId, wire.map(({ name: _n, ...w }) => w), paidMinor);
+  // Only a trade of saved items and a known person can be the copy of a lost online attempt.
+  if (wire.some((w) => !w.product_id) || isLocalId(contactId)) return enqueue(ctx, trade);
+  const { payload } = tradePayload(ctx, kind, contactId, wire.map(({ name: _n, barcode: _b, ...w }) => w), paidMinor);
   return enqueue(ctx, adoptPending(ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", trade));
 }
 
@@ -387,18 +526,48 @@ export function queueOfflinePayment(ctx: ShopContext, b: Balance, amountMinor: b
     // b.amount already includes what is queued when it comes from offlineBalances().
     availableMinor: b.amount, date: todayISO(),
   });
+  if (isLocalId(b.contactId)) return enqueue(ctx, item);
   return enqueue(ctx, adoptPending(ctx, `pay:${ctx.orgId}:${b.contactId}`, paymentPayload(ctx, b, amountMinor), "shop-pay", item));
 }
 
-/** Sends one queued operation with its own key and date; tells a network failure from a refusal. */
-export async function sendOffline(sb: SupabaseClient, s: OutboxItem): Promise<SendResult> {
+/**
+ * Sends one queued operation with its own key and date; tells a network failure from a refusal.
+ * `ids` maps names added offline to their server ids; a sent name is added to it.
+ */
+export async function sendOffline(sb: SupabaseClient, s: OutboxItem, ids: Map<string, string> = new Map()): Promise<SendResult> {
   try {
     let res: { data: unknown; error: { message: string } | null };
-    if (s.op === "trade") {
+    const contact = (id: string | null): string | null | undefined => (id && isLocalId(id) ? ids.get(id) : id);
+    if ((s.op === "trade" || s.op === "payment") && contact(s.contactId) === undefined) {
+      return { ok: false, network: false, message: "الاسم الجديد لم يُحفظ بعد على الخادم: أعد إرسال إضافة الاسم أولاً" };
+    }
+    if (s.op === "contact") {
+      res = await sb.rpc("create_contact", {
+        p_org: s.orgId, p_name: s.name.trim(), p_kind: s.kind, p_currency: s.currency,
+        p_phone: s.phone.trim() || null, p_email: null, p_credit_limit_minor: "0", p_notes: null,
+        p_opening_balance_minor: "0", p_opening_side: s.kind === "customer" ? "receivable" : "payable",
+        p_opening_due_date: null, p_branch: s.branchId || null, p_key: s.key,
+      });
+      if (!res.error && typeof res.data === "string" && res.data) { ids.set(s.localId, res.data); return { ok: true }; }
+    } else if (s.op === "trade") {
+      // New items are saved first by barcode or name: the same answer every time, so a resend is safe.
+      const lines: Array<{ product_id: string; qty_milli: string; unit_minor: string }> = [];
+      for (const l of s.lines) {
+        let pid = l.product_id;
+        if (!pid) {
+          const price = s.kind === "sales" ? l.unit_minor : "0", cost = s.kind === "purchase" ? l.unit_minor : "0";
+          const r = l.barcode
+            ? await sb.rpc("upsert_barcode_product", { p_org: s.orgId, p_sku: l.barcode, p_name: l.name.trim(), p_currency: s.currency, p_price_minor: price, p_cost_minor: cost, p_track_stock: s.kind === "purchase" })
+            : await sb.rpc("upsert_quick_product", { p_org: s.orgId, p_name: l.name.trim(), p_currency: s.currency, p_price_minor: price, p_cost_minor: cost, p_track_stock: s.kind === "purchase" });
+          if (r.error) return { ok: false, network: isNetworkError(r.error.message), message: localizeErrorText(r.error.message) };
+          pid = (r.data as { id?: string } | null)?.id ?? "";
+          if (!pid) return { ok: false, network: false, message: `تعذر حفظ الصنف «${l.name.trim()}»` };
+        }
+        lines.push({ product_id: pid, qty_milli: l.qty_milli, unit_minor: l.unit_minor });
+      }
       res = await sb.rpc("record_shop_trade", {
-        p_org: s.orgId, p_branch: s.branchId, p_kind: s.kind, p_contact: s.contactId, p_currency: s.currency,
-        p_lines: s.lines.map(({ product_id, qty_milli, unit_minor }) => ({ product_id, qty_milli, unit_minor })),
-        p_paid_minor: s.paidMinor, p_cashbox: s.cashboxId, p_key: s.key, p_issue_date: s.date,
+        p_org: s.orgId, p_branch: s.branchId, p_kind: s.kind, p_contact: contact(s.contactId) ?? null, p_currency: s.currency,
+        p_lines: lines, p_paid_minor: s.paidMinor, p_cashbox: s.cashboxId, p_key: s.key, p_issue_date: s.date,
       });
     } else if (s.op === "expense") {
       res = await sb.rpc("post_smart_expense", {
@@ -407,7 +576,7 @@ export async function sendOffline(sb: SupabaseClient, s: OutboxItem): Promise<Se
       });
     } else {
       res = await sb.rpc("post_contact_payment", {
-        p_contact: s.contactId, p_side: s.side, p_branch: s.branchId, p_cashbox: s.cashboxId,
+        p_contact: contact(s.contactId), p_side: s.side, p_branch: s.branchId, p_cashbox: s.cashboxId,
         p_currency: s.currency, p_amount_minor: s.amountMinor, p_date: s.date, p_key: s.key,
       });
     }
@@ -430,9 +599,24 @@ export function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | 
   if (syncing) return syncing;
   syncing = (async () => {
     const box = outboxKey(ctx.orgId, ctx.userId);
+    const idsKey = idMapKey(ctx.orgId, ctx.userId);
     const items = readOutbox(box);
     if (!items.some((s) => s.status === "pending")) return { sent: 0, failed: 0, pending: 0 };
-    const r = await flushOutbox(items, (s) => sendOffline(sb, s));
+    const ids = readIdMap(idsKey);
+    const sentContacts: OutboxContact[] = [];
+    const r = await flushOutbox(items, async (s) => {
+      const res = await sendOffline(sb, s, ids);
+      // Saved at once: a later operation (even after a crash) needs the real id of this name.
+      if (res.ok && s.op === "contact") { writeIdMap(idsKey, ids); sentContacts.push(s); }
+      return res;
+    });
+    // A name that reached the server joins the saved list under its real id, so it is found offline.
+    for (const c of sentContacts) {
+      const key = cacheKey(c.kind === "customer" ? "customers" : "suppliers", c.orgId, c.currency);
+      const list = loadCache<ShopContact>(key);
+      const id = ids.get(c.localId);
+      if (id && !list.some((x) => x.id === id)) saveCache(key, [...list, { id, name: c.name, kind: c.kind, phone: c.phone || null, currency: c.currency }]);
+    }
     // Re-read before writing: an operation queued meanwhile must not be lost, one deleted
     // meanwhile by the user must not come back, and one the user retried meanwhile keeps the retry.
     const now = readOutbox(box);
@@ -451,13 +635,30 @@ export function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | 
 
 /** Debts from the last saved copy, corrected by what is still queued on this device. */
 export function offlineBalances(ctx: Pick<ShopContext, "orgId" | "userId" | "currency">, saved: Balance[]): Balance[] {
-  const queued = readOutbox(outboxKey(ctx.orgId, ctx.userId));
-  return applyQueued(saved, queued);
+  return applyQueued(saved, queuedNow(ctx));
 }
 
-/** Pure: applies queued credit trades and payments to balances (names unknown to the copy are skipped). */
+/**
+ * Pure: applies queued credit trades and payments to balances. A name added offline (still in the
+ * queue) gets its own row; other names unknown to the copy are skipped.
+ */
 export function applyQueued(saved: Balance[], queued: OutboxItem[]): Balance[] {
-  return saved
+  const rows = [...saved];
+  for (const s of queued) {
+    if (s.op !== "contact" || s.status === "failed") continue;
+    const side = s.kind === "customer" ? "receivable" : "payable";
+    if (!rows.some((b) => b.contactId === s.localId && b.side === side)) rows.push({ contactId: s.localId, name: s.name, phone: s.phone || null, side, amount: 0n });
+  }
+  // A person can owe on both sides (customer and supplier): each side is its own row.
+  for (const s of queued) {
+    if (s.status === "failed" || !(s.op === "trade" || s.op === "payment") || !s.contactId) continue;
+    const side = s.op === "trade" ? (s.kind === "sales" ? "receivable" : "payable") : s.side;
+    if (!rows.some((b) => b.contactId === s.contactId && b.side === side)) {
+      const known = rows.find((b) => b.contactId === s.contactId);
+      if (known) rows.push({ ...known, side, amount: 0n });
+    }
+  }
+  return rows
     .map((b) => ({ ...b, amount: b.amount + pendingDebtChange(queued, b.contactId, b.side) }))
     .filter((b) => b.amount > 0n);
 }
@@ -494,6 +695,25 @@ export async function recordExpense(sb: SupabaseClient, ctx: ShopContext, amount
 }
 
 export async function listBalances(sb: SupabaseClient, ctx: ShopContext): Promise<Balance[]> {
+  try {
+    const rows = await listBalancesOnline(sb, ctx);
+    saveBalancesCopy(ctx, rows);
+    return rows;
+  } catch (e) {
+    // No connection: the saved debts corrected by what is queued on this device.
+    const saved = offlineFailure(e) ? loadBalancesCopy(ctx) : null;
+    if (saved) return offlineBalances(ctx, saved).sort((a, b) => (a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : 0));
+    throw e;
+  }
+}
+
+/** What is still queued on this device, with names already sent shown under their real ids. */
+export function queuedNow(ctx: Pick<ShopContext, "orgId" | "userId">): OutboxItem[] {
+  return withRealIds(readOutbox(outboxKey(ctx.orgId, ctx.userId)), readIdMap(idMapKey(ctx.orgId, ctx.userId)));
+}
+
+/** The debts as the server has them now (throws without a connection; nothing queued is added). */
+export async function listBalancesOnline(sb: SupabaseClient, ctx: ShopContext): Promise<Balance[]> {
   const { data, error } = await sb.from("v_contact_balances").select("contact_id, name, phone, account_side, currency, balance_minor")
     .eq("org_id", ctx.orgId).eq("currency", ctx.currency).not("account_side", "is", null);
   if (error) fail("تعذر تحميل الديون", error.message);
@@ -506,6 +726,8 @@ export async function listBalances(sb: SupabaseClient, ctx: ShopContext): Promis
 
 export async function settleBalance(sb: SupabaseClient, ctx: ShopContext, b: Balance, amountMinor: bigint): Promise<{ replayed: boolean }> {
   if (amountMinor <= 0n) fail("اكتب المبلغ");
+  const real = await resolveContactId(sb, ctx, b.contactId);
+  if (real !== b.contactId) b = { ...b, contactId: real! };
   if (amountMinor > b.amount) fail("المبلغ أكبر من الدين");
   if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
   const payload = paymentPayload(ctx, b, amountMinor);

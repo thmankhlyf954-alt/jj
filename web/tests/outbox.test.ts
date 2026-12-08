@@ -13,8 +13,10 @@ test("an offline sale keeps a permanent key and exact text amounts", () => {
   assert.equal(s.status, "pending");
 });
 
-test("refuses what needs the server", () => {
-  assert.throws(() => makeOfflineSale({ ...base, lines: [{ ...line, productId: null }], paidMinor: 1000n, totalMinor: 1000n }), /الأصناف المحفوظة/);
+test("refuses what cannot be recorded later; a named new item is kept to be saved on sending", () => {
+  assert.throws(() => makeOfflineSale({ ...base, lines: [{ ...line, productId: null, name: " " }], paidMinor: 1000n, totalMinor: 1000n }), /اسم كل صنف/);
+  const n = makeOfflineSale({ ...base, lines: [{ ...line, productId: null, name: " شاي ", barcode: "6281000000001" }], paidMinor: 1000n, totalMinor: 1000n });
+  assert.deepEqual(n.lines[0], { product_id: "", qty_milli: line.qtyMilli.toString(), unit_minor: line.unitMinor.toString(), name: "شاي", barcode: "6281000000001" });
   assert.throws(() => makeOfflineSale({ ...base, lines: [line], paidMinor: 0n, totalMinor: 1000n }), /الزبون/);
   assert.throws(() => makeOfflineSale({ ...base, cashboxId: null, lines: [line], paidMinor: 1000n, totalMinor: 1000n }), /صندوق/);
   assert.equal(makeOfflineSale({ ...base, contactId: "c", cashboxId: "cb", lines: [line], paidMinor: 0n, totalMinor: 1000n }).cashboxId, null);

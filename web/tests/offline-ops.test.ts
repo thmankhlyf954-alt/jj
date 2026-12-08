@@ -192,3 +192,104 @@ test("sync: a retry tapped while a sync runs is not undone", async () => {
   await run;
   assert.equal(readOutbox(box).find((s) => s.key === failed.key)?.status, "pending");
 });
+
+/* ---------- new names and new items without a connection ---------- */
+const C1 = "22222222-2222-2222-2222-222222222222";
+const P9 = "99999999-9999-9999-9999-999999999999";
+
+test("offline: a new customer and a new item in a credit sale are sent in order with their real ids", async () => {
+  const who = shop.queueOfflineContact(ctx, " أبو علي ", "customer", "0999");
+  assert.ok(outbox.isLocalId(who));
+  assert.equal(shop.queueOfflineContact(ctx, "ابو علي".replace("ا", "أ"), "customer", ""), who, "the same new name is the same person");
+  queueOfflineTrade(ctx, "sales", [{ productId: null, name: "شاي أخضر", qtyMilli: 2000n, unitMinor: 500n }], 0n, who);
+  // The debt of the new customer shows offline under the local id.
+  const rows = applyQueued([], readOutbox(box));
+  assert.deepEqual(rows.map((r) => [r.contactId, r.side, r.amount]), [[who, "receivable", 1000n]]);
+  // The new item can be picked again offline.
+  assert.deepEqual(shop.offlineProducts(ctx).map((p) => p.name), ["شاي أخضر"]);
+
+  const { sb, calls } = fakeSb((c) => {
+    if (c.fn === "create_contact") return { data: C1 };
+    if (c.fn === "upsert_quick_product") return { data: { id: P9 } };
+    if (c.fn === "record_shop_trade") return { data: { invoice_id: "i1", number: "S-1" } };
+    return { error: { message: "unexpected" } };
+  });
+  const r = await syncOutbox(sb, ctx);
+  assert.deepEqual(r, { sent: 2, failed: 0, pending: 0 });
+  assert.deepEqual(calls.map((c) => c.fn), ["create_contact", "upsert_quick_product", "record_shop_trade"]);
+  assert.equal(calls[0].args.p_name, "أبو علي");
+  assert.match(String(calls[0].args.p_key), /^offline-contact-/);
+  assert.equal(calls[1].args.p_price_minor, "500");
+  assert.equal(calls[2].args.p_contact, C1);
+  assert.deepEqual(calls[2].args.p_lines, [{ product_id: P9, qty_milli: "2000", unit_minor: "500" }]);
+  // The name joins the saved list under its real id; a payment queued with the old local id still goes to it.
+  assert.deepEqual(shop.offlineContacts(ctx, "customer").map((c) => c.id), [C1]);
+  queueOfflinePayment(ctx, { contactId: who, name: "أبو علي", phone: null, side: "receivable", amount: 1000n }, 400n);
+  const { sb: sb2, calls: c2 } = fakeSb(() => ({ data: "tx1" }));
+  await syncOutbox(sb2, ctx);
+  assert.equal(c2[0].fn, "post_contact_payment");
+  assert.equal(c2[0].args.p_contact, C1);
+});
+
+test("offline: resending after a cut never creates the name twice and keeps the trade key", async () => {
+  const who = shop.queueOfflineContact(ctx, "سامر", "supplier", "");
+  queueOfflineTrade(ctx, "purchase", [{ productId: null, name: "سكر", qtyMilli: 1000n, unitMinor: 900n, barcode: "6281000000002" }], 0n, who);
+  let cut = true;
+  const { sb, calls } = fakeSb((c) => {
+    if (c.fn === "create_contact") return { data: C1 };
+    if (c.fn === "upsert_barcode_product") return { data: { id: P9 } };
+    if (c.fn === "record_shop_trade") return cut ? "throw" : { data: { invoice_id: "i1", number: "P-1" } };
+    return { error: { message: "unexpected" } };
+  });
+  assert.deepEqual(await syncOutbox(sb, ctx), { sent: 1, failed: 0, pending: 1 });
+  cut = false;
+  assert.deepEqual(await syncOutbox(sb, ctx), { sent: 1, failed: 0, pending: 0 });
+  assert.equal(calls.filter((c) => c.fn === "create_contact").length, 1, "the name is sent once");
+  const trades = calls.filter((c) => c.fn === "record_shop_trade");
+  assert.equal(trades.length, 2);
+  assert.equal(trades[0].args.p_key, trades[1].args.p_key, "same key: the server replays, never doubles");
+  assert.equal(calls.find((c) => c.fn === "upsert_barcode_product")?.args.p_sku, "6281000000002");
+  assert.equal(calls.find((c) => c.fn === "upsert_barcode_product")?.args.p_cost_minor, "900");
+});
+
+test("offline: a refused new name fails its trade with a clear reason, not a wrong person", async () => {
+  const who = shop.queueOfflineContact(ctx, "x", "customer", "");
+  queueOfflineTrade(ctx, "sales", [{ productId: P1, name: "A", qtyMilli: 1000n, unitMinor: 500n }], 0n, who);
+  const { sb, calls } = fakeSb((c) => (c.fn === "create_contact" ? { error: { message: "forbidden" } } : { data: { invoice_id: "i" } }));
+  const r = await syncOutbox(sb, ctx);
+  assert.equal(r.failed, 2);
+  assert.ok(!calls.some((c) => c.fn === "record_shop_trade"), "the sale never goes out without its customer");
+  assert.match(readOutbox(box).find((s) => s.op === "trade")?.error ?? "", /الاسم الجديد/);
+});
+
+test("a lost reply after new items were saved: the queued copy takes over the same key", async () => {
+  let n = 0;
+  const { sb, calls } = fakeSb((c) => {
+    if (c.fn === "upsert_quick_product") return { data: { id: P9 } };
+    if (c.fn === "record_shop_trade") { n++; return "throw"; }
+    return { error: { message: "unexpected" } };
+  });
+  const cart = [{ productId: null, name: "قهوة", qtyMilli: 1000n, unitMinor: 700n }];
+  let err: unknown;
+  try { await recordTrade(sb, ctx, "sales", cart, 700n, null); } catch (e) { err = e; }
+  assert.equal(n, 1);
+  assert.ok(shop.canKeepOffline(err));
+  const r = shop.resolvedTrade(err, cart, null);
+  assert.equal(r.lines[0].productId, P9);
+  const q = queueOfflineTrade(ctx, "sales", r.lines, 700n, r.contactId);
+  const lostKey = calls.find((c) => c.fn === "record_shop_trade")?.args.p_key;
+  assert.equal(q.key, lostKey, "same key as the lost attempt");
+});
+
+test("lists open offline from the saved copy plus what is queued", async () => {
+  const down = { from: () => { throw new TypeError("Failed to fetch"); }, rpc: async () => { throw new TypeError("Failed to fetch"); } } as never;
+  await assert.rejects(shop.listProducts(down, ctx), /fetch/i, "never saved: the screen says so");
+  outbox.saveCache(outbox.cacheKey("products", ctx.orgId, ctx.currency), [{ id: P1, sku: "1", name: "A", price_minor: "500", cost_minor: "0", track_stock: false, currency: "SYP", category: null, unit: "piece", min_qty_milli: null }]);
+  queueOfflineTrade(ctx, "sales", [{ productId: null, name: "B", qtyMilli: 1000n, unitMinor: 300n }], 300n, null);
+  assert.deepEqual((await shop.listProducts(down, ctx)).map((p) => p.name), ["A", "B"]);
+  shop.saveBalancesCopy(ctx, [{ contactId: C1, name: "ع", phone: null, side: "receivable", amount: 1000n }]);
+  queueOfflinePayment(ctx, { contactId: C1, name: "ع", phone: null, side: "receivable", amount: 1000n }, 250n);
+  assert.deepEqual((await shop.listBalances(down, ctx)).map((b) => b.amount), [750n]);
+  const who = shop.queueOfflineContact(ctx, "جديد", "customer", "");
+  assert.deepEqual((await shop.listContacts(down, ctx, "customer")).map((c) => c.id), [who]);
+});

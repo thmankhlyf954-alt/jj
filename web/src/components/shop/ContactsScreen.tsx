@@ -7,7 +7,7 @@ import { supabase } from "@/lib/supabase";
 import { formatMinor } from "@/lib/money";
 import { openExternal } from "@/lib/native-share";
 import { dialCodeFor, normalizePhone, whatsappLink } from "@/lib/share";
-import { addContact, listBalances, listContacts, type ShopContact, type ShopContext } from "@/lib/shop";
+import { addContactAnyway, listBalances, listContacts, type ShopContact, type ShopContext } from "@/lib/shop";
 import { useTr, type Tr } from "@/components/premium/i18n";
 import { Sheet, type Notify } from "./ShopScreens";
 import { StatementSheet, type StatementContact } from "./StatementSheet";
@@ -163,8 +163,10 @@ export function ContactsScreen({ ctx, notify, onDone }: { ctx: ShopContext; noti
     if (!name.trim()) { notify("err", tr("اكتب الاسم", "Enter a name")); return; }
     setBusy(true);
     try {
-      await addContact(supabase, ctx, name, kind, phone);
-      notify("ok", side === "customers" ? tr(`أُضيف العميل ${name.trim()}`, `Customer ${name.trim()} added`) : tr(`أُضيف المورد ${name.trim()}`, `Supplier ${name.trim()} added`));
+      const got = await addContactAnyway(supabase, ctx, name, kind, phone);
+      notify("ok", got.offline
+        ? tr(`حُفظ ${name.trim()} على الجهاز وسيُرسل عند عودة الإنترنت`, `${name.trim()} saved on this device; it will be sent when the internet is back`)
+        : side === "customers" ? tr(`أُضيف العميل ${name.trim()}`, `Customer ${name.trim()} added`) : tr(`أُضيف المورد ${name.trim()}`, `Supplier ${name.trim()} added`));
       setAdding(false); setName(""); setPhone("");
       void loadContacts();
       onDone();

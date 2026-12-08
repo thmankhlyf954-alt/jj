@@ -103,7 +103,7 @@ const StatementSheet = lazyScreen(() => loadStatement().then((m) => m.StatementS
 function warmUp() {
   const go = () => { for (const f of [loadInventory, loadContacts, loadStatement, loadPro]) void f().catch(() => undefined); };
   const w = window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void };
-  if (w.requestIdleCallback) w.requestIdleCallback(go, { timeout: 8000 }); else window.setTimeout(go, 4000);
+  if (w.requestIdleCallback) w.requestIdleCallback(go, { timeout: 3000 }); else window.setTimeout(go, 1500);
 }
 
 // CTX_KEY lives in fast-start.ts with the other device copies (all cleared on sign-out).
