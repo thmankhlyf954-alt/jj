@@ -1211,13 +1211,16 @@ export async function loadCashShift(sb: SupabaseClient, ctx: ShopContext): Promi
  */
 export async function recordCashCount(
   sb: SupabaseClient, ctx: ShopContext, countedMinor: bigint, note: string,
+  /** The difference is the owner's own money (put in or taken out), not a sales over/short. */
+  owner = false,
 ): Promise<{ expected: bigint; counted: bigint; difference: bigint; replayed: boolean }> {
   if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
   if (countedMinor < 0n) fail("المبلغ المعدود لا يكون سالباً");
   const why = note.trim().slice(0, 300);
-  const payload = { org: ctx.orgId, cashbox: ctx.cashboxId, counted: countedMinor, why };
+  const payload = { org: ctx.orgId, cashbox: ctx.cashboxId, counted: countedMinor, why, owner };
   const { data } = await keyed(ctx, `till:${ctx.orgId}:${ctx.cashboxId}`, payload, "shop-till", (key) => sb.rpc("record_cash_count", {
     p_org: ctx.orgId, p_cashbox: ctx.cashboxId, p_counted_minor: countedMinor.toString(), p_key: key, p_note: why || null,
+    ...(owner ? { p_owner: true } : {}),
   }), "لم يُسجَّل إغلاق الصندوق");
   const r = data as { expected_minor?: string; counted_minor?: string; difference_minor?: string; replayed?: boolean } | null;
   if (!r?.expected_minor || r.counted_minor === undefined || r.difference_minor === undefined) fail("لم يُسجَّل إغلاق الصندوق");

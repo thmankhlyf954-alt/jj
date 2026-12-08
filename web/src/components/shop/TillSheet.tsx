@@ -47,9 +47,11 @@ export function TillSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; 
 
   const dual = useDual(ctx);
   const m = (v: bigint) => dualText(ctx, dual, v);
-  // A box that has never had a movement starts at zero (no opening balance, the owner's choice):
-  // nothing to count yet, so the sheet says so instead of booking cash as a gain.
-  const isNewBox = !!shift && !shift.since && shift.expected === 0n && shift.groups.length === 0;
+  // A difference can be the owner's own money (put in, or taken for himself) rather than a sales
+  // over/short: then it goes to the owner's account and is not profit or loss. Owner/admin only.
+  // A new or below-zero box is where the owner's money usually comes in, so that is the default.
+  const canOwner = ctx.role === "owner" || ctx.role === "admin";
+  const [ownerPick, setOwnerPick] = useState<boolean | null>(null);
   const denoms = denominationsFor(ctx.currency);
   const counted = useMemo<bigint | null>(() => {
     if (byNotes) return sumNotes(notes, ctx.decimals);
@@ -57,17 +59,20 @@ export function TillSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; 
     try { const v = parseMinor(amount, ctx.decimals); return v >= 0n ? v : null; } catch { return null; }
   }, [byNotes, notes, amount, ctx.decimals]);
   const verdict = shift && counted !== null ? countVerdict(shift.expected, counted) : null;
+  const owner = canOwner && !!verdict && verdict.kind !== "exact" && (ownerPick ?? (!!shift && shift.expected <= 0n));
   const totals = shift ? shiftTotals(shift) : null;
 
   const submit = async () => {
     if (!shift || counted === null || busy) return;
     setBusy(true);
     try {
-      const r = await recordCashCount(supabase, ctx, counted, note);
+      const r = await recordCashCount(supabase, ctx, counted, note, owner);
       setDone({ counted: r.counted, difference: r.difference, replayed: r.replayed });
       setShift({ ...shift, expected: r.expected });
       notify("ok", r.replayed ? tr("هذا الإغلاق مسجّل من قبل، لم يتكرر.", "This count was already recorded; nothing was repeated.")
         : r.difference === 0n ? tr("أُغلق الصندوق: مطابق", "Till closed: it matches")
+        : owner ? (r.difference > 0n ? tr(`سُجّل ${m(r.difference)} من مالك الخاص، وليس ربحاً`, `${m(r.difference)} recorded as your own money, not profit`)
+          : tr(`سُجّل ${m(-r.difference)} سحباً لك، وليس خسارة`, `${m(-r.difference)} recorded as taken by you, not a loss`))
         : r.difference < 0n ? tr(`أُغلق الصندوق بعجز ${m(-r.difference)}`, `Till closed with a shortage of ${m(-r.difference)}`)
         : tr(`أُغلق الصندوق بزيادة ${m(r.difference)}`, `Till closed with an overage of ${m(r.difference)}`));
       onDone();
@@ -88,16 +93,6 @@ export function TillSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; 
         </div>
       ) : !shift ? (
         <div className="tile px-6 py-8 text-center"><p className="font-semibold">{tr("تعذر تحميل ملخص الوردية", "Couldn't load the shift")}</p></div>
-      ) : isNewBox ? (
-        <div className="space-y-3 pb-2">
-          <div className="tile p-4">
-            <p className="font-bold">{tr("صندوق جديد", "A new cash box")} · {shift.cashboxName}</p>
-            <p className="mt-1 text-sm leading-6" style={{ color: MUTED }}>
-              {tr("يبدأ من صفر، ولا يحتاج رصيد بداية: كل بيع نقدي يُضاف إليه، والشراء «من مالي» لا يُنقص منه. عُدّه بعد أول حركة.",
-                "It starts at zero and needs no opening balance: every cash sale adds to it, and buying “with my own money” takes nothing out. Count it after the first movement.")}
-            </p>
-          </div>
-        </div>
       ) : done ? (
         <div className="space-y-3 pb-2">
           <div className="tile flex flex-col items-center gap-2 px-6 py-6 text-center">
@@ -180,6 +175,16 @@ export function TillSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; 
             </div>
           )}
 
+          {canOwner && verdict && verdict.kind !== "exact" && (
+            <div className="seg" role="group" aria-label={tr("ما سبب الفرق؟", "What is the difference?")}>
+              <button type="button" aria-pressed={!owner} onClick={() => setOwnerPick(false)}>
+                {verdict.kind === "short" ? tr("عجز في البيع", "A sales shortage") : tr("زيادة في البيع", "A sales overage")}
+              </button>
+              <button type="button" aria-pressed={owner} onClick={() => setOwnerPick(true)}>
+                {verdict.kind === "short" ? tr("أخذتها لنفسي", "I took it") : tr("من مالي", "My own money")}
+              </button>
+            </div>
+          )}
           <input className="field" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)}
             placeholder={verdict && verdict.kind !== "exact" ? tr("سبب الفرق (مستحسن)", "Reason for the difference (recommended)") : tr("ملاحظة (اختياري)", "Note (optional)")} />
 
@@ -187,7 +192,9 @@ export function TillSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; 
             {busy ? tr("جارٍ التسجيل…", "Recording…") : tr("إغلاق الصندوق", "Close the till")}
           </button>
           <p className="text-center text-xs leading-5" style={{ color: MUTED }}>
-            {tr("أي عجز أو زيادة يُسجَّل في حساب «فروقات الصندوق» باسمك، ويبدأ الصندوق بالمبلغ المعدود.", "Any shortage or overage is recorded under “cash over/short” in your name, and the drawer restarts at the counted amount.")}
+            {owner
+              ? tr("الفرق يُسجَّل في حساب مالك المحل (ليس ربحاً ولا خسارة)، ويبدأ الصندوق بالمبلغ المعدود.", "The difference goes to the owner's account (not profit or loss), and the drawer restarts at the counted amount.")
+              : tr("أي عجز أو زيادة يُسجَّل في حساب «فروقات الصندوق» باسمك، ويبدأ الصندوق بالمبلغ المعدود.", "Any shortage or overage is recorded under “cash over/short” in your name, and the drawer restarts at the counted amount.")}
           </p>
         </div>
       )}

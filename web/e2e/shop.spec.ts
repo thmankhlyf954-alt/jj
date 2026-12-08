@@ -184,20 +184,27 @@ test("selling: Enter on a partial search adds nothing; on an exact name it adds 
   await expect(page.getByRole("region", { name: "فاتورة البيع" }).getByText("صابون غار حلبي")).toBeVisible();
 });
 
-test("a new cash box starts at zero: no opening balance is asked", async ({ page }) => {
+test("a new cash box starts at zero; cash counted in it is the owner's money, not profit", async ({ page }) => {
   const calls = await mockBackend(page);
   await page.route("https://mock.supabase.co/rest/v1/rpc/get_cash_shift", (r) => r.fulfill({ json: {
     cashbox_id: "cb1", cashbox_name: "صندوق الفرع 2 USD", currency: "USD", since: null, opening_minor: "0", expected_minor: "0",
     groups: {}, sales_count: 0, last_count: null } }));
+  await page.route("https://mock.supabase.co/rest/v1/rpc/record_cash_count", async (r) => {
+    calls.push({ fn: "record_cash_count", args: JSON.parse(r.request().postData() || "{}") });
+    return r.fulfill({ json: { count_id: "cc1", expected_minor: "0", counted_minor: "12000", difference_minor: "12000", owner: true, replayed: false } });
+  });
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
   await page.getByRole("dialog").getByText("الصندوق", { exact: true }).click();
   await page.getByRole("button", { name: "عدّ الصندوق" }).click();
-  await expect(page.getByText("صندوق جديد")).toBeVisible();
-  await expect(page.getByText(/يبدأ من صفر، ولا يحتاج رصيد بداية/)).toBeVisible();
   await expect(page.getByRole("textbox", { name: /رصيد البداية/ })).toHaveCount(0);
-  expect(calls.filter((c) => c.fn === "post_journal_entry_safe")).toHaveLength(0);
+  await page.getByRole("textbox", { name: "المبلغ المعدود" }).fill("120");
+  await expect(page.getByRole("button", { name: "من مالي" })).toHaveAttribute("aria-pressed", "true"); // the default for a new box
+  await page.getByRole("button", { name: "إغلاق الصندوق" }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_cash_count").length).toBe(1);
+  expect(calls.find((c) => c.fn === "record_cash_count")!.args).toMatchObject({ p_counted_minor: "12000", p_owner: true });
+  await expect(page.getByText(/من مالك الخاص، وليس ربحاً/).first()).toBeVisible();
 });
 
 test("the four boxes on the home screen add up, in both currencies, and open their screens", async ({ page }) => {
@@ -225,6 +232,7 @@ test("figures that do not add up are never shown as boxes", async ({ page }) => 
   await page.goto("/");
   const card = page.getByTestId("shop-boxes");
   await expect(card).toBeVisible();
+  await expect(card.getByText(/لا تتطابق، فلم تُعرض/)).toBeVisible();
   await expect(card.locator("[data-box]")).toHaveCount(0);
 });
 

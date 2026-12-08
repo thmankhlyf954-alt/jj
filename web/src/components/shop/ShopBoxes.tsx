@@ -34,19 +34,20 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
   const [savedAt, setSavedAt] = useState<number | null>(() => readSaved(ctx.orgId)?.at ?? null);
   const [fresh, setFresh] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"" | "offline" | "bad" | "error">("");
 
   const load = useCallback(async () => {
     setBusy(true);
     try {
       const { data, error } = await supabase.rpc("get_shop_boxes", { p_org: ctx.orgId });
       if (error) throw new Error(error.message);
-      const b = parseShopBoxes(data); // refuses figures that do not add up
-      setBoxes(b); setFresh(true); setFailed(false); setSavedAt(Date.now());
+      let b: ShopBoxes;
+      try { b = parseShopBoxes(data); } catch { setFailed("bad"); setBusy(false); return; } // figures that do not add up
+      setBoxes(b); setFresh(true); setFailed(""); setSavedAt(Date.now());
       try { localStorage.setItem(KEY(ctx.orgId), JSON.stringify({ data, at: Date.now() })); } catch { /* storage full or blocked */ }
     } catch {
       // Keep the last good figures on screen (marked as not fresh); never show zeros instead.
-      setFailed(true);
+      setFailed(typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "error");
     }
     setBusy(false);
   }, [ctx.orgId]);
@@ -75,7 +76,11 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
 
       {!boxes ? (
         failed
-          ? <p className="py-4 text-center text-sm text-[var(--p-muted)]">{tr("تظهر الصناديق عند الاتصال بالإنترنت.", "The boxes show when you are online.")}</p>
+          ? <p className="py-4 text-center text-sm text-[var(--p-muted)]" role="status">
+              {failed === "offline" ? tr("تظهر الصناديق عند الاتصال بالإنترنت.", "The boxes show when you are online.")
+                : failed === "bad" ? tr("أرقام الصناديق لا تتطابق، فلم تُعرض. افتح «فحص البيانات» من الإعدادات.", "The box figures do not add up, so they are not shown. Open the data check in settings.")
+                : tr("تعذر تحميل الصناديق. اضغط زر التحديث.", "Could not load the boxes. Tap refresh.")}
+            </p>
           : <div className="grid grid-cols-2 gap-2.5" aria-hidden>{[0, 1, 2, 3].map((i) => <div key={i} className="h-32 animate-pulse rounded-2xl bg-[var(--p-surface-2,#F1F5F9)]" />)}</div>
       ) : (
         <div className="grid min-w-0 grid-cols-2 gap-2.5">
@@ -86,7 +91,7 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
             <Head icon={<Wallet className="h-4 w-4" />} label={tr("الصندوق", "Cash")} />
             <div className="num mt-2 truncate text-[20px] font-extrabold leading-tight" dir="ltr">{m(boxes.cash)}</div>
             <div className="mt-1 truncate text-[11px] font-semibold text-white/85">
-              {boxes.cash < 0n ? tr("بالسالب: سجّل النقد الموجود", "Below zero: record the cash") : tr("النقد في الصندوق", "Money in the box")}
+              {boxes.cash < 0n ? tr("بالسالب: عُدّ الصندوق واختر «من مالي»", "Below zero: count it and choose “My own money”") : tr("النقد في الصندوق", "Money in the box")}
             </div>
             {boxes.otherCash.map((o) => (
               <div key={o.currency} className="mt-1.5 min-w-0 rounded-lg bg-white/15 px-2 py-1 text-[11px] font-bold">
@@ -154,6 +159,9 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
               <Line label={tr("عليك للموردين", "You owe suppliers")} sign="−" v={boxes.payable} ctx={ctx} />
               {boxes.other !== 0n && <Line label={tr("أخرى", "Other")} sign="+" v={boxes.other} ctx={ctx} />}
             </dl>
+            {boxes.otherCash.length > 0 && (
+              <p className="mt-1.5 text-[11px] text-white/80">{tr(`بعملة المحل (${boxes.currency}). صناديق ${boxes.otherCash.map((o) => o.currency).join("، ")} تُعرض في «الصندوق» ولا تدخل هذا المجموع.`, `In the shop's currency (${boxes.currency}). ${boxes.otherCash.map((o) => o.currency).join(", ")} boxes show under Cash and are not in this total.`)}</p>
+            )}
           </button>
         </div>
       )}
