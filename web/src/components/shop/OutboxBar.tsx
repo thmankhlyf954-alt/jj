@@ -31,7 +31,7 @@ export function OutboxBar({ ctx, items, open, onToggle, onSync, onChange }: {
             <div key={x.key} className="rounded-xl bg-white/70 p-2">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="min-w-0 truncate">{d.title}</span>
-                <span className="num shrink-0 font-bold" dir="ltr">{m(d.amount)}</span>
+                {d.amount && <span className="num shrink-0 font-bold" dir="ltr">{m(d.amount)}</span>}
               </div>
               <div className="text-xs opacity-80"><span className="num" dir="ltr">{x.date}</span>{x.status === "failed" && x.error ? ` · ${x.error}` : ""}</div>
               {x.status === "failed" && (confirm === x.key ? (

@@ -3,8 +3,10 @@
 // then sent through the same atomic server call used online (record_shop_trade,
 // post_smart_expense, post_contact_payment). Resending is always safe: the server replays a key
 // it has seen and refuses the same key with different data.
-// Offline operations use only items, customers and suppliers already known to the server, so
-// nothing has to be created while offline; new names need a connection.
+// A new customer/supplier or a new item can be made offline too: the customer is queued as its own
+// operation (create_contact with its own key) and gets a local id ("local-…") that later operations
+// use until the server answers with the real id; a new item travels inside its trade and is saved by
+// name or barcode (upsert, same result every time) just before the trade is sent.
 
 type Common = {
   key: string;
@@ -24,7 +26,8 @@ export type OutboxTrade = Common & {
   kind: "sales" | "purchase";
   contactId: string | null;
   cashboxId: string | null;
-  lines: Array<{ product_id: string; qty_milli: string; unit_minor: string; name: string }>;
+  /** product_id is "" for a new item: it is saved by `barcode` (when set) or by `name` before sending. */
+  lines: Array<{ product_id: string; qty_milli: string; unit_minor: string; name: string; barcode?: string | null }>;
   paidMinor: string;
   totalMinor: string;
 };
@@ -40,7 +43,19 @@ export type OutboxPayment = Common & {
   amountMinor: string;
 };
 
-export type OutboxItem = OutboxTrade | OutboxExpense | OutboxPayment;
+/** A customer or supplier added without a connection; `localId` stands for it until it is sent. */
+export type OutboxContact = Common & {
+  op: "contact";
+  localId: string;
+  name: string;
+  kind: "customer" | "supplier";
+  phone: string;
+};
+
+export type OutboxItem = OutboxTrade | OutboxExpense | OutboxPayment | OutboxContact;
+
+export const LOCAL_PREFIX = "local-";
+export const isLocalId = (id: string | null | undefined): boolean => !!id && id.startsWith(LOCAL_PREFIX);
 /** @deprecated kept for older imports: every queued operation, not only sales. */
 export type OutboxSale = OutboxItem;
 
@@ -77,14 +92,18 @@ export function normalizeItem(raw: unknown): OutboxItem | null {
   if (op === "trade") {
     if (!Array.isArray(s.lines) || !s.lines.length || typeof s.paidMinor !== "string" || !DIGITS.test(s.paidMinor)
       || typeof s.totalMinor !== "string" || !DIGITS.test(s.totalMinor)) return null;
-    const lines = (s.lines as Array<Record<string, unknown>>).filter((l) => l && typeof l.product_id === "string" && l.product_id
+    const lines = (s.lines as Array<Record<string, unknown>>).filter((l) => l && typeof l.product_id === "string"
+      && (l.product_id || (typeof l.name === "string" && l.name.trim()))
       && typeof l.qty_milli === "string" && POSITIVE.test(l.qty_milli) && typeof l.unit_minor === "string" && DIGITS.test(l.unit_minor));
     if (lines.length !== s.lines.length) return null;
     return {
       ...common, op: "trade", kind: s.kind === "purchase" ? "purchase" : "sales",
       contactId: typeof s.contactId === "string" && s.contactId ? s.contactId : null,
       cashboxId: typeof s.cashboxId === "string" && s.cashboxId ? s.cashboxId : null,
-      lines: lines.map((l) => ({ product_id: l.product_id as string, qty_milli: l.qty_milli as string, unit_minor: l.unit_minor as string, name: typeof l.name === "string" ? l.name : "" })),
+      lines: lines.map((l) => ({
+        product_id: l.product_id as string, qty_milli: l.qty_milli as string, unit_minor: l.unit_minor as string, name: typeof l.name === "string" ? l.name : "",
+        ...(l.product_id ? {} : { barcode: typeof l.barcode === "string" && l.barcode ? l.barcode : null }),
+      })),
       paidMinor: s.paidMinor, totalMinor: s.totalMinor,
     };
   }
@@ -96,6 +115,11 @@ export function normalizeItem(raw: unknown): OutboxItem | null {
     if (typeof s.contactId !== "string" || !s.contactId || typeof s.cashboxId !== "string" || !s.cashboxId
       || (s.side !== "receivable" && s.side !== "payable") || typeof s.amountMinor !== "string" || !POSITIVE.test(s.amountMinor)) return null;
     return { ...common, op: "payment", contactId: s.contactId, contactName: typeof s.contactName === "string" ? s.contactName : "", side: s.side, cashboxId: s.cashboxId, amountMinor: s.amountMinor };
+  }
+  if (op === "contact") {
+    if (typeof s.localId !== "string" || !isLocalId(s.localId) || typeof s.name !== "string" || !s.name.trim()
+      || (s.kind !== "customer" && s.kind !== "supplier")) return null;
+    return { ...common, op: "contact", localId: s.localId, name: s.name, kind: s.kind, phone: typeof s.phone === "string" ? s.phone : "" };
   }
   return null;
 }
@@ -124,11 +148,12 @@ function randomId(): string {
 }
 
 /** Roles the server lets record each kind of operation (checked again by the server). */
-const ROLES: Record<"sales" | "purchase" | "expense" | "payment", string[]> = {
+const ROLES: Record<"sales" | "purchase" | "expense" | "payment" | "contact", string[]> = {
   sales: ["owner", "admin", "accountant", "cashier"],
   purchase: ["owner", "admin", "accountant"],
   expense: ["owner", "admin", "accountant"],
   payment: ["owner", "admin", "accountant", "cashier"],
+  contact: ["owner", "admin", "accountant", "cashier"],
 };
 export function mayQueue(role: string, what: keyof typeof ROLES): boolean {
   return ROLES[what].includes(role);
@@ -138,7 +163,7 @@ export function mayQueue(role: string, what: keyof typeof ROLES): boolean {
 export function makeOfflineTrade(input: {
   kind?: "sales" | "purchase";
   orgId: string; branchId: string | null; currency: string; cashboxId: string | null; contactId: string | null;
-  lines: Array<{ productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint }>;
+  lines: Array<{ productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; barcode?: string | null }>;
   paidMinor: bigint; totalMinor: bigint; date: string; now?: number; id?: string;
 }): OutboxTrade {
   const kind = input.kind ?? "sales";
@@ -146,7 +171,7 @@ export function makeOfflineTrade(input: {
   if (!input.branchId) throw new Error("لا يوجد فرع للمحل");
   const lines = input.lines.filter((l) => l.qtyMilli > 0n);
   if (!lines.length) throw new Error("أضف صنفاً واحداً على الأقل");
-  if (lines.some((l) => !l.productId)) throw new Error("دون إنترنت يمكن استعمال الأصناف المحفوظة فقط. الصنف الجديد يحتاج اتصالاً.");
+  if (lines.some((l) => !l.productId && !l.name.trim())) throw new Error("اكتب اسم كل صنف جديد");
   if (lines.some((l) => l.unitMinor <= 0n)) throw new Error(sales ? "اكتب سعر البيع لكل صنف" : "اكتب سعر الشراء لكل صنف");
   if (input.totalMinor <= 0n) throw new Error("الإجمالي صفر");
   if (input.paidMinor < 0n || input.paidMinor > input.totalMinor) throw new Error("المبلغ المدفوع يجب أن يكون بين صفر والإجمالي");
@@ -158,7 +183,10 @@ export function makeOfflineTrade(input: {
     key: `offline-${sales ? "sale" : "buy"}-${input.id ?? randomId()}`,
     orgId: input.orgId, branchId: input.branchId, currency: input.currency, contactId: input.contactId,
     cashboxId: input.paidMinor > 0n ? input.cashboxId : null,
-    lines: lines.map((l) => ({ product_id: l.productId!, qty_milli: l.qtyMilli.toString(), unit_minor: l.unitMinor.toString(), name: l.name })),
+    lines: lines.map((l) => ({
+      product_id: l.productId ?? "", qty_milli: l.qtyMilli.toString(), unit_minor: l.unitMinor.toString(), name: l.productId ? l.name : l.name.trim(),
+      ...(l.productId ? {} : { barcode: l.barcode || null }),
+    })),
     paidMinor: input.paidMinor.toString(), totalMinor: input.totalMinor.toString(), date: input.date,
     createdAt: input.now ?? Date.now(), status: "pending", attempts: 0,
   };
@@ -180,6 +208,21 @@ export function makeOfflineExpense(input: {
     orgId: input.orgId, branchId: input.branchId, currency: input.currency,
     amountMinor: input.amountMinor.toString(), memo: input.memo, date: input.date,
     createdAt: input.now ?? Date.now(), status: "pending", attempts: 0,
+  };
+}
+
+export function makeOfflineContact(input: {
+  orgId: string; branchId: string | null; currency: string; name: string; kind: "customer" | "supplier"; phone: string;
+  date: string; now?: number; id?: string; key?: string;
+}): OutboxContact {
+  const name = input.name.trim();
+  if (!name) throw new Error("اكتب الاسم");
+  if (!DATE.test(input.date)) throw new Error("تاريخ غير صالح");
+  const id = input.id ?? randomId();
+  return {
+    op: "contact", key: input.key ?? `offline-contact-${id}`, localId: `${LOCAL_PREFIX}${id}`,
+    orgId: input.orgId, branchId: input.branchId ?? "", currency: input.currency, name, kind: input.kind, phone: input.phone.trim(),
+    date: input.date, createdAt: input.now ?? Date.now(), status: "pending", attempts: 0,
   };
 }
 
@@ -238,6 +281,7 @@ export function retryFailed(items: OutboxItem[], key: string): OutboxItem[] {
 export function cashEffect(s: OutboxItem): bigint {
   if (s.op === "trade") return s.kind === "sales" ? BigInt(s.paidMinor) : -BigInt(s.paidMinor);
   if (s.op === "expense") return -BigInt(s.amountMinor);
+  if (s.op === "contact") return 0n;
   return s.side === "receivable" ? BigInt(s.amountMinor) : -BigInt(s.amountMinor);
 }
 
@@ -270,6 +314,7 @@ export function describeItem(s: OutboxItem, tr: (ar: string, en: string) => stri
     return { title: `${s.kind === "sales" ? tr("بيع", "Sale") : tr("شراء", "Purchase")}: ${names}`, amount: s.totalMinor };
   }
   if (s.op === "expense") return { title: `${tr("مصروف", "Expense")}: ${s.memo}`, amount: s.amountMinor };
+  if (s.op === "contact") return { title: `${s.kind === "customer" ? tr("زبون جديد", "New customer") : tr("مورد جديد", "New supplier")}: ${s.name}`, amount: "" };
   return { title: `${s.side === "receivable" ? tr("قبض من", "Received from") : tr("دفع إلى", "Paid to")} ${s.contactName}`, amount: s.amountMinor };
 }
 
@@ -284,4 +329,61 @@ export function saveCache<T>(key: string, rows: T[], kv: KV | null = store()): v
 
 export function loadCache<T>(key: string, kv: KV | null = store()): T[] {
   try { const v = JSON.parse(kv?.getItem(key) ?? "[]"); return Array.isArray(v) ? (v as T[]) : []; } catch { return []; }
+}
+
+/* ---------- local ids → server ids ---------- */
+const IDS = "sama-outbox-ids:";
+export const idMapKey = (orgId: string, userId: string) => `${IDS}${orgId}:${userId}`;
+
+export function readIdMap(key: string, kv: KV | null = store()): Map<string, string> {
+  try {
+    const v = JSON.parse(kv?.getItem(key) ?? "{}") as Record<string, unknown>;
+    return new Map(Object.entries(v).filter((e): e is [string, string] => isLocalId(e[0]) && typeof e[1] === "string" && !!e[1]));
+  } catch { return new Map(); }
+}
+
+export function writeIdMap(key: string, ids: Map<string, string>, kv: KV | null = store()): void {
+  try { kv?.setItem(key, JSON.stringify(Object.fromEntries(ids))); } catch { /* optional: the server replays the same id by key */ }
+}
+
+/** The same operations with every local customer id that the server already answered replaced by the real one. */
+export function withRealIds(items: OutboxItem[], ids: Map<string, string>): OutboxItem[] {
+  return items.map((s) => {
+    if ((s.op === "trade" || s.op === "payment") && s.contactId && isLocalId(s.contactId) && ids.has(s.contactId)) return { ...s, contactId: ids.get(s.contactId)! };
+    return s;
+  });
+}
+
+/** Customers or suppliers queued on this device and not sent yet, shaped like the saved list. */
+export function queuedContacts(items: OutboxItem[], kind: "customer" | "supplier", currency: string): Array<{ id: string; name: string; kind: "customer" | "supplier"; phone: string | null; currency: string }> {
+  return items.flatMap((s) => (s.op === "contact" && s.kind === kind && s.status !== "failed" && s.currency === currency
+    ? [{ id: s.localId, name: s.name, kind: s.kind, phone: s.phone || null, currency: s.currency }] : []));
+}
+
+/** Id used on the device for an item that exists only in the queue (decoded by newItemOf). */
+export function newItemId(name: string, barcode: string | null | undefined): string {
+  return barcode ? `new:b:${barcode}` : `new:n:${name.trim().toLowerCase()}`;
+}
+export function newItemOf(productId: string | null | undefined): { barcode: string | null } | null {
+  if (!productId || !productId.startsWith("new:")) return null;
+  return { barcode: productId.startsWith("new:b:") ? productId.slice(6) : null };
+}
+
+/** New items in queued trades (not sent yet), so a second offline sale finds them by name or barcode. */
+export function queuedItems(items: OutboxItem[], currency: string): Array<{ id: string; name: string; sku: string; price_minor: string; cost_minor: string }> {
+  const out = new Map<string, { id: string; name: string; sku: string; price_minor: string; cost_minor: string }>();
+  for (const s of items) {
+    if (s.op !== "trade" || s.status === "failed" || s.currency !== currency) continue;
+    for (const l of s.lines) {
+      if (l.product_id || !l.name.trim()) continue;
+      const id = newItemId(l.name, l.barcode);
+      const prev = out.get(id);
+      out.set(id, {
+        id, name: l.name.trim(), sku: l.barcode ?? "",
+        price_minor: s.kind === "sales" ? l.unit_minor : prev?.price_minor ?? "0",
+        cost_minor: s.kind === "purchase" ? l.unit_minor : prev?.cost_minor ?? "0",
+      });
+    }
+  }
+  return [...out.values()];
 }

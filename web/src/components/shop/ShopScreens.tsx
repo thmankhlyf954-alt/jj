@@ -14,7 +14,8 @@ import { useImageMatch } from "./ImageMatch";
 import { CategoryChips, dateText, matchCategory } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { amountDueToday, type LinkedDebt } from "@/lib/linked-debt";
-import { cacheKey, loadCache, mayQueue, outboxKey, readOutbox, saveCache } from "@/lib/outbox";
+import { cacheKey, isLocalId, loadCache, mayQueue, saveCache } from "@/lib/outbox";
+import { isOffline } from "@/lib/offline-read";
 import { isNetworkError } from "@/lib/op-key";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
 import { DualPrice, EMPTY_PAY, FxBadge, FxCurToggle, FxHint, payDust, payReceived, TwoCurrencyPay, useDual, type FxCur, type PayText } from "@/components/premium/fx";
@@ -24,8 +25,9 @@ import {
   type Receipt,
 } from "@/lib/share";
 import {
-  addContact, cartTotal, categoriesOf, listBalances, listContacts, listLinkedDebts, receiveLinkedPayment, LOST_CONNECTION, listProducts, loadRecent, loadToday, recordExpense, recordTrade, settleBalance, syncOutbox,
+  cartTotal, categoriesOf, listContacts, listLinkedDebts, receiveLinkedPayment, LOST_CONNECTION, listProducts, loadRecent, loadToday, recordExpense, recordTrade, settleBalance, syncOutbox,
   queueOfflineTrade, queueOfflineExpense, queueOfflinePayment, applyQueued, saveBalancesCopy, loadBalancesCopy,
+  offlineProducts, offlineContacts, queueOfflineContact, addContactAnyway, canKeepOffline, resolvedTrade, queuedNow, listBalancesOnline,
   type Balance, type CartLine, type RecentItem, type ShopContact, type ShopContext, type ShopProduct, type TodayFigures,
 } from "@/lib/shop";
 
@@ -249,15 +251,16 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
 
   const load = useCallback(async () => {
     // The saved copy shows at once (weak connection); the fresh list replaces it when it arrives.
-    const peopleKey = cacheKey(sales ? "customers" : "suppliers", ctx.orgId, ctx.currency);
-    const saved = loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency));
+    const who = sales ? "customer" : "supplier";
+    const saved = offlineProducts(ctx);
     if (saved.length) {
       setProducts((cur) => (cur.length ? cur : saved));
-      setPeople((cur) => (cur.length ? cur : loadCache<ShopContact>(peopleKey)));
+      setPeople((cur) => (cur.length ? cur : offlineContacts(ctx, who)));
       setLoaded(true);
     }
     try {
-      const [p, c] = await Promise.all([listProducts(supabase, ctx), listContacts(supabase, ctx, sales ? "customer" : "supplier")]);
+      // Without a connection both lists come from the last saved copy plus what is queued here.
+      const [p, c] = await Promise.all([listProducts(supabase, ctx), listContacts(supabase, ctx, who)]);
       setProducts(p); setPeople(c);
       // Lines added from the saved copy follow the current price, unless the seller typed one.
       if (saved.length) setLines((ls) => ls.map((l) => {
@@ -266,15 +269,11 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         if (!was || !now || (l.cur ?? "shop") !== "shop" || l.byPack || l.price !== priceTextRef.current(was)) return l;
         return { ...l, price: priceTextRef.current(now) };
       }));
-      saveCache(cacheKey("products", ctx.orgId, ctx.currency), p);
-      saveCache(peopleKey, c);
+      if (isOffline()) notify("ok", tr("لا يوجد اتصال: تعمل الآن من آخر نسخة محفوظة، والعمليات تُرسل عند عودة الإنترنت.", "Offline: working from the last saved copy; operations are sent when the internet is back."));
     } catch (e) {
-      // Without a connection the sale and purchase screens work from the last saved copy.
-      const cp = loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency));
-      if (cp.length) {
-        setProducts(cp); setPeople(loadCache<ShopContact>(peopleKey));
-        notify("ok", tr("لا يوجد اتصال: تعمل الآن من آخر نسخة محفوظة، والعمليات تُرسل عند عودة الإنترنت.", "Offline: working from the last saved copy; operations are sent when the internet is back."));
-      } else notify("err", errText(e, tr));
+      // Never opened online on this device: a new sale or purchase still works with new names.
+      if (isOffline()) notify("ok", tr("لا يوجد اتصال: اكتب الأصناف بأسمائها، وتُحفظ وتُرسل عند عودة الإنترنت.", "Offline: type the items by name; they are saved and sent when the internet is back."));
+      else notify("err", errText(e, tr));
     }
     setLoaded(true);
   }, [ctx, notify, sales, tr]);
@@ -455,14 +454,6 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     if (parseError) return notify("err", parseError);
     setBusy(true);
     try {
-      let contactId: string | null = personId || null;
-      if (credit && !contactId && newPerson.trim()) {
-        // Keep the new name, so a retry after a lost reply reuses it (same trade key, no duplicate).
-        contactId = await addContact(supabase, ctx, newPerson, sales ? "customer" : "supplier", newPhone);
-        const added: ShopContact = { id: contactId, name: newPerson.trim(), kind: sales ? "customer" : "supplier", phone: newPhone.trim() || null, currency: ctx.currency };
-        setPersonId(contactId); setNewPerson(""); setNewPhone("");
-        setPeople((ps) => (ps.some((p) => p.id === added.id) ? ps : [...ps, added]));
-      }
       // Cash may come in either currency or both; the books get its exact shop-currency value.
       const received = payReceived(dual, pay);
       let paid = total;
@@ -472,20 +463,37 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       } else if (received > 0n && !cashOutcome(total, received, payDust(dual)).covered) {
         throw new Error(tr("المقبوض أقل من المجموع: أكمل المبلغ أو اختر «دَين».", "Less than the total: complete it or choose «On credit»."));
       }
-      const offlineOk = mayQueue(ctx.role, kind) && cart.every((l) => l.productId) && (!credit || !!personId);
-      const queue = () => {
-        queueOfflineTrade(ctx, kind, cart, paid, credit ? contactId : null);
+      const offlineOk = mayQueue(ctx.role, kind);
+      let contactId: string | null = credit ? personId || null : null;
+      const keepNewPerson = (id: string) => {
+        const added: ShopContact = { id, name: newPerson.trim(), kind: sales ? "customer" : "supplier", phone: newPhone.trim() || null, currency: ctx.currency };
+        setPersonId(id); setNewPerson(""); setNewPhone("");
+        setPeople((ps) => (ps.some((p) => p.id === added.id) ? ps : [...ps, added]));
+      };
+      const queue = (ls: CartLine[], who: string | null) => {
+        // A name typed for this sale is kept on the device too (once), then the sale uses it.
+        if (credit && !who && newPerson.trim()) { who = queueOfflineContact(ctx, newPerson, sales ? "customer" : "supplier", newPhone); keepNewPerson(who); }
+        queueOfflineTrade(ctx, kind, ls, paid, credit ? who : null);
         notify("ok", sales
           ? tr("حُفظ البيع على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Sale saved on this device; it will be sent when the internet is back.")
           : tr("حُفظ الشراء على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Purchase saved on this device; it will be sent when the internet is back."));
         setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay(EMPTY_PAY);
         onDone();
       };
-      if (offlineOk && typeof navigator !== "undefined" && navigator.onLine === false) { queue(); setBusy(false); return; }
+      if (offlineOk && isOffline()) { queue(cart, contactId); setBusy(false); return; }
+      if (credit && !contactId && newPerson.trim()) {
+        // Keep the new name, so a retry after a lost reply reuses it (same trade key, no duplicate).
+        const got = await addContactAnyway(supabase, ctx, newPerson, sales ? "customer" : "supplier", newPhone);
+        contactId = got.id;
+        keepNewPerson(got.id);
+        if (got.offline && offlineOk) { queue(cart, contactId); setBusy(false); return; }
+      }
       let done: Awaited<ReturnType<typeof recordTrade>>;
       try { done = await recordTrade(supabase, ctx, kind, cart, paid, credit ? contactId : null); }
       catch (e) {
-        if (offlineOk && e instanceof Error && e.message.includes(LOST_CONNECTION)) { queue(); setBusy(false); return; }
+        // No connection: kept on the device. A lost reply hands over what it had already resolved,
+        // so the queued copy takes over the same key and can never be recorded twice.
+        if (offlineOk && canKeepOffline(e)) { const r = resolvedTrade(e, cart, contactId); queue(r.lines, r.contactId); setBusy(false); return; }
         throw e;
       }
       notify("ok", done.replayed
@@ -734,16 +742,15 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   // Offline payments are allowed only once the dollar-linked list is known (fetched or saved).
   const [linkedKnown, setLinkedKnown] = useState(false);
   const load = useCallback(async () => {
-    const box = outboxKey(ctx.orgId, ctx.userId);
     const copy = loadBalancesCopy(ctx);
     setSavedLinked(new Set(loadCache<string>(linkedIdsKey)));
     let saved = false;
     try { saved = typeof localStorage !== "undefined" && localStorage.getItem(linkedIdsKey) !== null; } catch { /* no storage */ }
     setLinkedKnown(saved);
-    if (copy?.length) setRows((cur) => (cur.length ? cur : applyQueued(copy, readOutbox(box))));
+    if (copy?.length) setRows((cur) => (cur.length ? cur : applyQueued(copy, queuedNow(ctx))));
     const offlineCopy = () => {
       // A saved empty list is a real answer (no debts); only "never saved" needs a connection.
-      if (copy) { setRows(applyQueued(copy, readOutbox(box))); return; }
+      if (copy) { setRows(applyQueued(copy, queuedNow(ctx))); return; }
       notify("ok", tr("لا يوجد اتصال، ولم تُحفظ الديون على هذا الجهاز بعد. افتح هذه الشاشة مرة مع الإنترنت.", "Offline, and debts were never saved on this device. Open this screen once while online."));
     };
     // Known to be offline: the saved copy at once, without waiting for requests that cannot succeed.
@@ -751,7 +758,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
     try {
       // Send what is queued first, so an operation the server already has is not counted twice.
       await syncOutbox(supabase, ctx).catch(() => undefined);
-      const [b, got] = await Promise.all([listBalances(supabase, ctx), listLinkedDebts(supabase, ctx).catch(() => null)]);
+      const [b, got] = await Promise.all([listBalancesOnline(supabase, ctx), listLinkedDebts(supabase, ctx).catch(() => null)]);
       const l = got ?? new Map<string, LinkedDebt>();
       // The offline copy is kept only when the dollar-linked list is known too.
       if (got) {
@@ -760,7 +767,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
         setSavedLinked(new Set(got.keys()));
         setLinkedKnown(true);
       }
-      setRows(applyQueued(b, readOutbox(box))); setLinked(l);
+      setRows(applyQueued(b, queuedNow(ctx))); setLinked(l);
     } catch (e) {
       if (isNetworkError(e instanceof Error ? e.message : String(e))) offlineCopy();
       else notify("err", errText(e, tr));
@@ -780,7 +787,8 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
       const v = dual.toShopMinor(amount || "0", amountCur);
       const ld = b.side === "receivable" ? linked.get(b.contactId) : undefined;
       // A dollar-linked debt is revalued at the server's rate, so it is never queued offline.
-      const offlineOk = linkedKnown && !ld && !savedLinked.has(b.contactId) && mayQueue(ctx.role, "payment");
+      // A name added offline is never dollar-linked, so it can be paid offline at once.
+      const offlineOk = mayQueue(ctx.role, "payment") && (isLocalId(b.contactId) || (linkedKnown && !ld && !savedLinked.has(b.contactId)));
       const queue = () => {
         queueOfflinePayment(ctx, b, v);
         notify("ok", tr("حُفظت الدفعة على الجهاز وستُرسل عند عودة الإنترنت.", "Payment saved on this device; it will be sent when the internet is back."));
@@ -795,7 +803,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
           ? await receiveLinkedPayment(supabase, ctx, b.contactId, v, ld.due)
           : await settleBalance(supabase, ctx, b, v);
       } catch (e) {
-        if (offlineOk && e instanceof Error && e.message.includes(LOST_CONNECTION)) { queue(); setBusy(false); return; }
+        if (offlineOk && canKeepOffline(e)) { queue(); setBusy(false); return; }
         throw e;
       }
       if (paid.replayed) notify("ok", tr("هذه الدفعة سُجّلت من المحاولة السابقة ولم تتكرر.", "This payment was recorded by the previous attempt; not duplicated."));

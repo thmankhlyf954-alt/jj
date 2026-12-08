@@ -6,7 +6,11 @@ import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { qtyText } from "@/lib/share";
 import { cartonLines, isPack } from "@/lib/pack";
-import { addContact, cartTotal, listContacts, recordTrade, type ShopContact, type ShopContext, type StockItem } from "@/lib/shop";
+import {
+  addContactAnyway, canKeepOffline, cartTotal, listContacts, queueOfflineContact, queueOfflineTrade, recordTrade, resolvedTrade,
+  type CartLine, type ShopContact, type ShopContext, type StockItem,
+} from "@/lib/shop";
+import { isOffline } from "@/lib/offline-read";
 import { Sheet, type Notify } from "./ShopScreens";
 import { cartonsText, unitText } from "./ShopBits";
 import { useLang, useTr } from "@/components/premium/i18n";
@@ -84,16 +88,34 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
     setBusy(true);
     try {
       let contactId: string | null = credit ? personId || null : null;
+      const paid = credit ? parseMinor(paidNow || "0", ctx.decimals) : calc.total;
+      const lines: CartLine[] = [{
+        productId: item.id, name: item.name, qtyMilli: calc.qtyMilli, unitMinor: calc.unitMinor, pack: byCarton ? pack : null,
+      }];
+      const keep = (id: string) => {
+        setPersonId(id); setNewPerson("");
+        setPeople((ps) => (ps.some((p) => p.id === id) ? ps : [...ps, { id, name: newPerson.trim(), kind: "supplier", phone: null, currency: ctx.currency }]));
+      };
+      // Without a connection the purchase is kept on the device and sent when the internet is back.
+      const queue = (ls: CartLine[], who: string | null) => {
+        if (credit && !who && newPerson.trim()) { who = queueOfflineContact(ctx, newPerson, "supplier", ""); keep(who); }
+        queueOfflineTrade(ctx, "purchase", ls, paid, credit ? who : null);
+        notify("ok", tr("حُفظ الاستلام على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Receipt saved on this device; it will be sent when the internet is back."));
+        onDone();
+      };
+      if (isOffline()) { queue(lines, contactId); setBusy(false); return; }
       if (credit && !contactId && newPerson.trim()) {
         // Keep the new supplier, so a retry after a lost reply reuses it (same trade key, no duplicate).
-        contactId = await addContact(supabase, ctx, newPerson, "supplier", "");
-        setPersonId(contactId); setNewPerson("");
-        setPeople((ps) => (ps.some((p) => p.id === contactId) ? ps : [...ps, { id: contactId!, name: newPerson.trim(), kind: "supplier", phone: null, currency: ctx.currency }]));
+        const got = await addContactAnyway(supabase, ctx, newPerson, "supplier", "");
+        contactId = got.id; keep(got.id);
+        if (got.offline) { queue(lines, contactId); setBusy(false); return; }
       }
-      const paid = credit ? parseMinor(paidNow || "0", ctx.decimals) : calc.total;
-      const done = await recordTrade(supabase, ctx, "purchase", [{
-        productId: item.id, name: item.name, qtyMilli: calc.qtyMilli, unitMinor: calc.unitMinor, pack: byCarton ? pack : null,
-      }], paid, contactId);
+      let done: Awaited<ReturnType<typeof recordTrade>>;
+      try { done = await recordTrade(supabase, ctx, "purchase", lines, paid, contactId); }
+      catch (e) {
+        if (canKeepOffline(e)) { const r = resolvedTrade(e, lines, contactId); queue(r.lines, r.contactId); setBusy(false); return; }
+        throw e;
+      }
       notify("ok", done.replayed
         ? tr(`سُجّل هذا الاستلام من المحاولة السابقة برقم ${done.number} ولم يتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
         : tr(`استُلم ${qtyText(calc.pieces)} ${pieceName} من ${item.name}`, `Received ${qtyText(calc.pieces)} ${pieceName} of ${item.name}`));
