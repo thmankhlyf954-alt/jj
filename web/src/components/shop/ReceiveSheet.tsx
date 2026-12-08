@@ -37,7 +37,9 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
   const [price, setPrice] = useState(priceFor(!!pack));
   // The cost can be typed in either currency (ل.س or $); it is converted exactly at the shop rate.
   const [priceCur, setPriceCur] = useState<FxCur>("shop");
-  const [credit, setCredit] = useState(false);
+  // Who pays: the cash box, the owner's own money (the box is not touched), or the supplier waits.
+  const [pay, setPay] = useState<"box" | "owner" | "credit">("box");
+  const credit = pay === "credit";
   const [people, setPeople] = useState<ShopContact[]>([]);
   const [personId, setPersonId] = useState("");
   const [newPerson, setNewPerson] = useState("");
@@ -89,7 +91,7 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
 
   async function save() {
     if (calc.err) return notify("err", calc.err);
-    const sig = opSig("receive", item.id, qty, price, priceCur, byCarton, credit, personId, newPerson, paidNow);
+    const sig = opSig("receive", item.id, qty, price, priceCur, byCarton, pay, personId, newPerson, paidNow);
     setBusy(true);
     try {
       let contactId: string | null = credit ? personId || null : null;
@@ -109,6 +111,19 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
         notify("ok", tr("حُفظ الاستلام على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Receipt saved on this device; it will be sent when the internet is back."));
         onDone();
       };
+      if (pay === "owner") {
+        // Online only: the owner's money and the purchase are one server operation. A lost reply
+        // keeps the same key, so tapping again is answered from the first result (never twice).
+        if (isOffline()) { notify("err", tr("«من مالي» يحتاج الإنترنت. اتصل ثم اضغط مرة أخرى، أو اختر «من الصندوق».", "“From my money” needs the internet. Connect and tap again, or choose “From the box”.")); setBusy(false); return; }
+        const done = await recordTrade(supabase, ctx, "purchase", lines, calc.total, null, "owner");
+        notify("ok", done.replayed
+          ? tr(`سُجّل هذا الاستلام من المحاولة السابقة برقم ${done.number} ولم يتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
+          : tr(`استُلم ${qtyText(calc.pieces)} ${pieceName} من ${item.name} من مالك الخاص، والصندوق كما هو`, `Received ${qtyText(calc.pieces)} ${pieceName} of ${item.name} with your own money; the cash box is unchanged`));
+        onDone();
+        if (!done.replayed) openReceipt?.(done.invoiceId);
+        setBusy(false);
+        return;
+      }
       if (isOffline()) { queue(lines, contactId); setBusy(false); return; }
       if (credit && !contactId && newPerson.trim()) {
         // Keep the new supplier, so a retry after a lost reply reuses it (same trade key, no duplicate).
@@ -169,9 +184,15 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
         </div>
 
         <div className="seg">
-          <button aria-pressed={!credit} onClick={() => setCredit(false)}>{tr("دفعت المبلغ كاملاً", "Paid in full")}</button>
-          <button aria-pressed={credit} onClick={() => setCredit(true)}>{tr("دَين للمورد", "On supplier credit")}</button>
+          <button aria-pressed={pay === "box"} onClick={() => setPay("box")}>{tr("من الصندوق", "From the box")}</button>
+          <button aria-pressed={pay === "owner"} onClick={() => setPay("owner")}>{tr("من مالي", "My own money")}</button>
+          <button aria-pressed={pay === "credit"} onClick={() => setPay("credit")}>{tr("دَين للمورد", "Supplier credit")}</button>
         </div>
+        {pay === "owner" && (
+          <p className="tile px-3 py-2 text-xs leading-5 text-[var(--muted)]">
+            {tr("تدخل البضاعة المحل بقيمتها، ويُسجَّل المبلغ من مالك الخاص؛ لا يُخصم من الصندوق.", "The goods enter the shop at their value and the amount is recorded as your own money; nothing comes out of the cash box.")}
+          </p>
+        )}
         {credit && (
           <div className="space-y-2">
             <select className="field" value={personId} onChange={(e) => setPersonId(e.target.value)} aria-label={tr("المورد", "Supplier")}>

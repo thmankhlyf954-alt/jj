@@ -184,32 +184,83 @@ test("selling: Enter on a partial search adds nothing; on an exact name it adds 
   await expect(page.getByRole("region", { name: "فاتورة البيع" }).getByText("صابون غار حلبي")).toBeVisible();
 });
 
-test("a new cash box asks for its opening cash, recorded against the opening balance (not profit)", async ({ page }) => {
+test("a new cash box starts at zero: no opening balance is asked", async ({ page }) => {
   const calls = await mockBackend(page);
   await page.route("https://mock.supabase.co/rest/v1/rpc/get_cash_shift", (r) => r.fulfill({ json: {
     cashbox_id: "cb1", cashbox_name: "صندوق الفرع 2 USD", currency: "USD", since: null, opening_minor: "0", expected_minor: "0",
     groups: {}, sales_count: 0, last_count: null } }));
-  await page.route("https://mock.supabase.co/rest/v1/cashboxes*", (r) => r.fulfill({ json: [
-    { id: "cb1", branch_id: "33333333-3333-3333-3333-333333333333", currency: "USD", account_id: "acc-box" }] }));
-  await page.route("https://mock.supabase.co/rest/v1/accounts*", (r) => r.fulfill({ json: [{ id: "acc-3000" }] }));
-  await page.route("https://mock.supabase.co/rest/v1/rpc/post_journal_entry_safe", async (r) => {
-    calls.push({ fn: "post_journal_entry_safe", args: JSON.parse(r.request().postData() || "{}") });
-    return r.fulfill({ json: "je-1" });
-  });
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
   await page.getByRole("dialog").getByText("الصندوق", { exact: true }).click();
-  await page.getByRole("button", { name: "عدّ الصندوق · رصيد البداية" }).click();
+  await page.getByRole("button", { name: "عدّ الصندوق" }).click();
   await expect(page.getByText("صندوق جديد")).toBeVisible();
-  await page.getByRole("textbox", { name: /رصيد البداية/ }).fill("120");
-  await page.getByRole("button", { name: "حفظ رصيد البداية" }).click();
-  await expect.poll(() => calls.filter((c) => c.fn === "post_journal_entry_safe").length).toBe(1);
-  expect(calls.filter((c) => c.fn === "record_cash_count")).toHaveLength(0);
-  expect(calls.find((c) => c.fn === "post_journal_entry_safe")!.args.p_lines).toEqual([
-    { account_id: "acc-box", currency: "USD", debit: "12000", credit: "0" },
-    { account_id: "acc-3000", currency: "USD", debit: "0", credit: "12000" },
-  ]);
+  await expect(page.getByText(/يبدأ من صفر، ولا يحتاج رصيد بداية/)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /رصيد البداية/ })).toHaveCount(0);
+  expect(calls.filter((c) => c.fn === "post_journal_entry_safe")).toHaveLength(0);
+});
+
+test("the four boxes on the home screen add up, in both currencies, and open their screens", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("sama-fx:11111111-1111-1111-1111-111111111111", JSON.stringify({ local: "SYP", rate: "13000" })));
+  await mockBackend(page);
+  await page.goto("/");
+  const card = page.getByTestId("shop-boxes");
+  await expect(card.locator("[data-box=cash]")).toContainText("150.00");
+  await expect(card.locator("[data-box=cash]")).toContainText("صندوق SYP");
+  await expect(card.locator("[data-box=cash]")).toContainText("2,500,000.00"); // the lira box, apart
+  await expect(card.locator("[data-box=stock]")).toContainText("3,200.00");
+  await expect(card.locator("[data-box=stock]")).toContainText("41,600,000.00"); // ≈ in lira at 13,000
+  await expect(card.locator("[data-part=collected]")).toContainText("610.00");
+  await expect(card.locator("[data-part=collected]")).toContainText("95%");
+  await expect(card.locator("[data-part=pending]")).toContainText("30.00");
+  await expect(card.locator("[data-box=general]")).toContainText("3,305.00");
+  await card.locator("[data-box=stock]").click();
+  await expect(page.getByRole("button", { name: "صنف جديد" })).toBeVisible();
+});
+
+test("figures that do not add up are never shown as boxes", async ({ page }) => {
+  await mockBackend(page);
+  await page.route("https://mock.supabase.co/rest/v1/rpc/get_shop_boxes", (r) => r.fulfill({ json: { currency: "USD", cash_minor: "1", other_cash: [], stock_minor: "0",
+    receivable_minor: "0", payable_minor: "0", profit_minor: "5", collected_profit_minor: "1", pending_profit_minor: "1", expenses_minor: "0", worth_minor: "1", other_minor: "0" } }));
+  await page.goto("/");
+  const card = page.getByTestId("shop-boxes");
+  await expect(card).toBeVisible();
+  await expect(card.locator("[data-box]")).toHaveCount(0);
+});
+
+test("receiving with «من مالي»: one owner-funded purchase, the cash box is not used", async ({ page }) => {
+  const calls = await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await page.getByRole("button", { name: "استلام بضاعة: صابون غار حلبي" }).click();
+  const sheet = page.getByRole("dialog", { name: /استلام بضاعة/ });
+  await sheet.getByRole("textbox").first().fill("10");
+  await sheet.getByRole("textbox").nth(1).fill("0.50");
+  await sheet.getByRole("button", { name: "من مالي" }).click();
+  await expect(sheet.getByText(/لا يُخصم من الصندوق/)).toBeVisible();
+  await sheet.getByRole("button", { name: "استلام وتحديث المخزون" }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_owner_funded_purchase").length).toBe(1);
+  expect(calls.filter((c) => c.fn === "record_shop_trade")).toHaveLength(0);
+  expect(calls.find((c) => c.fn === "record_owner_funded_purchase")!.args).toMatchObject({
+    p_lines: [{ product_id: "p2", qty_milli: "10000", unit_minor: "50" }], p_contact: null,
+  });
+});
+
+test("the supplier invoice also offers «من مالي», with no cash inputs", async ({ page }) => {
+  const calls = await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await page.getByRole("button", { name: "فاتورة مورد" }).click();
+  await page.getByText("صابون غار حلبي").first().click();
+  await page.getByPlaceholder("سعر الشراء").fill("0.80");
+  await page.getByRole("button", { name: "من مالي" }).click();
+  await page.getByRole("button", { name: "شراء", exact: true }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_owner_funded_purchase").length).toBe(1);
+  expect(calls.filter((c) => c.fn === "record_shop_trade")).toHaveLength(0);
 });
 
 test("inventory and purchases are one section; a carton purchase is sent as exact piece lines", async ({ page }) => {

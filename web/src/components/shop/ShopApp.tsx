@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, KeyRound, LogOut, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { localizeErrorText } from "@/lib/rpc-errors";
+import { ShopBoxesCard } from "./ShopBoxes";
 import { withBasePath } from "@/lib/base-path";
 import type { Receipt } from "@/lib/share";
 import { clearDeviceCaches, readSavedContext, readSavedToday, sameContext, saveContext, saveToday } from "@/lib/fast-start";
@@ -16,9 +17,8 @@ import { installErrorReporting } from "@/lib/error-report";
 import { checkDevice, deviceLabel, rememberKicked, takeKicked } from "@/lib/device-session";
 import { isNative, openExternal } from "@/lib/native-share";
 import { nativeGoogleSignIn } from "@/lib/native-oauth";
-import { createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
+import { createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, subscriptionState, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { needsTodayRate } from "@/lib/cash-book";
-import { parseMinor } from "@/lib/money";
 import { canManage, StaffSheet, subscriptionLine } from "./ShopAdmin";
 import { ScanSell } from "./ScanSell";
 import { ReturnSheet, canReturn } from "./ReturnSheet";
@@ -672,7 +672,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                 </div>
               )}
               {tab === "home" && <Dashboard shortcuts={shortcuts} learned={learned} ctx={ctx} notify={notify} today={todayShown} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
-                fullAccess={fullAccess} go={go} openReceipt={(id) => void openReceipt(id)} openPro={fullAccess ? openPro : null} userName={userName} reloadKey={todayKey} />}
+                fullAccess={fullAccess} go={go} openReceipt={(id) => void openReceipt(id)} openPro={fullAccess ? openPro : null} userName={userName} reloadKey={todayKey}
+                boxes={fullAccess ? <ShopBoxesCard ctx={ctx} go={go} reloadKey={todayKey} /> : null} />}
               {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} openReceipt={(id) => void openReceipt(id)} onInvoice={() => go("buy")} />}
               {tab === "buy" && (
                 <div className="space-y-2">
@@ -994,7 +995,6 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
   const [mode, setMode] = useState<"choose" | "owner" | "staff">("choose");
   const [name, setName] = useState("");
   const [currency, setCurrency] = useState("USD");
-  const [cash, setCash] = useState("");
   const [busy, setBusy] = useState(false);
   const [email, setEmail] = useState("");
   useEffect(() => { void supabase.auth.getUser().then(({ data }) => setEmail(data.user?.email ?? "")); }, []);
@@ -1003,10 +1003,6 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
     setBusy(true);
     try {
       await createShop(supabase, name, currency);
-      if (cash.trim()) {
-        const c = await loadContext(supabase);
-        if (c) await recordOpeningCash(supabase, c, parseMinor(cash, c.decimals));
-      }
       notify("ok", tr("جاهز. ابدأ بأول عملية بيع.", "Ready. Start with your first sale."));
       onDone();
     }
@@ -1054,11 +1050,6 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
             <button key={c} onClick={() => setCurrency(c)} aria-pressed={currency === c} className={`btn !px-0 num ${currency === c ? "btn-primary" : "btn-soft"}`}>{c}</button>
           ))}
         </div>
-      </div>
-      <div>
-        <div className="mb-1 text-sm text-[var(--p-muted)]">{tr(`كم في الصندوق الآن؟ (${currency})`, `Cash in the drawer now? (${currency})`)}</div>
-        <input className="field num" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} placeholder="0" />
-        <p className="mt-1 text-xs leading-5 text-[var(--p-muted)]">{tr("النقد الموجود في درج المحل اليوم، حتى تكون أرقام الصندوق صحيحة من البداية.", "The cash in your drawer today, so cash figures are right from day one.")}</p>
       </div>
       <button onClick={() => void go()} disabled={busy} className="btn btn-primary w-full !min-h-12 text-base">{busy ? "…" : tr("ابدأ", "Start")}</button>
       <button onClick={() => setMode("choose")} className="w-full py-2 text-sm text-[var(--p-muted)]">{tr("رجوع", "Back")}</button>

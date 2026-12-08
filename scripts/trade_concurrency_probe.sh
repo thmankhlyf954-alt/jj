@@ -179,3 +179,22 @@ seeded=600000
 [ "$pacc" = "4" ] && [ "$pret" = "4000" ] && [ "$pc" = "1" ] && [ "$pr" = "4" ] && [ "$unbalanced" = "0" ] \
   || { echo "FAIL: purchase returns exceeded the purchase or were duplicated"; exit 1; }
 echo "PASS: purchase returns never exceed the purchase, no duplicates, balanced ledger, inventory GL = stock value ($inv_gl)"
+
+# ---------------------------------------------------------------- F) goods bought with the owner's money (0083)
+# 5 simultaneous taps with one key -> 1 created, 4 replayed, and the owner's money entered once.
+own_one() { { as_user; cat <<SQL
+select public.record_owner_funded_purchase('$ORG','e5300000-0000-0000-0000-000000000001',null,'USD',
+ '[{"product_id":"f5300000-0000-0000-0000-000000000001","qty_milli":"2000","unit_minor":"700"}]',
+ 'f5310000-0000-0000-0000-000000000001','probe-owner-same-01','2026-04-07')->>'replayed';
+select pg_sleep(0.2);
+commit;
+SQL
+} | q 2>/dev/null | grep -E '^(true|false)$' || echo refused; }
+for i in 1 2 3 4 5; do own_one > "$tmp/own$i" & done; wait
+oc=$(cat "$tmp"/own* | grep -c '^false$' || true); orp=$(cat "$tmp"/own* | grep -c '^true$' || true)
+ofunds=$(q -c "select count(*) from journal_entries where org_id='$ORG' and idempotency_key = 'probe-owner-same-01:owner-funds'")
+unbalanced=$(q -c "select count(*) from (select 1 from journal_lines where org_id='$ORG' group by entry_id, currency having sum(debit) <> sum(credit)) x")
+echo "owner-funded purchase, same key x5: created=$oc replayed=$orp owner-funds entries=$ofunds unbalanced=$unbalanced"
+[ "$oc" = "1" ] && [ "$orp" = "4" ] && [ "$ofunds" = "1" ] && [ "$unbalanced" = "0" ] \
+  || { echo "FAIL: an owner-funded purchase was duplicated"; exit 1; }
+echo "PASS: an owner-funded purchase is recorded once under concurrency, the owner's money entered once"
