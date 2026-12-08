@@ -9,6 +9,8 @@ import { usdCents } from "@/lib/cash-book";
 import type { ShopContext } from "@/lib/shop";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { Icon3D, type Icon3DName, type Icon3DTone } from "@/components/premium/Icon3D";
+import { PendingOps } from "./PendingOps";
+import type { OutboxItem } from "@/lib/outbox";
 
 const ICON: Record<ActivityKind, { icon: Icon3DName; tile: Icon3DTone }> = {
   sale: { icon: "sales", tile: "green" }, purchase: { icon: "purchases", tile: "blue" }, return: { icon: "invoice", tile: "orange" },
@@ -38,7 +40,9 @@ function when(at: string, lang: "ar" | "en") {
  * canCancelOps: owner/admin only (the button is a convenience; the server checks the role again).
  * onChanged: called after a cancel so balances and today's figures reload.
  */
-export function ActivityFeed({ ctx, canCancelOps = false, notify, onChanged }: {
+export function ActivityFeed({ ctx, canCancelOps = false, notify, onChanged, pending = [] }: {
+  /** Operations kept on this device, listed first with a «بانتظار الإرسال» mark. */
+  pending?: OutboxItem[];
   ctx: ShopContext; canCancelOps?: boolean; notify?: (type: "ok" | "err", text: string) => void; onChanged?: () => void;
 }) {
   const tr = useTr();
@@ -79,9 +83,10 @@ export function ActivityFeed({ ctx, canCancelOps = false, notify, onChanged }: {
   const usd = (a: Activity) => (a.currency === ctx.currency && a.currency !== "USD" ? usdCents(a.amountMinor, a.fxRate, ctx.decimals) : null);
   return (
     <div>
-      {savedCopy && !error && <p className="mb-2 rounded-xl bg-[var(--warn-soft,#FFF4E5)] p-3 text-[13px]">{tr("دون إنترنت: آخر نسخة محفوظة على الجهاز. العمليات المحفوظة دون إنترنت تظهر في الشريط أعلى الشاشة.", "Offline: the last copy saved on this device. Operations kept offline show in the bar at the top.")}</p>}
+      {savedCopy && !error && <p className="mb-2 rounded-xl bg-[var(--warn-soft,#FFF4E5)] p-3 text-[13px]">{tr("دون إنترنت: آخر نسخة محفوظة على الجهاز.", "Offline: the last copy saved on this device.")}</p>}
+      {pending.length > 0 && <div className="mb-3"><PendingOps ctx={ctx} items={pending} /></div>}
       {error && <p className="mb-2 rounded-xl bg-[var(--warn-soft,#FFF4E5)] p-3 text-[13px]">{tr("تعذر تحميل السجل. تحقق من الإنترنت.", "Could not load the history. Check the internet.")}</p>}
-      {!busy && !items.length && !error && <p className="py-8 text-center text-sm text-[var(--p-muted)]">{tr("لا عمليات بعد.", "No operations yet.")}</p>}
+      {!busy && !items.length && !error && !pending.length && <p className="py-8 text-center text-sm text-[var(--p-muted)]">{tr("لا عمليات بعد.", "No operations yet.")}</p>}
       <ul className="space-y-1">
         {items.map((a, i) => (
           <li key={`${a.at}-${a.kind}-${i}`} className={`rounded-2xl px-2 py-2 hover:bg-[var(--p-surface-2,#F2F4F8)] ${a.voided ? "opacity-60" : ""}`}>

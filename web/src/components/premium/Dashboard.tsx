@@ -435,6 +435,11 @@ function TodayPanel({ ctx, today, busy, onRefresh, profitToday, go }: {
               <span className="flex-1 text-[13px] font-semibold">{tr("في الصندوق الآن", "Cash in drawer")}</span>
               <Amount ctx={ctx} value={today.cash} className="text-[17px] font-bold" />
             </div>
+            {!!today.queued && (
+              <p className="col-span-2 rounded-xl bg-[var(--p-gold-soft)] px-3 py-2 text-[12.5px] leading-6">
+                {tr(`تشمل الأرقام ${today.queued} عملية محفوظة على الجهاز بانتظار الإرسال.`, `Figures include ${today.queued} operation(s) kept on this device, waiting to be sent.`)}
+              </p>
+            )}
           </div>
         )}
       </div>

@@ -293,6 +293,45 @@ export function outboxSummary(items: OutboxItem[]): { pending: number; failed: n
   return { pending, failed, pendingCash };
 }
 
+export type QueuedTotals = {
+  /** Operations still waiting to be sent (refused ones are not counted). */
+  count: number;
+  /** Sales dated `day`: their total and how many. */
+  sales: bigint; salesCount: number;
+  /** Cash in minus cash out: all of it, and only what is dated `day`. */
+  cash: bigint; cashToday: bigint; cashInToday: bigint; cashOutToday: bigint;
+  /** Change to what customers owe the shop and what the shop owes suppliers. */
+  owedToMe: bigint; iOwe: bigint;
+};
+
+/**
+ * What the operations waiting on this device add to the shop's figures, so the home screen and
+ * the cash box show them before they are sent. Only the shop currency counts.
+ */
+export function queuedTotals(items: OutboxItem[], currency: string, day: string): QueuedTotals {
+  const t: QueuedTotals = { count: 0, sales: 0n, salesCount: 0, cash: 0n, cashToday: 0n, cashInToday: 0n, cashOutToday: 0n, owedToMe: 0n, iOwe: 0n };
+  for (const s of items) {
+    if (s.status === "failed" || s.currency !== currency || s.op === "contact") continue;
+    t.count++;
+    const c = cashEffect(s);
+    t.cash += c;
+    if (s.date === day) {
+      t.cashToday += c;
+      if (c > 0n) t.cashInToday += c; else t.cashOutToday -= c;
+    }
+    if (s.op === "trade") {
+      const credit = BigInt(s.totalMinor) - BigInt(s.paidMinor);
+      if (s.kind === "sales") {
+        t.owedToMe += credit;
+        if (s.date === day) { t.sales += BigInt(s.totalMinor); t.salesCount++; }
+      } else t.iOwe += credit;
+    } else if (s.op === "payment") {
+      if (s.side === "receivable") t.owedToMe -= BigInt(s.amountMinor); else t.iOwe -= BigInt(s.amountMinor);
+    }
+  }
+  return t;
+}
+
 /**
  * How much the queued (not refused) operations change one person's debt: credit trades add,
  * payments subtract. Used to show the right balance offline and to stop paying twice.

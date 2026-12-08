@@ -125,3 +125,33 @@ test("offline: a sale of an item that ran out is refused at once, like online, w
   }
   await expect(page.getByText(/بانتظار الإرسال/)).toHaveCount(0);
 });
+
+test("waiting operations show in the home figures, the cash box and the history, marked «بانتظار الإرسال»", async ({ page }) => {
+  await mockBackend(page);
+  // The server cannot be reached for sending, so the sale stays waiting on the device.
+  await page.route("https://mock.supabase.co/rest/v1/rpc/record_shop_trade", (r) => r.abort("internetdisconnected"));
+  const d = new Date();
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const waiting = {
+    op: "trade", kind: "sales", key: "offline-sale-w1", orgId: ORG, branchId: "b1", currency: "USD", date: day, createdAt: Date.now(),
+    status: "pending", attempts: 0, contactId: null, cashboxId: "cb1",
+    lines: [{ product_id: "p1", qty_milli: "1000", unit_minor: "75", name: "مياه معدنية" }], paidMinor: "75", totalMinor: "75",
+  };
+  await page.addInitScript(([key, items]) => { if (!localStorage.getItem(key as string)) localStorage.setItem(key as string, items as string); },
+    [`sama-outbox:${ORG}:${USER}`, JSON.stringify([waiting])]);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  // The figures panel exists in the wide and the narrow layout; one of them is on screen.
+  await expect(page.locator("p:visible", { hasText: "تشمل الأرقام 1 عملية محفوظة على الجهاز بانتظار الإرسال." })).toHaveCount(1);
+
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("الصندوق", { exact: true }).click();
+  await expect(page.getByText(/محسوبة في الأرقام أعلاه/)).toBeVisible();
+  await expect(page.getByText("بيع: مياه معدنية")).toBeVisible();
+  await expect(page.getByText("+0.75")).toBeVisible();
+
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("سجل العمليات").click();
+  await expect(page.getByText("بيع: مياه معدنية")).toBeVisible();
+  await expect(page.locator("section").getByText("بانتظار الإرسال", { exact: true })).toBeVisible();
+});
