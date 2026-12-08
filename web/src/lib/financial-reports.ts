@@ -12,10 +12,11 @@ const big = (v: unknown): bigint => {
   return BigInt(s);
 };
 
-/** Parses the `accounts` array of get_financial_summary; unknown rows are refused, not guessed. */
+/** Parses the `accounts` array of get_financial_summary. A missing list or a bad amount is refused,
+ * never shown as zeros that would look "balanced". */
 export function parseLedger(raw: unknown): LedgerAccount[] {
   const list = (raw as { accounts?: unknown } | null)?.accounts;
-  if (!Array.isArray(list)) return [];
+  if (!Array.isArray(list)) throw new Error("ملخص الدفتر غير صالح");
   return list.map((r) => {
     const o = r as Record<string, unknown>;
     return {
