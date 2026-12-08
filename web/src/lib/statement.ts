@@ -379,5 +379,6 @@ export function statementText(s: StatementTextInput): string {
   out.push(`${sales ? "الرصيد المتبقي عليكم" : "الرصيد المتبقي لكم"}: ${m(s.totals.balance)} ${c}`);
   out.push(rule);
   out.push("شكراً لتعاملكم");
+  out.push("تم إنشاء الكشف ببرنامج سما المحاسبي");
   return out.join("\n");
 }

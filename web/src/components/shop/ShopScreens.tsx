@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { shareNodeAsImage } from "@/lib/share-image";
+import { ReminderCard, type ReminderCardData } from "./ReminderCard";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { isPack } from "@/lib/pack";
 import { useBarcodeScan } from "./BarcodeCamera";
@@ -827,9 +828,30 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
     const text = debtReminderText({ name: b.name, shop: ctx.orgName, amount: dueOf(b), currency: ctx.currency, decimals: ctx.decimals });
     openExternal(whatsappLink(normalizePhone(b.phone, dial), text));
   }
+  // The reminder as a picture: drawn off screen, turned into a PNG and shared (WhatsApp shows a photo).
+  const [card, setCard] = useState<ReminderCardData | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  function remindImage(b: Balance) {
+    const ld = linked.get(b.contactId);
+    const d = new Date();
+    setCard({
+      shop: ctx.orgName, name: b.name, amount: dueOf(b), currency: ctx.currency, decimals: ctx.decimals,
+      usdCents: ld ? ld.linked : null,
+      date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
+    });
+  }
+  useEffect(() => {
+    if (!card || !cardRef.current) return;
+    let live = true;
+    shareNodeAsImage(cardRef.current, `${tr("تذكير", "reminder")}-${card.name}.png`, tr(`تذكير ${card.name}`, `Reminder ${card.name}`))
+      .catch((e) => notify("err", tr("تعذر تجهيز الصورة: ", "Could not prepare the picture: ") + (e instanceof Error ? e.message : String(e))))
+      .finally(() => { if (live) setCard(null); });
+    return () => { live = false; };
+  }, [card, notify, tr]);
 
   return (
     <div className="space-y-3 pt-4">
+      {card && <div aria-hidden style={{ position: "fixed", top: 0, left: -10000, pointerEvents: "none" }}><ReminderCard ref={cardRef} d={card} /></div>}
       <div className="seg">
         <button aria-pressed={side === "receivable"} onClick={() => { setSide("receivable"); setOpen(null); }}>{tr("الديون", "Debts")}</button>
         <button aria-pressed={side === "payable"} onClick={() => { setSide("payable"); setOpen(null); }}>{tr("دين خاص بي", "My debts")}</button>
@@ -883,10 +905,13 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
                 })()}
                 <div className="flex gap-2">
                   {b.side === "receivable" && (
-                    <button onClick={() => remind(b)} className="btn btn-soft flex-1">
+                    <button onClick={() => remindImage(b)} disabled={!!card} className="btn btn-soft flex-1">
                       <svg viewBox="0 0 24 24" className="h-4 w-4 fill-[#1f9d6b]" aria-hidden><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm5.3 14.1c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .1-3.3-.8-2.8-1.1-4.5-4-4.6-4.2-.1-.2-1.1-1.5-1.1-2.8 0-1.3.7-2 1-2.3.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.4 0 .5l-.4.6-.4.4c-.1.2-.3.3-.1.6.2.3.8 1.4 1.8 2.2 1.2 1 2.2 1.4 2.5 1.5.3.2.5.1.7-.1l.9-1.1c.2-.3.4-.2.7-.1l2 .9c.3.1.5.2.5.3.1.2.1.7-.1 1.2Z"/></svg>
-                      {tr("تذكير بواتساب", "WhatsApp reminder")}
+                      {card ? "…" : tr("تذكير كصورة", "Reminder as picture")}
                     </button>
+                  )}
+                  {b.side === "receivable" && (
+                    <button onClick={() => remind(b)} className="btn btn-soft" aria-label={tr(`تذكير نصي بواتساب لـ ${b.name}`, `WhatsApp text reminder to ${b.name}`)}>{tr("نص", "Text")}</button>
                   )}
                   {b.phone && <button onClick={() => openExternal(`tel:${b.phone}`)} className="btn btn-soft" aria-label={tr(`اتصال بـ ${b.name}`, `Call ${b.name}`)}><Phone className="h-4 w-4" /></button>}
                 </div>
@@ -953,6 +978,7 @@ export function ReceiptView({ ctx, receipt, fresh, onClose, notify, onReturn }: 
           </>
         )}
         <p className="mt-4 text-center text-sm text-[var(--muted)]">{receipt.kind === "sales" ? tr("شكراً لزيارتكم", "Thank you for your visit") : tr("شكراً لتعاملكم", "Thank you for your business")}</p>
+        <p className="mt-1 text-center text-[11px] text-[var(--muted)]">{tr("تم إنشاء الفاتورة ببرنامج سما المحاسبي", "Invoice made with Sama accounting app")}</p>
       </div>
       <button type="button" disabled={imgBusy} className="btn mb-2 w-full !min-h-14 !bg-[#25D366] text-base font-bold !text-white" onClick={() => void sendImage()}>
         <ImageIcon className="h-5 w-5" />{imgBusy ? tr("جارِ تجهيز الصورة…", "Preparing the picture…") : tr("إرسال الفاتورة كصورة (واتساب)", "Send as a picture (WhatsApp)")}
