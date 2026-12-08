@@ -191,7 +191,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
                 ...(fullAccess ? [{ ar: "صافي ربح اليوم", en: "Net profit today", v: profitToday?.net, neg: !!profitToday && profitToday.net < 0n,
                   sub: profitToday?.estimated ? tr("تقديري", "Estimate") : ctx.currency, icon: <PiggyBank className="h-4 w-4" /> }] : []),
                 { ar: "في الصندوق", en: "Cash", v: today?.cash, sub: ctx.currency, icon: <Wallet className="h-4 w-4" /> },
-                { ar: "لي عند الناس", en: "Owed to me", v: today?.owedToMe, sub: ctx.currency, icon: <HandCoins className="h-4 w-4" /> },
+                { ar: "الديون", en: "Debts", v: today?.owedToMe, sub: ctx.currency, icon: <HandCoins className="h-4 w-4" /> },
               ];
               return (
                 <div className={`mt-4 grid gap-2 ${cards.length === 4 ? "grid-cols-2" : "grid-cols-3"}`}>
@@ -423,11 +423,11 @@ function TodayPanel({ ctx, today, busy, onRefresh, profitToday, go }: {
         {today && (
           <div className="mt-4 grid grid-cols-2 gap-2">
             <button type="button" onClick={() => go("debts")} className="rounded-2xl bg-[var(--p-surface-2)] px-3 py-2.5 text-start">
-              <div className="text-[12px] text-[var(--p-muted)]">{tr("لي عند الناس", "Owed to me")}</div>
+              <div className="text-[12px] text-[var(--p-muted)]">{tr("الديون", "Debts")}</div>
               <Amount ctx={ctx} value={today.owedToMe} className="text-[16px] font-bold text-[var(--p-gold)]" />
             </button>
             <button type="button" onClick={() => go("debts")} className="rounded-2xl bg-[var(--p-surface-2)] px-3 py-2.5 text-start">
-              <div className="text-[12px] text-[var(--p-muted)]">{tr("عليّ للناس", "I owe")}</div>
+              <div className="text-[12px] text-[var(--p-muted)]">{tr("دين خاص بي", "My debts")}</div>
               <Amount ctx={ctx} value={today.iOwe} className="text-[16px] font-bold text-[var(--p-red)]" />
             </button>
             <div className="col-span-2 flex items-center gap-3 rounded-2xl bg-[var(--p-surface-2)] px-3 py-2.5">
