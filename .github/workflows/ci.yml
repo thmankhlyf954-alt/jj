@@ -58,6 +58,8 @@ jobs:
   # Browser tests of the built app against a mocked Supabase: opening, scan & sell, offline sale
   # and its later sending, and the carton purchase in the inventory & purchases section.
   e2e:
+    # Runs on the PR; the merge commit is the same code, so it is not run again (saves Actions minutes).
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -90,6 +92,8 @@ jobs:
           retention-days: 7
 
   database:
+    # Runs on the PR; the merge commit is the same code, so it is not run again (saves Actions minutes).
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
