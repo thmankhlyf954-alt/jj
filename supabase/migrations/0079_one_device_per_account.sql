@@ -79,8 +79,28 @@ as $function$
     and public.session_ok()
 $function$;
 
+-- When a sign-in session started (auth.sessions), or null where that table is not available.
+create or replace function public.session_started(p_session text)
+returns timestamptz
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, public, auth, pg_temp
+as $function$
+declare v timestamptz;
+begin
+  if to_regclass('auth.sessions') is null or p_session is null or p_session !~ '^[0-9a-fA-F-]{36}$' then return null; end if;
+  execute 'select created_at from auth.sessions where id = $1::uuid' into v using p_session;
+  return v;
+exception when others then return null;
+end;
+$function$;
+revoke all on function public.session_started(text) from public, anon, authenticated;
+
 -- Called right after signing in: this session becomes the account's device. Returns the label
 -- of the device it replaced (null when there was none or it is the same session).
+-- The newest sign-in wins: a session that started before the claimed one cannot take the
+-- account back (a replaced device must sign in again, which makes a newer session).
 create or replace function public.claim_session(p_label text)
 returns jsonb
 language plpgsql
@@ -95,6 +115,11 @@ begin
   if v_user is null then raise exception 'not authenticated' using errcode = '42501'; end if;
   if v_sid is null then raise exception 'no session in the access token' using errcode = '22023'; end if;
   select * into v_old from public.device_sessions where user_id = v_user for update;
+  if v_old.user_id is not null and v_old.session_id <> v_sid
+     and public.session_started(v_sid) is not null and public.session_started(v_old.session_id) is not null
+     and public.session_started(v_sid) < public.session_started(v_old.session_id) then
+    raise exception 'signed in on another device: sign in again here' using errcode = '42501';
+  end if;
   insert into public.device_sessions(user_id, session_id, device_label, claimed_at)
   values (v_user, v_sid, left(nullif(btrim(coalesce(p_label, '')), ''), 120), now())
   on conflict (user_id) do update set session_id = excluded.session_id, device_label = excluded.device_label, claimed_at = now();
@@ -123,6 +148,27 @@ revoke all on function public.claim_session(text) from public, anon;
 revoke all on function public.session_status() from public, anon;
 grant execute on function public.claim_session(text) to authenticated;
 grant execute on function public.session_status() to authenticated;
+
+-- The platform owner's powers follow the same rule: a replaced session loses them too.
+do $owner$
+declare v_def text;
+begin
+  select pg_get_functiondef('public.is_platform_owner()'::regprocedure) into v_def;
+  if v_def !~ 'session_ok' then
+    execute $f$
+      create or replace function public.is_platform_owner()
+      returns boolean
+      language sql
+      stable
+      security definer
+      set search_path = pg_catalog, public, auth, pg_temp
+      as $b$
+        select exists (select 1 from public.platform_owners where user_id = (select auth.uid())) and public.session_ok()
+      $b$;
+    $f$;
+  end if;
+end
+$owner$;
 
 comment on table public.device_sessions is 'The one sign-in session (device) each account may use; set by claim_session at sign-in.';
 

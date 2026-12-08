@@ -54,3 +54,16 @@ test("device names", () => {
   assert.equal(deviceLabel(true, "Android Mobile"), "هاتف (التطبيق)");
   assert.equal(deviceLabel(false, "Mozilla/5.0 (Windows NT 10.0)"), "متصفح على Windows");
 });
+
+test("an older sign-in refused by the server counts as replaced", async () => {
+  const sb = fakeSb("s-older-session", () => ({ error: { message: "signed in on another device: sign in again here" } }));
+  assert.deepEqual(await checkDevice(sb, "x", mem()), { state: "kicked", other: null });
+});
+
+test("without storage the claim is remembered for this run, so it is made only once", async () => {
+  const broken = { getItem: () => { throw new Error("no storage"); }, setItem: () => { throw new Error("no storage"); }, removeItem: () => undefined };
+  const sb = fakeSb("s-nostore-session", (fn) => (fn === "claim_session" ? { data: { replaced: false } } : { data: { current: true } }));
+  await checkDevice(sb, "x", broken);
+  await checkDevice(sb, "x", broken);
+  assert.deepEqual((sb as unknown as { calls: string[] }).calls, ["claim_session", "session_status"]);
+});

@@ -4,6 +4,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 const KEY = "sama-device:";
+// When storage is unavailable, the claim is remembered for this run, so the device never keeps
+// claiming the account over and over.
+const claimedHere = new Map<string, string>();
 export const KICKED_KEY = "sama-kicked";
 
 type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -43,9 +46,14 @@ export async function checkDevice(sb: SupabaseClient, label: string, kv: KV | nu
     const sid = sessionIdOf(s?.access_token);
     if (!s || !sid) return { state: "unknown" };
     const key = `${KEY}${s.user.id}`;
-    if (kv?.getItem(key) !== sid) {
+    let stored: string | null = claimedHere.get(key) ?? null;
+    try { stored = kv?.getItem(key) ?? stored; } catch { /* storage is optional */ }
+    if (stored !== sid) {
       const { data: r, error } = await sb.rpc("claim_session", { p_label: label });
+      // An older sign-in cannot take the account back: it must sign in again.
+      if (error && /another device/i.test(error.message ?? "")) return { state: "kicked", other: null };
       if (error) return { state: "unknown" };
+      claimedHere.set(key, sid);
       try { kv?.setItem(key, sid); } catch { /* storage is optional */ }
       const res = (r ?? {}) as { replaced?: boolean; previous_label?: string | null };
       return { state: "ok", replaced: res.replaced ? res.previous_label ?? "" : null };

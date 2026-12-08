@@ -37,6 +37,26 @@ select ok((select count(*) from public.accounts where org_id = current_setting('
 select public.as_041(null);
 select ok((select count(*) from public.accounts where org_id = current_setting('t.org')::uuid) > 0, 'a token without a session (service jobs) is not limited');
 
+-- The newest sign-in wins: an older session cannot take the account back by itself.
+reset role;
+create table if not exists auth.sessions (id uuid primary key, user_id uuid, created_at timestamptz);
+insert into auth.sessions(id, user_id, created_at) values
+  ('a4100000-0000-4000-8000-000000000001', 'e4100000-0000-0000-0000-000000000001', now() - interval '2 hours'),
+  ('a4100000-0000-4000-8000-000000000002', 'e4100000-0000-0000-0000-000000000001', now() - interval '1 hour');
+select public.as_041('a4100000-0000-4000-8000-000000000002');
+select lives_ok($$select public.claim_session('الجهاز الأحدث')$$, 'the newer sign-in claims the account');
+select public.as_041('a4100000-0000-4000-8000-000000000001');
+select throws_ok($$select public.claim_session('الجهاز الأقدم')$$, '42501', null, 'the older session cannot take it back without signing in again');
+select is((public.session_status()->>'current')::boolean, false, 'and stays refused');
+
+-- The platform owner's powers follow the same rule.
+reset role;
+insert into public.platform_owners(user_id) values ('e4100000-0000-0000-0000-000000000001') on conflict do nothing;
+select public.as_041('a4100000-0000-4000-8000-000000000001');
+select is(public.is_platform_owner(), false, 'a replaced session loses the platform owner''s powers');
+select public.as_041('a4100000-0000-4000-8000-000000000002');
+select is(public.is_platform_owner(), true, 'the current session keeps them');
+
 reset role;
 select ok(not has_function_privilege('anon', 'public.claim_session(text)', 'execute'), 'anon cannot claim');
 select ok(not has_table_privilege('authenticated', 'public.device_sessions', 'insert'), 'nobody writes device_sessions directly');

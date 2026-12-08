@@ -384,6 +384,9 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     if (!ctx || syncing.current) return;
     syncing.current = true;
     try {
+      // A device replaced by another one must not send: the server would refuse and the waiting
+      // operations would be marked refused. They stay waiting for the next sign-in here.
+      if (!(await deviceCheck())) { syncing.current = false; return; }
       const r = await syncOutbox(supabase, ctx);
       // Sending works quietly in the background: the bar empties by itself; only a refusal speaks.
       if (r.sent) changed();
@@ -391,7 +394,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     } catch { /* still offline */ }
     syncing.current = false;
     refreshOutbox();
-  }, [ctx, notify, tr, changed, refreshOutbox]);
+  }, [ctx, notify, tr, changed, refreshOutbox, deviceCheck]);
   useEffect(() => {
     if (phase !== "ready" || !ctx?.orgId) return;
     void sync();
