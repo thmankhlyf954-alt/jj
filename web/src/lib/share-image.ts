@@ -27,6 +27,11 @@ export async function shareNodeAsImage(node: HTMLElement, fileName: string, titl
   if (nav.canShare?.({ files: [file] }) && nav.share) {
     try { await nav.share({ files: [file], title }); return; } catch (e) { if (e instanceof Error && e.name === "AbortError") return; }
   }
+  // A blob link inside the page keeps the file name (a bare data: link saves as "download").
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = dataUrl; a.download = safe; a.click();
+  // Some browsers drop a non-Latin file name and save "download" with no extension.
+  a.href = url; a.download = /^[\x20-\x7e]+$/.test(safe) ? safe : `sama-${new Date().toISOString().slice(0, 10)}-${Date.now() % 100000}.png`; a.style.display = "none";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }

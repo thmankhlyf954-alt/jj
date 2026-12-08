@@ -96,5 +96,6 @@ export function receiptText(r: Receipt, shop: string, decimals: number): string 
   }
   out.push(rule);
   out.push(r.kind === "sales" ? "شكراً لزيارتكم" : "شكراً لتعاملكم");
+  out.push("تم إنشاء الفاتورة ببرنامج سما المحاسبي");
   return out.join("\n");
 }

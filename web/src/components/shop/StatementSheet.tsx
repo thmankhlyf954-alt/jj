@@ -386,6 +386,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
               <Money ctx={ctx} value={data.totals.balance} className="text-2xl font-bold" style={{ color: balanceColor }} />
             </div>
             <p className="mt-4 text-center text-sm" style={{ color: MUTED }}>{tr("شكراً لتعاملكم", "Thank you for your business")}</p>
+            <p className="mt-1 text-center text-[11px]" style={{ color: MUTED }}>{tr("تم إنشاء الكشف ببرنامج سما المحاسبي", "Statement made with Sama accounting app")}</p>
           </div>
 
           {/* Actions: the statement goes to the customer as a picture first, text stays as a fallback. */}
