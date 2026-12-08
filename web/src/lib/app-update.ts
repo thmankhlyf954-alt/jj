@@ -2,7 +2,9 @@
 // GitHub Releases (v1.0.<رقم البناء>) ويكتب رقمها في قاعدة بياناتنا. التطبيق يسأل خادمنا أولاً
 // (ثم GitHub احتياطياً) مرة كل ساعة وعند العودة للتطبيق، فإن وُجدت أحدث يعرض زر «تحديث».
 
-export const REPO = "thmankhlyf954-alt/jj";
+// The repository was renamed from "jj" to "sama" (page: thmankhlyf954-alt.github.io/sama).
+// GitHub forwards the old name, so apps installed before the rename still find updates.
+export const REPO = "thmankhlyf954-alt/sama";
 export const LATEST_APK = `https://github.com/${REPO}/releases/latest/download/sama.apk`;
 const CHECK_KEY = "sama-update-check";
 const EVERY_MS = 60 * 60 * 1000;
