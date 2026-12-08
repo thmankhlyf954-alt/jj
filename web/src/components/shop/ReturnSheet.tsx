@@ -4,7 +4,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { formatMinor, parseMinor } from "@/lib/money";
+import { parseMinor } from "@/lib/money";
+import { dualText, Money, useDual } from "@/components/premium/fx";
 import { qtyText } from "@/lib/share";
 import { loadReturnContext, recordSalesReturn, type ShopContext } from "@/lib/shop";
 import {
@@ -80,7 +81,8 @@ export function ReturnSheet({ ctx, notify, invoiceId, onClose, onDone }: {
     try { return previewReturn(rc, sel); } catch { return null; }
   }, [rc, sel]);
   const split = rc && preview ? splitRefund(preview.total, rc, mode) : { refund: 0n, credit: 0n };
-  const m = (v: bigint) => formatMinor(v, ctx.decimals);
+  const dual = useDual(ctx);
+  const m = (v: bigint) => dualText(ctx, dual, v);
 
   const submit = async () => {
     if (!rc || !preview || preview.total <= 0n || busy) return;
@@ -114,7 +116,7 @@ export function ReturnSheet({ ctx, notify, invoiceId, onClose, onDone }: {
         <div className="tile flex flex-col items-center gap-2 px-6 py-8 text-center">
           <RotateCcw className="h-8 w-8" style={{ color: MUTED }} aria-hidden />
           <p className="font-semibold">{tr("أُرجعت كل أصناف هذه الفاتورة", "Everything on this invoice was already returned")}</p>
-          {rc.returned > 0n && <p className="text-sm" style={{ color: MUTED }}>{tr("قيمة المرتجع", "Returned value")}: <span className="num" dir="ltr">{m(rc.returned)}</span> {ctx.currency}</p>}
+          {rc.returned > 0n && <p className="text-sm" style={{ color: MUTED }}>{tr("قيمة المرتجع", "Returned value")}: <Money ctx={ctx} minor={rc.returned} inline /></p>}
         </div>
       ) : (
         <div className="space-y-3 pb-2">
@@ -124,7 +126,7 @@ export function ReturnSheet({ ctx, notify, invoiceId, onClose, onDone }: {
           </div>
           {rc.returned > 0n && (
             <p className="rounded-lg px-3 py-2 text-xs" style={{ background: "var(--p-gold-soft, #FCF3DF)", color: GOLD_TEXT }}>
-              {tr("سبق إرجاع جزء من هذه الفاتورة بقيمة", "Part of this invoice was already returned, worth")} <span className="num" dir="ltr">{m(rc.returned)}</span> {ctx.currency}
+              {tr("سبق إرجاع جزء من هذه الفاتورة بقيمة", "Part of this invoice was already returned, worth")} <Money ctx={ctx} minor={rc.returned} inline />
             </p>
           )}
           <ul className="divide-y rounded-xl border" style={{ borderColor: LINE }}>
@@ -138,7 +140,7 @@ export function ReturnSheet({ ctx, notify, invoiceId, onClose, onDone }: {
                     <span className="block text-xs" style={{ color: MUTED }}>
                       {tr("المباع", "Sold")} <span className="num" dir="ltr">{qtyText(l.qtySold)}</span>
                       {" · "}{tr("يمكن إرجاع", "Returnable")} <span className="num" dir="ltr">{qtyText(l.qtyLeft)}</span>
-                      {" · "}<span className="num" dir="ltr">{m(l.unitMinor)}</span>
+                      {" · "}<Money ctx={ctx} minor={l.unitMinor} code={false} inline />
                     </span>
                   </span>
                   {done ? <span className="text-xs font-semibold" style={{ color: MUTED }}>{tr("مُرجع", "Returned")}</span>
@@ -167,11 +169,11 @@ export function ReturnSheet({ ctx, notify, invoiceId, onClose, onDone }: {
 
           <div className="space-y-1 rounded-xl border p-3 text-sm" style={{ borderColor: LINE }}>
             {preview && preview.tax > 0n && (
-              <div className="flex justify-between"><span style={{ color: MUTED }}>{tr("منها ضريبة", "Of which tax")}</span><span className="num" dir="ltr">{m(preview.tax)}</span></div>
+              <div className="flex justify-between"><span style={{ color: MUTED }}>{tr("منها ضريبة", "Of which tax")}</span><Money ctx={ctx} minor={preview.tax} code={false} inline /></div>
             )}
-            <div className="flex justify-between text-base font-bold"><span>{tr("قيمة المرتجع", "Return value")}</span><span><span className="num" dir="ltr">{m(preview?.total ?? 0n)}</span> <span className="cur-code text-sm font-bold opacity-90">{ctx.currency}</span></span></div>
-            {split.credit > 0n && <div className="flex justify-between font-semibold" style={{ color: GOLD_TEXT }}><span>{tr("يُخصم من دين الزبون", "Off the customer's debt")}</span><span className="num" dir="ltr">{m(split.credit)}</span></div>}
-            {split.refund > 0n && <div className="flex justify-between font-semibold" style={{ color: GREEN }}><span>{tr("يُرَدّ نقداً من الصندوق", "Cash back from the till")}</span><span className="num" dir="ltr">{m(split.refund)}</span></div>}
+            <div className="flex justify-between text-base font-bold"><span>{tr("قيمة المرتجع", "Return value")}</span><Money ctx={ctx} minor={preview?.total ?? 0n} className="text-end" /></div>
+            {split.credit > 0n && <div className="flex justify-between font-semibold" style={{ color: GOLD_TEXT }}><span>{tr("يُخصم من دين الزبون", "Off the customer's debt")}</span><Money ctx={ctx} minor={split.credit} code={false} className="text-end" /></div>}
+            {split.refund > 0n && <div className="flex justify-between font-semibold" style={{ color: GREEN }}><span>{tr("يُرَدّ نقداً من الصندوق", "Cash back from the till")}</span><Money ctx={ctx} minor={split.refund} code={false} className="text-end" /></div>}
           </div>
 
           <button type="button" className="btn btn-primary w-full" disabled={busy || !preview || preview.total <= 0n} onClick={() => void submit()}>

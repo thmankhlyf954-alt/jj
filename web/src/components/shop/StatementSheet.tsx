@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { FileText, Image as ImageIcon, Printer, RotateCcw, Search, Share2 } from "lucide-react";
 import { shareNodeAsImage } from "@/lib/share-image";
 import { supabase } from "@/lib/supabase";
-import { formatMinor } from "@/lib/money";
+import { Money as FxMoney } from "@/components/premium/fx";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
 import { clock, dialCodeFor, normalizePhone, qtyText, whatsappLink } from "@/lib/share";
 import { getLinkedDebt, setDebtLink, type ShopContext } from "@/lib/shop";
@@ -39,13 +39,9 @@ const PRINT_CSS = `@media print {
   .stmt-print .stmt-noprint { display: none !important; }
 }`;
 
+/** An amount with its equivalent in the other currency under it (also on the statement picture). */
 function Money({ ctx, value, className = "", style }: { ctx: ShopContext; value: bigint; className?: string; style?: CSSProperties }) {
-  return (
-    <span className={`whitespace-nowrap ${className}`} style={style}>
-      <span className="num" dir="ltr">{formatMinor(value, ctx.decimals)}</span>
-      <span className="cur-code ms-1.5 text-[0.72em] font-bold opacity-90">{ctx.currency}</span>
-    </span>
-  );
+  return <span style={style}><FxMoney ctx={ctx} minor={value} className={className} /></span>;
 }
 
 function WhatsAppIcon() {
@@ -210,7 +206,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
                   <>
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="font-semibold" style={{ color: GREEN }}>{tr("دَين مربوط بالدولار", "Dollar-linked debt")}</span>
-                      <span className="text-lg font-bold">$<span className="num" dir="ltr">{formatMinor(linked.linked, 2)}</span></span>
+                      <FxMoney ctx={ctx} minor={linked.linked} currency="USD" className="text-lg font-bold" />
                     </div>
                     {linked.due !== null && (
                       <div className="mt-1 flex items-baseline justify-between gap-2">
@@ -285,7 +281,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
                         </div>
                         {rest > 0n ? (
                           <span className="chip shrink-0 px-2.5 py-1 text-[11px] font-bold" style={{ background: sales ? "var(--p-gold-soft, #FCF3DF)" : "var(--p-red-soft, #FDE8EA)", color: sales ? GOLD_TEXT : RED }}>
-                            {tr("باقي", "Due")} <span className="num" dir="ltr">{formatMinor(rest, ctx.decimals)}</span>
+                            {tr("باقي", "Due")} <FxMoney ctx={ctx} minor={rest} code={false} inline />
                           </span>
                         ) : (
                           invoiceReturned(inv).returned >= inv.total ? (
@@ -311,8 +307,8 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
                               <tr key={i} className="align-top" style={hit ? { background: "var(--p-royal-soft, #E8F1FD)" } : undefined}>
                                 <td className="py-1 pe-2 font-semibold">{l.name}</td>
                                 <td className="py-1 text-center"><span className="num" dir="ltr">{qtyText(l.qtyMilli)}</span></td>
-                                <td className="py-1 text-center"><span className="num" dir="ltr">{formatMinor(l.unitMinor, ctx.decimals)}</span></td>
-                                <td className="py-1 text-end font-semibold"><span className="num" dir="ltr">{formatMinor(l.total, ctx.decimals)}</span></td>
+                                <td className="py-1 text-center"><FxMoney ctx={ctx} minor={l.unitMinor} code={false} subClassName="!text-[10px]" /></td>
+                                <td className="py-1 text-end font-semibold"><FxMoney ctx={ctx} minor={l.total} code={false} subClassName="!text-[10px]" /></td>
                               </tr>
                             );
                           }) : (
@@ -326,7 +322,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
                         {(inv.returns ?? []).map((r) => (
                           <div key={r.number} className="flex justify-between" style={{ color: RED }}>
                             <span>{tr("مرتجع", "Return")} <span className="num text-xs" dir="ltr">{r.number}</span> <span className="text-xs" style={{ color: MUTED }}>{dateText(parseIssueDate(r.date), lang)}</span></span>
-                            <span className="num" dir="ltr">−{formatMinor(r.total, ctx.decimals)}</span>
+                            <FxMoney ctx={ctx} minor={-r.total} code={false} />
                           </div>
                         ))}
                         {rest > 0n && <div className="flex justify-between font-semibold"><span>{tr("الباقي", "Remaining")}</span><Money ctx={ctx} value={rest} style={{ color: sales ? GOLD_TEXT : RED }} /></div>}
@@ -369,9 +365,9 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
                         </span>
                         <span className="text-end">
                           <span className="block text-sm font-bold" style={{ color: m.direction === -1 ? GREEN : "inherit" }}>
-                            <span className="num" dir="ltr">{m.direction === -1 ? "−" : "+"}{formatMinor(m.amount, ctx.decimals)}</span>
+                            <FxMoney ctx={ctx} minor={m.amount} sign={m.direction === -1 ? "-" : "+"} code={false} />
                           </span>
-                          <span className="block text-[11px]" style={{ color: MUTED }}>{tr("الرصيد", "Balance")} <span className="num" dir="ltr">{formatMinor(m.balanceAfter, ctx.decimals)}</span></span>
+                          <span className="block text-[11px]" style={{ color: MUTED }}>{tr("الرصيد", "Balance")} <FxMoney ctx={ctx} minor={m.balanceAfter} code={false} inline /></span>
                         </span>
                       </li>
                     );

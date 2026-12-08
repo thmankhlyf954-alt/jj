@@ -204,16 +204,62 @@ export function fxEligible(currency: string): boolean {
 export function DualPrice({ ctx, minor, className = "", subClassName = "", inline = false, code = true }: {
   ctx: ShopContext; minor: bigint; className?: string; subClassName?: string; inline?: boolean; code?: boolean;
 }) {
+  return <Money ctx={ctx} minor={minor} className={className} subClassName={subClassName} inline={inline} code={code} />;
+}
+
+/**
+ * The amount in the other currency (shop ↔ the other one: SYP → USD, USD → SYP) at today's rate,
+ * or null when no rate is set. `currency` is the amount's own currency (default: the shop's).
+ */
+export function otherOf(ctx: ShopContext, dual: Dual, minor: bigint, currency: string = ctx.currency): { minor: bigint; currency: string; decimals: number } | null {
+  const cur = currency.toUpperCase();
+  if (!dual.other || !dual.fx) return null;
+  try {
+    if (cur === ctx.currency.toUpperCase()) {
+      const v = dual.toOther(minor);
+      return v === null ? null : { minor: v, currency: dual.other, decimals: dual.otherDecimals };
+    }
+    if (cur === dual.other.toUpperCase()) {
+      return { minor: convertMinor(minor, cur, ctx.currency, dual.fx, dual.decimals), currency: ctx.currency, decimals: ctx.decimals };
+    }
+  } catch { /* unknown pair: no equivalent */ }
+  return null;
+}
+
+/** "5.00 USD (780.00 SYP)" for messages and chart labels: every amount with its equivalent. */
+export function dualText(ctx: ShopContext, dual: Dual, minor: bigint, currency: string = ctx.currency): string {
+  const decimals = currency.toUpperCase() === ctx.currency.toUpperCase() ? ctx.decimals : decimalsOf(currency.toUpperCase(), dual.decimals);
+  const base = `${formatMinor(minor, decimals)} ${currency}`;
+  const o = otherOf(ctx, dual, minor, currency);
+  return o ? `${base} (${formatMinor(o.minor, o.decimals)} ${o.currency})` : base;
+}
+
+/**
+ * Every amount shown in the app: the amount, its currency, and right under it (or beside it) the
+ * same amount in the other currency at today's rate. `sign` prints + or − for money in and out;
+ * a negative amount prints −. Use this for any money on screen; DualPrice is the older name.
+ */
+export function Money({ ctx, minor, currency, sign, className = "", subClassName = "", inline = false, code = true, equiv }: {
+  ctx: ShopContext; minor: bigint; currency?: string; sign?: "+" | "-"; className?: string; subClassName?: string; inline?: boolean; code?: boolean;
+  /** The equivalent saved with the operation (its own day's rate), shown instead of today's. */
+  equiv?: { minor: bigint; currency: string; decimals: number } | null;
+}) {
   const dual = useDual(ctx);
-  const conv = dual.toOther(minor);
+  const cur = (currency ?? ctx.currency).toUpperCase();
+  const decimals = cur === ctx.currency.toUpperCase() ? ctx.decimals : decimalsOf(cur, dual.decimals);
+  const neg = minor < 0n;
+  const abs = neg ? -minor : minor;
+  const mark = neg ? "−" : sign && abs !== 0n ? (sign === "+" ? "+" : "−") : "";
+  const saved = equiv ? { ...equiv, minor: equiv.minor < 0n ? -equiv.minor : equiv.minor } : null;
+  const o = saved ?? otherOf(ctx, dual, abs, cur);
   return (
     <span className={`whitespace-nowrap ${className}`}>
-      <span className="num" dir="ltr">{formatMinor(minor, ctx.decimals)}</span>
-      {code && <span className="cur-code ms-1.5 text-[0.72em] font-bold opacity-90">{ctx.currency}</span>}
-      {dual.other && conv !== null && (
+      <span className="num" dir="ltr">{mark}{formatMinor(abs, decimals)}</span>
+      {code && <span className="cur-code ms-1.5 text-[0.72em] font-bold opacity-90">{cur}</span>}
+      {o && (
         <span className={`${inline ? "ms-2 inline" : "block"} text-xs font-medium text-[var(--p-muted)] ${subClassName}`}>
-          <span className="num" dir="ltr">{formatMinor(conv, dual.otherDecimals)}</span>
-          <span className="cur-code ms-1 text-[1.1em] font-bold">{dual.other}</span>
+          <span className="num" dir="ltr">{mark ? "≈ " + mark : "≈ "}{formatMinor(o.minor, o.decimals)}</span>
+          <span className="cur-code ms-1 text-[1.1em] font-bold">{o.currency}</span>
         </span>
       )}
     </span>

@@ -4,7 +4,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Calculator, CheckCircle2, Share2 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { formatMinor, parseMinor } from "@/lib/money";
+import { parseMinor } from "@/lib/money";
+import { dualText, useDual } from "@/components/premium/fx";
 import { shareText } from "@/lib/native-share";
 import { clock } from "@/lib/share";
 import { loadCashShift, recordCashCount, recordOpeningCash, type ShopContext } from "@/lib/shop";
@@ -44,7 +45,8 @@ export function TillSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; 
     return () => { live = false; };
   }, [ctx]);
 
-  const m = (v: bigint) => formatMinor(v, ctx.decimals);
+  const dual = useDual(ctx);
+  const m = (v: bigint) => dualText(ctx, dual, v);
   // A box that has never had a movement (for example one the app just opened for a branch): the
   // cash already in it is its starting balance, not a profit, so it is recorded as opening cash.
   const isNewBox = !!shift && !shift.since && shift.expected === 0n && shift.groups.length === 0;
@@ -57,7 +59,7 @@ export function TillSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; 
     setBusy(true);
     try {
       await recordOpeningCash(supabase, ctx, v);
-      notify("ok", tr(`سُجّل رصيد البداية: ${m(v)} ${ctx.currency}`, `Opening cash recorded: ${m(v)} ${ctx.currency}`));
+      notify("ok", tr(`سُجّل رصيد البداية: ${m(v)}`, `Opening cash recorded: ${m(v)}`));
       setShift(await loadCashShift(supabase, ctx));
       setOpening("");
       onDone();

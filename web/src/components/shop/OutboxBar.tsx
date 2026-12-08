@@ -2,7 +2,7 @@
 // Operations (sales, purchases, expenses, debt payments) saved on this device while offline: how many wait, which were refused and why.
 import { useState } from "react";
 import { CloudOff, RefreshCw } from "lucide-react";
-import { formatMinor } from "@/lib/money";
+import { Money } from "@/components/premium/fx";
 import { describeItem, outboxSummary, retryFailed, type OutboxItem } from "@/lib/outbox";
 import type { ShopContext } from "@/lib/shop";
 import { useTr } from "@/components/premium/i18n";
@@ -15,7 +15,6 @@ export function OutboxBar({ ctx, items, open, onToggle, onSync, onChange }: {
   const [confirmAll, setConfirmAll] = useState(false);
   const stockRefused = items.some((x) => x.status === "failed" && /المخزون|stock/i.test(x.error ?? ""));
   const s = outboxSummary(items);
-  const m = (v: string) => formatMinor(BigInt(v), ctx.decimals);
   return (
     <div className="mb-3 rounded-2xl border p-3 text-sm" style={{ borderColor: s.failed ? "var(--p-red, #E84B59)" : "var(--p-gold, #E3A008)", background: s.failed ? "var(--p-red-soft, #FDE8EA)" : "var(--p-gold-soft, #FCF3DF)" }}>
       <button type="button" className="flex w-full items-center gap-2 text-start" aria-expanded={open} onClick={onToggle}>
@@ -52,7 +51,7 @@ export function OutboxBar({ ctx, items, open, onToggle, onSync, onChange }: {
             <div key={x.key} className="rounded-xl bg-white/70 p-2">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="min-w-0 truncate">{d.title}</span>
-                {d.amount && <span className="num shrink-0 font-bold" dir="ltr">{m(d.amount)}</span>}
+                {d.amount && <Money ctx={ctx} minor={BigInt(d.amount)} code={false} className="shrink-0 text-end font-bold" subClassName="!text-[10.5px]" />}
               </div>
               <div className="text-xs opacity-80"><span className="num" dir="ltr">{x.date}</span>{x.status === "failed" && x.error ? ` · ${x.error}` : ""}</div>
               {x.status === "failed" && (confirm === x.key ? (
