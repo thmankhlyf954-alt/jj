@@ -93,6 +93,8 @@ const MESSAGES: Array<[RegExp, string]> = [
   [/already posted with a different request/i, "الفاتورة مرحّلة مسبقاً ببيانات مختلفة."],
   [/currency is not enabled/i, "هذه العملة غير مفعّلة للمحل. اختر عملة المحل أو فعّلها من الإعدادات."],
   [/(sales|receivable|payable|inventory|tax|control|purchase expense|input tax asset).* accounts? (is|are) not configured|must be configured/i, "حسابات المحل الأساسية غير مكتملة. افتح التطبيق بحساب المالك مرة ليُكمل الإعداد، أو تواصل مع الدعم."],
+  [/AI consent required|consent_required/i, "المساعد الذكي متوقف حتى يوافق صاحب المحل على إرسال بيانات المحل إليه. يوافق المالك من شاشة «الدعم»."],
+  [/only an owner can allow the AI assistant/i, "صاحب المحل فقط يستطيع تفعيل المساعد الذكي."],
   [/forbidden|not authenticated|permission denied/i, "لا تملك صلاحية تنفيذ هذه العملية. اطلبها من صاحب المحل."],
 ];
 

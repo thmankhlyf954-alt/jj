@@ -316,6 +316,17 @@ export const CONFIRM_AGAIN = "اضغط الزر مرة ثانية للحفظ ر�
 export const isSoftCheck = (e: unknown): boolean => e instanceof Error && e.message.includes(CONFIRM_AGAIN);
 
 /**
+ * A milli quantity as text, exactly (BigInt only): 2500n -> "2.5", 3000n -> "3", -1250n -> "-1.25".
+ * Never through Number, which loses digits above 2^53.
+ */
+export function milliText(milli: bigint): string {
+  const neg = milli < 0n;
+  const v = neg ? -milli : milli;
+  const frac = (v % 1000n).toString().padStart(3, "0").replace(/0+$/, "");
+  return `${neg ? "-" : ""}${v / 1000n}${frac ? `.${frac}` : ""}`;
+}
+
+/**
  * The same stock rule as the server, before a sale is kept offline: the last saved stock of the
  * branch plus queued purchases minus queued sales must cover it, or the sale is refused (no
  * override, as online). Only a device that never saved the stock checks nothing.
@@ -340,7 +351,7 @@ export function checkOfflineStock(ctx: Pick<ShopContext, "orgId" | "userId" | "b
     }
     if (n.qty > have) {
       const left = have > 0n ? have : 0n;
-      const txt = left % 1000n === 0n ? (left / 1000n).toString() : (Number(left) / 1000).toString();
+      const txt = milliText(left);
       fail(`نفد المخزون: المتوفر من «${n.name}» ${txt} فقط`, "سجّل شراء البضاعة أولاً، ثم أعد البيع");
     }
   }
