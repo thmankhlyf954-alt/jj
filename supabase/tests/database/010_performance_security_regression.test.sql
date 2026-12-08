@@ -54,12 +54,12 @@ select is(
    where schemaname='public'
      and (
        (tablename='invoice_lines' and policyname in ('invoice_lines_insert','invoice_lines_update','invoice_lines_delete'))
-       or (tablename='org_settings' and policyname in ('org_settings_insert','org_settings_update','org_settings_delete'))
+       or (tablename='org_settings' and policyname in ('org_settings_insert','org_settings_update'))
        or (tablename='products' and policyname in ('products_insert','products_update','products_delete'))
      )
      and cmd in ('INSERT','UPDATE','DELETE')),
-  9,
-  'invoice, organization settings, and product changes have explicit command-scoped policies'
+  8,
+  'invoice, organization settings, and product changes have explicit command-scoped policies (settings cannot be deleted, 0078)'
 );
 
 select * from finish();
