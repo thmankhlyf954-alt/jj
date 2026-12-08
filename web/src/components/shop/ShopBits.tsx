@@ -1,4 +1,6 @@
 "use client";
+import { CONFIRM_AGAIN } from "@/lib/shop";
+import { useMemo, useRef } from "react";
 // Small shared pieces with no dependency on the screens, to keep imports one-directional.
 import { arabicDate, qtyText } from "@/lib/share";
 import { packBreakdown } from "@/lib/pack";
@@ -75,3 +77,21 @@ export function matchCategory(cat: string | null, selected: string) {
   if (selected === NO_CAT) return !cat;
   return cat === selected;
 }
+
+/**
+ * A check the device makes without the server (saved stock or cash) can be passed by pressing the
+ * same button again for the same operation: the device may not know what another device recorded.
+ */
+export function useSoftConfirm() {
+  const armed = useRef<string | null>(null);
+  return useMemo(() => ({
+    /** True when this same operation was warned about once already. */
+    force: (sig: string) => armed.current === sig,
+    /** After a failure: arm the second press only for a soft check of this same operation. */
+    note: (e: unknown, sig: string) => { armed.current = e instanceof Error && e.message.includes(CONFIRM_AGAIN) ? sig : null; },
+    clear: () => { armed.current = null; },
+  }), []);
+}
+
+/** A stable text for "the same operation" (bigints included). */
+export const opSig = (...parts: unknown[]) => JSON.stringify(parts, (_k, v) => (typeof v === "bigint" ? v.toString() : v));

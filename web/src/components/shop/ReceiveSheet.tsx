@@ -12,7 +12,7 @@ import {
 } from "@/lib/shop";
 import { isOffline } from "@/lib/offline-read";
 import { Sheet, type Notify } from "./ShopScreens";
-import { cartonsText, unitText } from "./ShopBits";
+import { cartonsText, opSig, unitText, useSoftConfirm } from "./ShopBits";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { DualPrice, FxHint, useDual } from "@/components/premium/fx";
 
@@ -41,6 +41,7 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
   const [newPerson, setNewPerson] = useState("");
   const [paidNow, setPaidNow] = useState("");
   const [busy, setBusy] = useState(false);
+  const soft = useSoftConfirm();
 
   useEffect(() => {
     listContacts(supabase, ctx, "supplier").then(setPeople).catch(() => setPeople([]));
@@ -85,6 +86,7 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
 
   async function save() {
     if (calc.err) return notify("err", calc.err);
+    const sig = opSig("receive", item.id, qty, price, byCarton, credit, personId, newPerson, paidNow);
     setBusy(true);
     try {
       let contactId: string | null = credit ? personId || null : null;
@@ -99,7 +101,8 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
       // Without a connection the purchase is kept on the device and sent when the internet is back.
       const queue = (ls: CartLine[], who: string | null) => {
         if (credit && !who && newPerson.trim()) { who = queueOfflineContact(ctx, newPerson, "supplier", ""); keep(who); }
-        queueOfflineTrade(ctx, "purchase", ls, paid, credit ? who : null);
+        queueOfflineTrade(ctx, "purchase", ls, paid, credit ? who : null, { force: soft.force(sig) });
+        soft.clear();
         notify("ok", tr("حُفظ الاستلام على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Receipt saved on this device; it will be sent when the internet is back."));
         onDone();
       };
@@ -121,7 +124,7 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
         : tr(`استُلم ${qtyText(calc.pieces)} ${pieceName} من ${item.name}`, `Received ${qtyText(calc.pieces)} ${pieceName} of ${item.name}`));
       onDone();
       if (!done.replayed) openReceipt?.(done.invoiceId);
-    } catch (e) { notify("err", e instanceof Error ? e.message : tr("حدث خطأ", "Something went wrong")); }
+    } catch (e) { soft.note(e, sig); notify("err", e instanceof Error ? e.message : tr("حدث خطأ", "Something went wrong")); }
     setBusy(false);
   }
 
