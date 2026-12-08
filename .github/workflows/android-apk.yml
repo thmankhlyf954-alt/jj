@@ -264,6 +264,19 @@ jobs:
 
           ما الجديد في هذه النسخة (التغييرات المدموجة منذ النسخة السابقة):"
           echo "### تنزيل: https://github.com/${{ github.repository }}/releases/latest/download/sama.apk" >> "$GITHUB_STEP_SUMMARY"
+      # The same APK on the public distribution repository: customers download and update from
+      # there, so this source repository can be private. Needs DIST_TOKEN (Contents read/write on it).
+      - name: Publish on the public download repository
+        env:
+          GH_TOKEN: ${{ secrets.DIST_TOKEN }}
+          DIST_REPO: thmankhlyf954-alt/thmankhlyf954-alt.github.io
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then echo "::warning::DIST_TOKEN is not set: the APK is published here only"; exit 0; fi
+          v="1.0.${{ github.run_number }}"
+          gh release create "v$v" sama.apk --repo "$DIST_REPO" --title "سما $v" --latest \
+            --notes "نسخة سما $v. رابط التنزيل الدائم لآخر نسخة: https://github.com/$DIST_REPO/releases/latest/download/sama.apk"
+          echo "### تنزيل: https://github.com/$DIST_REPO/releases/latest/download/sama.apk" >> "$GITHUB_STEP_SUMMARY"
       # Installed apps ask our own database for the newest build (GitHub's API is rate-limited per IP).
       - name: Tell installed apps about this build
         if: ${{ inputs.backend != 'validation' }}

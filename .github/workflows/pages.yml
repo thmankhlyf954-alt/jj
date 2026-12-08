@@ -82,3 +82,58 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  # The public site thmankhlyf954-alt.github.io (served at the root) lives in a separate public
+  # repository, so this source repository can be private. Needs the DIST_TOKEN secret: a
+  # fine-grained token with Contents read/write on thmankhlyf954-alt/thmankhlyf954-alt.github.io only.
+  public-site:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
+    runs-on: ubuntu-latest
+    env:
+      DIST_REPO: thmankhlyf954-alt/thmankhlyf954-alt.github.io
+      DIST_TOKEN: ${{ secrets.DIST_TOKEN }}
+    steps:
+      - name: Skip until the public repository is connected
+        id: ready
+        run: |
+          if [ -z "$DIST_TOKEN" ]; then echo "::warning::DIST_TOKEN is not set: the public site is not published yet"; echo "go=false" >> "$GITHUB_OUTPUT"; else echo "go=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.ready.outputs.go == 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || inputs.ref || github.sha }}
+      - uses: actions/setup-node@v4
+        if: steps.ready.outputs.go == 'true'
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+          cache-dependency-path: "web/package-lock.json"
+      - name: Build for the root address
+        if: steps.ready.outputs.go == 'true'
+        env:
+          SAMA_SITE_ROOT: "1"
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          npm --prefix web ci
+          npm --prefix web run build
+          touch web/out/.nojekyll
+          # The old address .../jj/ (bookmarks, home-screen installs) forwards to the new one.
+          mkdir -p web/out/jj
+          printf '%s\n' '<!doctype html><meta charset="utf-8"><title>Sama Business</title>' \
+            '<meta http-equiv="refresh" content="0; url=/">' \
+            '<script>location.replace("/"+location.search+location.hash)</script>' \
+            '<a href="/">Sama Business</a>' > web/out/jj/index.html
+          cp web/out/jj/index.html web/out/404.html
+      - name: Publish to the public repository
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          set -euo pipefail
+          cd web/out
+          git init -q -b main
+          git config user.name "sama-publish"; git config user.email "sama-publish@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Site ${GITHUB_SHA::7}"
+          git push -q -f "https://x-access-token:${DIST_TOKEN}@github.com/${DIST_REPO}.git" main
+          echo "### Public site: https://thmankhlyf954-alt.github.io/" >> "$GITHUB_STEP_SUMMARY"

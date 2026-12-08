@@ -1,5 +1,6 @@
 "use client";
 // «إصلاح التطبيق»: يفحص كل جزء بالترتيب، يصلح ما يمكن على الجهاز، ويعرض الباقي مع مكانه في الكود.
+import { LATEST_APK } from "@/lib/app-update";
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2, Info, Wrench } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -214,7 +215,7 @@ export function DoctorSheet({ ctx, notify, onClose, onRepaired }: { ctx: ShopCon
           </div>
         )}
         {done && results.some((r) => r.id === "update" && r.status === "warn") && (
-          <button type="button" className="btn btn-soft w-full" onClick={() => openExternal("https://github.com/thmankhlyf954-alt/jj/releases/latest/download/sama.apk")}>{tr("تنزيل آخر نسخة", "Download the latest version")}</button>
+          <button type="button" className="btn btn-soft w-full" onClick={() => openExternal(LATEST_APK)}>{tr("تنزيل آخر نسخة", "Download the latest version")}</button>
         )}
         {done && (
           <button type="button" className="btn btn-soft w-full" onClick={() => window.location.reload()}>{tr("إعادة تشغيل التطبيق", "Restart the app")}</button>
