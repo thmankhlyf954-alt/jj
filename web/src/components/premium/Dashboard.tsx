@@ -3,7 +3,7 @@
 // "today" figures come from the existing loadToday (same numbers the old Today screen showed).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Clock3, HandCoins, PiggyBank, RefreshCw, Store, TrendingUp, Wallet } from "lucide-react";
-import { useFx } from "./fx";
+import { dualText, Money, useDual, useFx } from "./fx";
 import { formatRate, otherCurrency } from "@/lib/fx";
 import { supabase } from "@/lib/supabase";
 import { formatMinor } from "@/lib/money";
@@ -27,13 +27,9 @@ export function money(ctx: ShopContext, v: bigint): string {
 }
 const toNum = (ctx: ShopContext, v: bigint) => Number(v) / 10 ** ctx.decimals;
 
+/** Every amount on the dashboard shows its equivalent in the other currency under it. */
 function Amount({ ctx, value, className = "", sign }: { ctx: ShopContext; value: bigint; className?: string; sign?: "+" | "-" }) {
-  return (
-    <span className={`whitespace-nowrap ${className}`}>
-      <span className="num">{sign && value !== 0n ? (sign === "+" ? "+" : "−") : ""}{money(ctx, value < 0n && sign ? -value : value)}</span>
-      <span className="cur-code ms-1.5 text-[0.68em] font-bold opacity-90">{ctx.currency}</span>
-    </span>
-  );
+  return <Money ctx={ctx} minor={value} sign={sign} className={className} subClassName="!text-[11px] !leading-4" />;
 }
 
 function Trend({ cur, prev, invert }: { cur: bigint; prev: bigint; invert?: boolean }) {
@@ -100,6 +96,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
   userName: string; reloadKey: number; shortcuts: QuickAction[]; learned: boolean;
 }) {
   const tr = useTr();
+  const dual = useDual(ctx);
   const version = versionLabel(tr);
   const lang = useLang();
   const [period, setPeriod] = useState<Period>("30d");
@@ -138,10 +135,10 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
 
   const series = useMemo(() => {
     if (!data) return null;
-    const s = [{ name: tr("المبيعات", "Sales"), color: COLORS.sales, values: data.series.sales.map((v) => toNum(ctx, v)), display: data.series.sales.map((v) => `${money(ctx, v)} ${ctx.currency}`) }];
-    if (fullAccess) s.push({ name: tr("المشتريات", "Purchases"), color: COLORS.purchases, values: data.series.purchases.map((v) => toNum(ctx, v)), display: data.series.purchases.map((v) => `${money(ctx, v)} ${ctx.currency}`) });
+    const s = [{ name: tr("المبيعات", "Sales"), color: COLORS.sales, values: data.series.sales.map((v) => toNum(ctx, v)), display: data.series.sales.map((v) => dualText(ctx, dual, v)) }];
+    if (fullAccess) s.push({ name: tr("المشتريات", "Purchases"), color: COLORS.purchases, values: data.series.purchases.map((v) => toNum(ctx, v)), display: data.series.purchases.map((v) => dualText(ctx, dual, v)) });
     return s;
-  }, [data, ctx, fullAccess, tr]);
+  }, [data, ctx, fullAccess, tr, dual]);
 
   const donut = useMemo(() => {
     if (!data) return null;
@@ -198,7 +195,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
                   {cards.map((k) => (
                     <div key={k.ar} className="min-w-0 rounded-2xl bg-white/15 px-2.5 py-2.5 shadow-inner ring-1 ring-white/25 backdrop-blur">
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/85"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/20">{k.icon}</span><span className="truncate">{tr(k.ar, k.en)}</span></div>
-                      <div className={`num mt-1.5 truncate text-[19px] font-extrabold ${k.neg ? "text-[#FFC2C8]" : ""}`} dir="ltr">{k.v === undefined || k.v === null ? (todayBusy ? "…" : "—") : formatMinor(k.v, ctx.decimals)}</div>
+                      <div className={`num mt-1.5 truncate text-[19px] font-extrabold ${k.neg ? "text-[#FFC2C8]" : ""}`} dir="ltr">{k.v === undefined || k.v === null ? (todayBusy ? "…" : "—") : <Money ctx={ctx} minor={k.v} code={false} subClassName="!text-[10.5px] !font-bold !text-white/75" />}</div>
                       <div className="truncate text-[10.5px] font-bold text-white/70">{k.sub}</div>
                     </div>
                   ))}
@@ -289,7 +286,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
           <div className="flex flex-col items-center gap-4 p-5 sm:flex-row xl:flex-col 2xl:flex-row">
             {donut ? (
               <>
-                <DonutChart segments={donut.map((s) => ({ label: s.label, value: s.value, color: s.color, display: `${money(ctx, s.raw)} ${ctx.currency}` }))}
+                <DonutChart segments={donut.map((s) => ({ label: s.label, value: s.value, color: s.color, display: dualText(ctx, dual, s.raw) }))}
                   size={176} centerTop={donut.some((s) => s.value > 0) ? "100%" : "—"} centerBottom={periodLabel}
                   ariaLabel={tr("توزيع المبيعات والمشتريات والمصروفات", "Sales, purchases and expenses split")} emptyText={tr("لا بيانات", "No data")} />
                 <ul className="w-full min-w-0 flex-1 space-y-3">
@@ -380,7 +377,7 @@ function TodayPanel({ ctx, today, busy, onRefresh, profitToday, go }: {
   const row = (label: string, v: bigint, out?: boolean, hint?: string) => (
     <div className="flex items-baseline justify-between py-1.5 text-[14px]">
       <span>{label}{hint && <span className="ms-2 text-[12px] text-[var(--p-muted)]">{hint}</span>}</span>
-      <span className={`num font-semibold ${out ? "text-[var(--p-red)]" : ""}`}>{out && v > 0n ? "−" : ""}{money(ctx, v)}</span>
+      <Money ctx={ctx} minor={v} sign={out ? "-" : undefined} className={`text-end font-semibold ${out ? "text-[var(--p-red)]" : ""}`} code={false} />
     </div>
   );
   return (

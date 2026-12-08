@@ -7,7 +7,8 @@ import { formatMinor } from "@/lib/money";
 import { formatRate } from "@/lib/fx";
 import { loadCashBook, type ShopContext } from "@/lib/shop";
 import { needsTodayRate, todayOf, type CashBook as Book, type CashDay } from "@/lib/cash-book";
-import { useFx } from "@/components/premium/fx";
+import { otherOf, useDual, useFx } from "@/components/premium/fx";
+import type { ReactNode } from "react";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { dateText } from "./ShopBits";
 import { PendingOps } from "./PendingOps";
@@ -33,6 +34,7 @@ export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0, queued = n
   const tr = useTr();
   const lang = useLang();
   const { fx } = useFx(ctx.orgId);
+  const dual = useDual(ctx);
   const [book, setBook] = useState<(Book & { offline?: boolean }) | null>(null);
   const [older, setOlder] = useState<CashDay[]>([]);
   const [more, setMore] = useState(false);
@@ -62,7 +64,20 @@ export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0, queued = n
   };
 
   const m = (v: bigint) => formatMinor(v, book?.decimals ?? ctx.decimals);
-  const usd = (v: bigint | null) => (v === null ? null : `$${formatMinor(v, 2)}`);
+  /**
+   * The other currency of an amount: the dollar value saved with that day (a lira shop), or the
+   * amount at today's rate (a dollar shop shows lira). null when no rate is known.
+   */
+  const eq = (v: bigint, savedUsd: bigint | null): string | null => {
+    // A dollar shop's "dollar value" is the amount itself: it shows the lira value instead.
+    if (savedUsd !== null && savedUsd !== undefined && (book?.currency ?? ctx.currency) !== "USD") return `$${formatMinor(savedUsd < 0n ? -savedUsd : savedUsd, 2)}`;
+    const o = otherOf(ctx, dual, v < 0n ? -v : v);
+    return o ? `${formatMinor(o.minor, o.decimals)} ${o.currency}` : null;
+  };
+  /** The small box under a figure with its value in the other currency. */
+  const box = (text: string | null, neg = false): ReactNode => text === null ? null : (
+    <span className="num mt-1 inline-block rounded-lg bg-[var(--p-surface-2,#F2F4F8)] px-2 py-0.5 text-[13px] font-bold" dir="ltr" style={{ color: MUTED }}>≈ {neg ? "−" : ""}{text}</span>
+  );
   const today = book ? todayOf(book) : null;
   const past = [...(book?.days ?? []).filter((d) => d.day !== book?.today), ...older];
   const rateToday = book?.rate ?? null;
@@ -121,18 +136,18 @@ export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0, queued = n
           <p className="mt-1 text-2xl font-extrabold" style={{ color: net < 0n ? RED : undefined }}>
             <span className="num" dir="ltr">{net < 0n ? "−" : ""}{m(net < 0n ? -net : net)}</span> <span className="cur-code text-sm font-bold opacity-80">{book.currency}</span>
           </p>
-          {netUsd !== null && <p className="num text-sm font-bold" dir="ltr" style={{ color: MUTED }}>≈ {netUsd < 0n ? "−" : ""}{usd(netUsd < 0n ? -netUsd : netUsd)}</p>}
+          {box(eq(net, netUsd), net < 0n)}
           {(cashIn > 0n || cashOut > 0n) && (
             <div className="mt-2 flex justify-between text-[13px]">
-              <span className="num" dir="ltr" style={{ color: GREEN, visibility: cashIn > 0n ? undefined : "hidden" }}>+{m(cashIn)}{!q && today?.inUsd != null ? ` · ${usd(today.inUsd)}` : ""}</span>
-              <span className="num" dir="ltr" style={{ color: RED, visibility: cashOut > 0n ? undefined : "hidden" }}>−{m(cashOut)}{!q && today?.outUsd != null ? ` · ${usd(today.outUsd)}` : ""}</span>
+              <span className="num" dir="ltr" style={{ color: GREEN, visibility: cashIn > 0n ? undefined : "hidden" }}>+{m(cashIn)}{eq(cashIn, !q ? today?.inUsd ?? null : null) ? ` · ${eq(cashIn, !q ? today?.inUsd ?? null : null)}` : ""}</span>
+              <span className="num" dir="ltr" style={{ color: RED, visibility: cashOut > 0n ? undefined : "hidden" }}>−{m(cashOut)}{eq(cashOut, !q ? today?.outUsd ?? null : null) ? ` · ${eq(cashOut, !q ? today?.outUsd ?? null : null)}` : ""}</span>
             </div>
           )}
         </div>
         <div className="tile px-4 py-4">
           <p className="text-[13px] font-bold" style={{ color: MUTED }}>{tr("الصندوق العام", "General box")}</p>
           <p className="mt-1 text-2xl font-extrabold"><span className="num" dir="ltr">{m(closing)}</span> <span className="cur-code text-sm font-bold opacity-80">{book.currency}</span></p>
-          {closingUsd !== null && <p className="num text-sm font-bold" dir="ltr" style={{ color: MUTED }}>≈ {usd(closingUsd)}</p>}
+          <div>{box(eq(closing, closingUsd), closing < 0n)}</div>
         </div>
       </div>
 
@@ -149,8 +164,8 @@ export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0, queued = n
                   <span className="num block text-[12px]" dir="ltr" style={{ color: MUTED }}>1$ = {rateText(d.rate)}</span>
                 </span>
                 <span className="shrink-0 text-end">
-                  <span className="num block text-[13px] font-bold" dir="ltr" style={{ color: n < 0n ? RED : n > 0n ? GREEN : MUTED }}>{n < 0n ? "−" : n > 0n ? "+" : ""}{m(n < 0n ? -n : n)}</span>
-                  <span className="num block text-[14px] font-extrabold" dir="ltr">{m(d.closing)}{d.closingUsd !== null ? <span className="text-[11px] font-bold" style={{ color: MUTED }}> · {usd(d.closingUsd)}</span> : null}</span>
+                  <span className="num block text-[13px] font-bold" dir="ltr" style={{ color: n < 0n ? RED : n > 0n ? GREEN : MUTED }}>{n < 0n ? "−" : n > 0n ? "+" : ""}{m(n < 0n ? -n : n)}{n !== 0n && eq(n, d.inUsd !== null && d.outUsd !== null ? d.inUsd - d.outUsd : null) ? <span className="text-[11px]" style={{ color: MUTED }}> · {eq(n, d.inUsd !== null && d.outUsd !== null ? d.inUsd - d.outUsd : null)}</span> : null}</span>
+                  <span className="num block text-[14px] font-extrabold" dir="ltr">{m(d.closing)}{eq(d.closing, d.closingUsd) ? <span className="text-[11px] font-bold" style={{ color: MUTED }}> · {eq(d.closing, d.closingUsd)}</span> : null}</span>
                 </span>
               </li>
             );

@@ -2,7 +2,7 @@
 // Operations kept on this device, shown inside the cash box and the history with a «بانتظار الإرسال»
 // mark, so an offline sale is visible where the user looks for it, not only in the top bar.
 import { describeItem, cashEffect, type OutboxItem } from "@/lib/outbox";
-import { formatMinor } from "@/lib/money";
+import { Money } from "@/components/premium/fx";
 import type { ShopContext } from "@/lib/shop";
 import { useTr } from "@/components/premium/i18n";
 
@@ -37,9 +37,8 @@ export function PendingOps({ ctx, items, cashOnly = false }: { ctx: ShopContext;
                 </span>
               </span>
               {d.amount && (
-                <span className="num shrink-0 text-[14px] font-extrabold" dir="ltr" style={{ color: cashOnly ? (c < 0n ? "var(--p-red, #E84B59)" : "var(--p-green, #18B879)") : undefined }}>
-                  {cashOnly ? (c < 0n ? "−" : "+") : ""}{formatMinor(cashOnly ? (c < 0n ? -c : c) : BigInt(d.amount), ctx.decimals)}
-                </span>
+                <Money ctx={ctx} minor={cashOnly ? (c < 0n ? -c : c) : BigInt(d.amount)} sign={cashOnly ? (c < 0n ? "-" : "+") : undefined} code={false}
+                  className="shrink-0 text-end text-[14px] font-extrabold" subClassName="!text-[10.5px]" />
               )}
             </li>
           );

@@ -6,7 +6,7 @@ import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, Minus, PackageX, Plus, Receipt, ScanLine, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { formatMinor, parseMinor } from "@/lib/money";
+import { parseMinor } from "@/lib/money";
 import { qtyText } from "@/lib/share";
 import { cacheKey, loadCache } from "@/lib/outbox";
 import { localizeErrorText } from "@/lib/rpc-errors";
@@ -17,7 +17,7 @@ import {
 import { useBarcodeScan } from "./BarcodeCamera";
 import { opSig, packText, unitText, useSoftConfirm } from "./ShopBits";
 import { useLang, useTr } from "@/components/premium/i18n";
-import { DualPrice } from "@/components/premium/fx";
+import { DualPrice, Money } from "@/components/premium/fx";
 
 type State =
   /** fresh: the price was confirmed from the server (or could not be, offline); selling waits for it. */
@@ -213,7 +213,7 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
                     className="btn btn-primary flex w-full items-center justify-center gap-3 !min-h-16 !rounded-2xl text-xl font-extrabold">
                     {busy ? tr("جارِ البيع…", "Selling…") : !state.fresh ? tr("جارِ التأكد من السعر…", "Checking the price…") : <>
                       <span>{tr("بيع", "Sell")}</span>
-                      <span className="whitespace-nowrap" dir="ltr"><span className="num">{formatMinor(total, ctx.decimals)}</span> <span className="cur-code text-base font-bold">{ctx.currency}</span></span>
+                      <Money ctx={ctx} minor={total} className="text-end" subClassName="!text-[12px] !text-white/80" />
                     </>}
                   </button>
                   <button onClick={() => void startScan()} disabled={busy} className="btn btn-soft flex w-full items-center justify-center gap-2 !min-h-12">
