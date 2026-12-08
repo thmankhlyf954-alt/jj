@@ -337,7 +337,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     syncing.current = true;
     try {
       const r = await syncOutbox(supabase, ctx);
-      if (r.sent) { notify("ok", tr(`أُرسلت ${r.sent} عملية محفوظة على الجهاز.`, `${r.sent} saved operation(s) sent.`)); changed(); }
+      // Sending works quietly in the background: the bar empties by itself; only a refusal speaks.
+      if (r.sent) changed();
       if (r.failed) notify("err", tr(`رُفضت ${r.failed} عملية محفوظة؛ افتحها من الشريط أعلى الشاشة.`, `${r.failed} saved operation(s) were refused; open them from the bar at the top.`));
     } catch { /* still offline */ }
     syncing.current = false;

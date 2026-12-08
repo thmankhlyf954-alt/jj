@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { BrowserContext, Page } from "@playwright/test";
-import { mockBackend } from "./mock";
+import { mockBackend, ORG, USER } from "./mock";
 
 /** Every server call fails while `state.offline` is true (mocked routes would otherwise still answer). */
 async function cutWhenOffline(page: Page, state: { offline: boolean }) {
@@ -88,4 +88,21 @@ test("offline: a customer added offline appears at once and can buy on credit", 
   expect(calls.filter((c) => c.fn === "create_contact")).toHaveLength(1);
   const trade = calls.find((c) => c.fn === "record_shop_trade")!;
   expect(trade.args).toMatchObject({ p_kind: "sales", p_contact: "c-new", p_paid_minor: "0" });
+});
+
+test("refused operations: one tap sends them all again, or deletes them all", async ({ page }) => {
+  const calls = await mockBackend(page);
+  const failed = (id: string, now: number) => ({
+    op: "trade", kind: "sales", key: `offline-sale-${id}`, orgId: ORG, branchId: "b1", currency: "USD", date: "2026-12-08", createdAt: now,
+    status: "failed", error: "الكمية المتوفرة في المخزون لا تكفي.", attempts: 1, contactId: null, cashboxId: "cb1",
+    lines: [{ product_id: "p1", qty_milli: "1000", unit_minor: "75", name: "مياه" }], paidMinor: "75", totalMinor: "75",
+  });
+  await page.addInitScript(([key, items]) => { if (!localStorage.getItem(key as string)) localStorage.setItem(key as string, items as string); },
+    [`sama-outbox:${ORG}:${USER}`, JSON.stringify([failed("a", 1), failed("b", 2)])]);
+  await page.goto("/");
+  await page.getByText("2 مرفوض").click();
+  await expect(page.getByText(/سجّل شراءها من «المخزون والمشتريات»/)).toBeVisible();
+  await page.getByRole("button", { name: "أعد إرسال الكل" }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length, { timeout: 15_000 }).toBe(2);
+  await expect(page.getByText(/مرفوض|بانتظار الإرسال/)).toHaveCount(0);
 });

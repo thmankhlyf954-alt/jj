@@ -258,9 +258,82 @@ export function offlineContacts(ctx: Pick<ShopContext, "orgId" | "userId" | "cur
   return [...list, ...queuedContacts(readOutbox(outboxKey(ctx.orgId, ctx.userId)), kind, ctx.currency).filter((c) => !ids.has(c.id))];
 }
 
+/* ---------- stock known on the device (for sales made offline) ---------- */
+const stockKey = (orgId: string, branchId: string) => `sama-cache:stock:${orgId}:${branchId}`;
+type StockCopy = Record<string, string>;
+
+function readStockCopy(orgId: string, branchId: string): StockCopy | null {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(stockKey(orgId, branchId));
+    if (raw === null) return null;
+    const v = JSON.parse(raw) as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as StockCopy) : null;
+  } catch { return null; }
+}
+function writeStockCopy(orgId: string, branchId: string, copy: StockCopy): void {
+  try { localStorage.setItem(stockKey(orgId, branchId), JSON.stringify(copy)); } catch { /* optional */ }
+}
+
+/** Saves the branch's stock of every item (best effort: a failure keeps the previous copy). */
+async function saveStockCopy(sb: SupabaseClient, ctx: ShopContext): Promise<void> {
+  if (!ctx.branchId) return;
+  try {
+    const { data, error } = await sb.from("v_stock_on_hand").select("product_id, qty_milli, branch_id").eq("org_id", ctx.orgId);
+    if (error || !Array.isArray(data)) return;
+    const copy: StockCopy = {};
+    for (const r of data as Array<{ product_id: string; qty_milli: unknown; branch_id: string | null }>) {
+      if (r.branch_id && r.branch_id !== ctx.branchId) continue;
+      copy[r.product_id] = (BigInt(copy[r.product_id] ?? "0") + BigInt(String(r.qty_milli ?? "0"))).toString();
+    }
+    writeStockCopy(ctx.orgId, ctx.branchId, copy);
+  } catch { /* keep the previous copy */ }
+}
+
+/** Moves the saved stock by a recorded trade (so the copy stays right until the next refresh). */
+function moveStockCopy(orgId: string, branchId: string, kind: "sales" | "purchase", lines: Array<{ product_id: string; qty_milli: string }>): void {
+  const copy = readStockCopy(orgId, branchId);
+  if (!copy) return;
+  for (const l of lines) {
+    if (!l.product_id || !(l.product_id in copy)) continue;
+    const q = BigInt(l.qty_milli);
+    copy[l.product_id] = (BigInt(copy[l.product_id]) + (kind === "sales" ? -q : q)).toString();
+  }
+  writeStockCopy(orgId, branchId, copy);
+}
+
+/**
+ * The same stock rule as the server, before a sale is kept offline: the saved stock plus queued
+ * purchases minus queued sales must cover it. Without a saved copy nothing is refused here.
+ */
+export function checkOfflineStock(ctx: Pick<ShopContext, "orgId" | "userId" | "branchId" | "currency">, lines: Array<{ product_id: string; qty_milli: string; name: string }>): void {
+  const copy = readStockCopy(ctx.orgId, ctx.branchId);
+  if (!copy) return;
+  const tracked = new Set(loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency)).filter((p) => p.track_stock).map((p) => p.id));
+  const need = new Map<string, { qty: bigint; name: string }>();
+  for (const l of lines) {
+    if (!l.product_id || !tracked.has(l.product_id)) continue;
+    const n = need.get(l.product_id);
+    need.set(l.product_id, { qty: (n?.qty ?? 0n) + BigInt(l.qty_milli), name: l.name });
+  }
+  if (!need.size) return;
+  const queued = readOutbox(outboxKey(ctx.orgId, ctx.userId));
+  for (const [pid, n] of need) {
+    let have = BigInt(copy[pid] ?? "0");
+    for (const q of queued) {
+      if (q.op !== "trade" || q.status === "failed" || q.branchId !== ctx.branchId) continue;
+      for (const l of q.lines) if (l.product_id === pid) have += q.kind === "purchase" ? BigInt(l.qty_milli) : -BigInt(l.qty_milli);
+    }
+    if (n.qty > have) {
+      const left = have > 0n ? have : 0n;
+      const txt = left % 1000n === 0n ? (left / 1000n).toString() : (Number(left) / 1000).toString();
+      fail(`الكمية المتوفرة من «${n.name}» لا تكفي (المتوفر ${txt})`, "سجّل شراء البضاعة أولاً، ثم أعد البيع");
+    }
+  }
+}
+
 export async function listProducts(sb: SupabaseClient, ctx: ShopContext): Promise<ShopProduct[]> {
   try {
-    const list = await listProductsOnline(sb, ctx);
+    const [list] = await Promise.all([listProductsOnline(sb, ctx), saveStockCopy(sb, ctx)]);
     saveCache(cacheKey("products", ctx.orgId, ctx.currency), list);
     return list;
   } catch (e) {
@@ -444,6 +517,7 @@ export async function recordTrade(
   }
   const r = data as { invoice_id?: string; number?: string; replayed?: boolean } | null;
   if (!r?.invoice_id || !r.number) fail("لم تُسجَّل العملية");
+  if (!r.replayed) moveStockCopy(ctx.orgId, ctx.branchId, kind, wire);
   return { invoiceId: r.invoice_id, number: r.number, replayed: r.replayed === true };
 }
 
@@ -509,6 +583,8 @@ export function queueOfflineTrade(ctx: ShopContext, kind: "sales" | "purchase", 
   if (active.some((l) => !l.productId && !l.name.trim())) fail("اكتب اسم كل صنف جديد");
   if (active.some((l) => l.pack && (kind !== "purchase" || !l.productId))) fail("الشراء بالكرتونة لصنف محفوظ فقط");
   const wire = tradeWire(active.map((l) => ({ productId: l.productId ?? "", line: l })));
+  // A sale the server would refuse for stock is refused now, not later when nobody is watching.
+  if (kind === "sales") checkOfflineStock(ctx, wire);
   const trade = makeOfflineTrade({
     kind, orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, cashboxId: ctx.cashboxId, contactId,
     lines: wire.map((w) => ({ productId: w.product_id || null, name: w.name, qtyMilli: BigInt(w.qty_milli), unitMinor: BigInt(w.unit_minor), barcode: w.barcode })),
@@ -645,6 +721,8 @@ export function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | 
       const res = await sendOffline(sb, s, ids);
       // Saved at once: a later operation (even after a crash) needs the real id of this name.
       if (res.ok && s.op === "contact") { writeIdMap(idsKey, ids); sentContacts.push(s); }
+      // Sent: it leaves the queue, so the saved stock takes its quantities instead.
+      if (res.ok && s.op === "trade") moveStockCopy(s.orgId, s.branchId, s.kind, s.lines);
       return res;
     });
     // A name that reached the server joins the saved list under its real id, so it is found offline.
