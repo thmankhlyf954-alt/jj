@@ -4,10 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { ACTIVITY_LABEL, canCancel, fetchActivity, type Activity, type ActivityKind } from "@/lib/activity";
 import { cancelOperation } from "@/lib/shop";
-import { formatMinor } from "@/lib/money";
 import { usdCents } from "@/lib/cash-book";
 import type { ShopContext } from "@/lib/shop";
 import { useLang, useTr } from "@/components/premium/i18n";
+import { Money } from "@/components/premium/fx";
 import { Icon3D, type Icon3DName, type Icon3DTone } from "@/components/premium/Icon3D";
 import { PendingOps } from "./PendingOps";
 import type { OutboxItem } from "@/lib/outbox";
@@ -78,7 +78,6 @@ export function ActivityFeed({ ctx, canCancelOps = false, notify, onChanged, pen
     setCancelling(null); setAsking(null);
   }
 
-  const decimals = (cur: string) => (cur === ctx.currency ? ctx.decimals : 2);
   // Dollar equivalent at the rate saved with the operation (shop currency only).
   const usd = (a: Activity) => (a.currency === ctx.currency && a.currency !== "USD" ? usdCents(a.amountMinor, a.fxRate, ctx.decimals) : null);
   return (
@@ -97,10 +96,11 @@ export function ActivityFeed({ ctx, canCancelOps = false, notify, onChanged, pen
               <span className="block truncate text-[12px] text-[var(--p-muted)]">{a.party ? `${a.party} · ` : ""}{when(a.at, lang)}</span>
             </span>
             <span className="shrink-0 text-end">
-              <span className="num block text-[14px] font-extrabold" dir="ltr">{formatMinor(a.amountMinor, decimals(a.currency))} <span className="text-[10px] font-bold text-[var(--p-muted)]">{a.currency}</span></span>
-              {usd(a) !== null && <span className="num block text-[10.5px] font-bold text-[var(--p-muted)]" dir="ltr">≈ ${formatMinor(usd(a)!, 2)}</span>}
+              {/* The dollar value at the operation's own rate when it was saved; otherwise today's. */}
+              <Money ctx={ctx} minor={a.amountMinor} currency={a.currency} className="block text-[14px] font-extrabold" subClassName="!text-[10.5px] !font-bold"
+                equiv={usd(a) !== null ? { minor: usd(a)!, currency: "USD", decimals: 2 } : undefined} />
               {a.paidMinor !== null && a.paidMinor < a.amountMinor && (a.kind === "sale" || a.kind === "purchase") && (
-                <span className="block text-[10.5px] font-bold text-[#9a6b0b]">{tr("دَين", "On credit")} <span className="num" dir="ltr">{formatMinor(a.amountMinor - a.paidMinor, decimals(a.currency))}</span></span>
+                <span className="block text-[10.5px] font-bold text-[#9a6b0b]">{tr("دَين", "On credit")} <Money ctx={ctx} minor={a.amountMinor - a.paidMinor} currency={a.currency} code={false} inline subClassName="!text-[10px]" /></span>
               )}
             </span>
             </div>

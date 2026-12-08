@@ -8,6 +8,8 @@ export type ReminderCardData = {
   shop: string; name: string; amount: bigint; currency: string; decimals: number;
   /** Dollar-linked customer: the debt in dollars (cents). */
   usdCents?: bigint | null;
+  /** The amount in the other currency at today's rate, as text ("780.00 SYP"). */
+  equiv?: string | null;
   date: string;
 };
 
@@ -28,7 +30,8 @@ export const ReminderCard = forwardRef<HTMLDivElement, { d: ReminderCardData }>(
         <div dir="ltr" style={{ fontSize: 30, fontWeight: 800, color: "#9a6b0b" }}>
           {formatMinor(d.amount, d.decimals)} <span style={{ fontSize: 15, fontWeight: 700 }}>{d.currency}</span>
         </div>
-        {d.usdCents != null && <div dir="ltr" style={{ fontSize: 14, fontWeight: 700, color: "#64748b", marginTop: 2 }}>= ${formatMinor(d.usdCents, 2)}</div>}
+        {d.usdCents != null ? <div dir="ltr" style={{ fontSize: 14, fontWeight: 700, color: "#64748b", marginTop: 2 }}>= ${formatMinor(d.usdCents, 2)}</div>
+          : d.equiv ? <div dir="ltr" style={{ fontSize: 14, fontWeight: 700, color: "#64748b", marginTop: 2 }}>≈ {d.equiv}</div> : null}
       </div>
       <div style={{ marginTop: 14, fontSize: 13, color: "#64748b", display: "flex", justifyContent: "space-between" }}>
         <span>شكراً لك.</span>

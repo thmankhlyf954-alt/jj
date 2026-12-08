@@ -3,12 +3,12 @@
 // cards. Tapping one opens its receipt (share as a picture, WhatsApp, print, return).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { formatMinor } from "@/lib/money";
 import { readCopyKey, withCopy } from "@/lib/offline-read";
 import { invoiceSearchFilter, mergeById, normSearch as norm } from "@/lib/invoice-search";
 import type { ShopContext } from "@/lib/shop";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { Icon3D } from "@/components/premium/Icon3D";
+import { Money } from "@/components/premium/fx";
 
 const PAGE = 30;
 
@@ -77,7 +77,6 @@ export function InvoiceHistory({ ctx, kind, onKind, openReceipt }: {
     return mergeById(rows.filter((r) => norm(r.number).includes(q) || norm(r.party_name ?? "").includes(q)), found);
   }, [rows, query, found]);
 
-  const decimals = (cur: string) => (cur === ctx.currency ? ctx.decimals : 2);
   const sales = kind === "sales";
 
   return (
@@ -101,7 +100,6 @@ export function InvoiceHistory({ ctx, kind, onKind, openReceipt }: {
 
       <div className="space-y-2">
         {shown.map((r) => {
-          const d = decimals(r.currency);
           const total = BigInt(r.total_minor);
           const rest = total - BigInt(r.paid_minor);
           const party = r.party_name || (sales ? tr("زبون نقدي", "Walk-in customer") : tr("مورد", "Supplier"));
@@ -118,9 +116,9 @@ export function InvoiceHistory({ ctx, kind, onKind, openReceipt }: {
                 </span>
               </span>
               <span className="shrink-0 text-end">
-                <span className="num block text-[16px] font-extrabold" dir="ltr">{formatMinor(total, d)} <span className="text-[11px] font-bold text-[var(--p-muted)]">{r.currency}</span></span>
+                <Money ctx={ctx} minor={total} currency={r.currency} className="block text-[16px] font-extrabold" subClassName="!text-[11px]" />
                 {rest > 0n
-                  ? <span className="block text-[12px] font-bold text-[#9a6b0b]">{tr("الباقي", "Due")} <span className="num mx-1.5" dir="ltr">{formatMinor(rest, d)}</span></span>
+                  ? <span className="block text-[12px] font-bold text-[#9a6b0b]">{tr("الباقي", "Due")} <Money ctx={ctx} minor={rest} currency={r.currency} code={false} inline className="mx-1.5" subClassName="!text-[10.5px]" /></span>
                   : <span className="block text-[12px] font-semibold text-[var(--p-green)]">{tr("مدفوعة", "Paid")}</span>}
               </span>
             </button>

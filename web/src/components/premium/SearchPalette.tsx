@@ -22,7 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { formatMinor } from "@/lib/money";
+import { dualText, useDual, type Dual } from "./fx";
 import { listContacts, listProducts, loadRecent } from "@/lib/shop";
 import type { RecentItem, ShopContact, ShopContext, ShopProduct } from "@/lib/shop";
 import type { Notify } from "@/components/shop/ShopScreens";
@@ -111,9 +111,10 @@ function errText(r: PromiseSettledResult<unknown>): string | null {
   return e instanceof Error ? e.message : String(e);
 }
 
-function money(minor: bigint | string, ctx: ShopContext): string {
+/** An amount with its equivalent in the other currency, as text. */
+function money(minor: bigint | string, ctx: ShopContext, dual: Dual): string {
   try {
-    return `${formatMinor(typeof minor === "bigint" ? minor : BigInt(minor || "0"), ctx.decimals)} ${ctx.currency}`;
+    return dualText(ctx, dual, typeof minor === "bigint" ? minor : BigInt(minor || "0"));
   } catch {
     return "";
   }
@@ -203,6 +204,7 @@ function PaletteBody({
   loading,
 }: Props & { data: Data; loading: boolean }): React.JSX.Element {
   const tr = useTr();
+  const dual = useDual(ctx);
   const uid = useId();
   const [query, setQuery] = useState(initialQuery ?? "");
   const [active, setActive] = useState(0);
@@ -213,8 +215,8 @@ function PaletteBody({
   const qDigits = q.replace(/\D/g, "");
 
   const groups = useMemo(
-    () => buildGroups({ q, qDigits, tr, ctx, fullAccess, data, onNavigate, onOpenReceipt, onClose }),
-    [q, qDigits, tr, ctx, fullAccess, data, onNavigate, onOpenReceipt, onClose],
+    () => buildGroups({ q, qDigits, tr, ctx, dual, fullAccess, data, onNavigate, onOpenReceipt, onClose }),
+    [q, qDigits, tr, ctx, dual, fullAccess, data, onNavigate, onOpenReceipt, onClose],
   );
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   const current = Math.min(active, Math.max(0, flat.length - 1));
@@ -462,13 +464,14 @@ function buildGroups(a: {
   qDigits: string;
   tr: Tr;
   ctx: ShopContext;
+  dual: Dual;
   fullAccess: boolean;
   data: Data;
   onNavigate: (tab: Tab) => void;
   onOpenReceipt: (id: string) => void;
   onClose: () => void;
 }): Group[] {
-  const { q, qDigits, tr, ctx, fullAccess, data, onNavigate, onOpenReceipt, onClose } = a;
+  const { q, qDigits, tr, ctx, dual, fullAccess, data, onNavigate, onOpenReceipt, onClose } = a;
   const go = (tab: Tab) => () => {
     onNavigate(tab);
     onClose();
@@ -500,7 +503,7 @@ function buildGroups(a: {
       title: p.name,
       sub: p.sku || undefined,
       subNum: true,
-      figure: money(p.price_minor, ctx),
+      figure: money(p.price_minor, ctx, dual),
       icon: Package,
       run: go(fullAccess ? "stock" : "sell"),
     });
@@ -542,7 +545,7 @@ function buildGroups(a: {
       title: kind,
       tag: `#${inv.number}`,
       sub: inv.party ?? tr("بدون اسم", "Walk-in"),
-      figure: money(inv.total, ctx),
+      figure: money(inv.total, ctx, dual),
       icon: inv.kind === "purchase" ? Truck : FileText,
       run: () => {
         onOpenReceipt(inv.id);

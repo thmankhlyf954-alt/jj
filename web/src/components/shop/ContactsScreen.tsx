@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { FileText, Phone, Plus, Search, Truck, UserPlus, Users } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { formatMinor } from "@/lib/money";
+import { Money as FxMoney } from "@/components/premium/fx";
 import { openExternal } from "@/lib/native-share";
 import { dialCodeFor, normalizePhone, whatsappLink } from "@/lib/share";
 import { addContactAnyway, listBalances, listContacts, type ShopContact, type ShopContext } from "@/lib/shop";
@@ -47,13 +47,9 @@ function Initial({ name, size = 40 }: { name: string; size?: number }) {
   );
 }
 
+/** An amount with its equivalent in the other currency under it. */
 function Money({ ctx, value, className = "", style }: { ctx: ShopContext; value: bigint; className?: string; style?: CSSProperties }) {
-  return (
-    <span className={`whitespace-nowrap ${className}`} style={style}>
-      <span className="num" dir="ltr">{formatMinor(value, ctx.decimals)}</span>
-      <span className="cur-code ms-1.5 text-[0.72em] font-bold opacity-90">{ctx.currency}</span>
-    </span>
-  );
+  return <span style={style}><FxMoney ctx={ctx} minor={value} className={className} /></span>;
 }
 
 function WhatsAppIcon() {
