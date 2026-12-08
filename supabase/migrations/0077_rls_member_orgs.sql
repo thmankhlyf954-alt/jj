@@ -10,6 +10,10 @@
 -- in place, so their names, commands and roles do not change.
 begin;
 
+-- Each ALTER POLICY locks its table until commit: give up quickly on a busy table instead of
+-- queueing behind live writes (the migration can simply be run again).
+set local lock_timeout = '5s';
+
 create or replace function public.member_org_ids(p_roles public.member_role[])
 returns setof uuid
 language sql
