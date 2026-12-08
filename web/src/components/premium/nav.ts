@@ -22,8 +22,8 @@ export type NavEntry = {
 export const NAV_ENTRIES: NavEntry[] = [
   { id: "home", ar: "الرئيسية", en: "Dashboard", icon: "home", tab: "home", group: "main" },
   { id: "sell", ar: "المبيعات والفواتير", en: "Sales & invoices", icon: "sales", tab: "sell", group: "main" },
-  // One section for stock and buying: the "buy" screen opens inside it (see ShopApp, StockTabs).
-  { id: "stock", ar: "المخزون والمشتريات", en: "Inventory & purchases", icon: "inventory", tab: "stock", full: true, group: "main" },
+  // One inventory section, one screen: items, quantities and receiving goods (no separate buy screen).
+  { id: "stock", ar: "المخزون", en: "Inventory", icon: "inventory", tab: "stock", full: true, group: "main" },
   { id: "debts", ar: "العملاء والديون", en: "Customers & debts", icon: "debts", tab: "debts", group: "main" },
   { id: "expense", ar: "المصروفات", en: "Expenses", icon: "expenses", tab: "expense", full: true, group: "main" },
   // Replaces «القيود ودليل الحسابات»: every operation in plain words, for every role.
@@ -45,10 +45,6 @@ export const SECTION_GROUPS: Array<{ title: [string, string]; tabs: Array<{ tab:
   { title: ["المبيعات والفواتير", "Sales & invoices"], tabs: [
     { tab: "sell", ar: "بيع", en: "Sell" },
     { tab: "invoices", ar: "سجل الفواتير", en: "Invoice history" },
-  ] },
-  { title: ["المخزون والمشتريات", "Inventory & purchases"], tabs: [
-    { tab: "stock", ar: "الأصناف والكميات", en: "Items" },
-    { tab: "buy", ar: "شراء بضاعة", en: "Buy stock" },
   ] },
   { title: ["العملاء والديون", "Customers & debts"], tabs: [
     { tab: "debts", ar: "الديون والتذكير", en: "Debts" },

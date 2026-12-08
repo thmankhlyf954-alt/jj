@@ -7,7 +7,7 @@ import { mockBackend } from "./mock";
 
 const ROUTES: Array<[string, string | null]> = [
   ["المبيعات والفواتير", null], ["المبيعات والفواتير", "سجل الفواتير"],
-  ["المخزون والمشتريات", null], ["المخزون والمشتريات", "شراء بضاعة"],
+  ["المخزون", null], ["المخزون", "فاتورة مورد"],
   ["المصروفات", null],
   ["العملاء والديون", null], ["العملاء والديون", "الأسماء"],
   ["الصندوق", null], ["سجل العمليات", null],
@@ -16,7 +16,7 @@ const ROUTES: Array<[string, string | null]> = [
 async function open(page: Page, entry: string, tab: string | null) {
   await page.getByRole("button", { name: "المزيد" }).click();
   await page.getByRole("dialog").getByText(entry, { exact: true }).first().click();
-  if (tab) await page.getByRole("tab", { name: tab }).click();
+  if (tab) await page.getByRole(tab === "فاتورة مورد" ? "button" : "tab", { name: tab }).click();
   await page.waitForTimeout(1200);
 }
 

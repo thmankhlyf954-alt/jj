@@ -4,7 +4,7 @@ import { mockBackend, ORG, USER } from "./mock";
 // Every main screen fits a small and a large phone, in light and dark, with nothing wider than
 // the screen (a sideways scroll on a phone is a bug), including the «بانتظار الإرسال» list.
 const SCREENS: Array<[string, string | null]> = [
-  ["الرئيسية", null], ["المبيعات والفواتير", "المبيعات والفواتير"], ["المخزون والمشتريات", "المخزون والمشتريات"],
+  ["الرئيسية", null], ["المبيعات والفواتير", "المبيعات والفواتير"], ["المخزون", "المخزون"],
   ["المصروفات", "المصروفات"], ["العملاء والديون", "العملاء والديون"], ["الصندوق", "الصندوق"], ["سجل العمليات", "سجل العمليات"],
 ];
 

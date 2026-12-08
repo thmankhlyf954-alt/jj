@@ -604,7 +604,7 @@ select is(
   '1',
   'cashbox transfer is recorded once in the audit log'
 );
-select throws_ok(
+select lives_ok(
   $query$select public.post_journal_entry(
     current_setting('test.org_id')::uuid,
     current_setting('test.branch_id')::uuid,
@@ -624,8 +624,7 @@ select throws_ok(
       )
     )
   )$query$,
-  '23514',null,
-  'general journal posting cannot make a cashbox balance negative'
+  'a cash box may go below zero (0082): the owner records the cash later'
 );
 
 select lives_ok(

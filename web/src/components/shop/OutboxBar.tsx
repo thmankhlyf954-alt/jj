@@ -30,7 +30,7 @@ export function OutboxBar({ ctx, items, open, onToggle, onSync, onChange }: {
         <div className="mt-2 space-y-2">
           {s.failed > 1 && (
             <div className="rounded-xl bg-white/70 p-2 text-xs">
-              {stockRefused && <p className="mb-2 leading-5">{tr("رُفض البيع لأن المخزون المسجّل لا يكفي. إن كانت البضاعة موجودة فعلاً: سجّل شراءها من «المخزون والمشتريات»، ثم اضغط «أعد إرسال الكل».", "Refused because recorded stock is too low. If the goods really exist, record their purchase, then tap «Retry all».")}</p>}
+              {stockRefused && <p className="mb-2 leading-5">{tr("رُفض البيع لأن المخزون المسجّل لا يكفي. إن كانت البضاعة موجودة فعلاً: سجّل استلامها من «المخزون»، ثم اضغط «أعد إرسال الكل».", "Refused because recorded stock is too low. If the goods really exist, record their purchase, then tap «Retry all».")}</p>}
               {confirmAll ? (
                 <div className="flex items-center gap-2">
                   <span className="flex-1">{tr(`حذف ${s.failed} عملية مرفوضة نهائياً؟ لن تُسجَّل أبداً.`, `Delete ${s.failed} refused operations for good? They will never be recorded.`)}</span>

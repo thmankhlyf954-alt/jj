@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Camera, Truck } from "lucide-react";
+import { Camera, Plus, Truck } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { qtyText } from "@/lib/share";
@@ -18,7 +18,11 @@ import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { DualPrice, FxBadge, FxCurToggle, FxHint, useDual, type FxCur } from "@/components/premium/fx";
 
 const errText = (e: unknown, tr?: Tr) => (e instanceof Error ? e.message : tr ? tr("حدث خطأ", "Something went wrong") : "حدث خطأ");
-export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; notify: Notify; onDone: () => void }) {
+export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }: {
+  ctx: ShopContext; notify: Notify; onDone: () => void; openReceipt?: (invoiceId: string) => void;
+  /** Opens the supplier invoice (several items, new names, credit) inside this section. */
+  onInvoice?: () => void;
+}) {
   const tr = useTr();
   const lang = useLang();
   const [items, setItems] = useState<StockItem[]>([]);
@@ -26,7 +30,8 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
   const [cat, setCat] = useState("");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<StockItem | "new" | null>(null);
-  const newBarcode = "";
+  const [newBarcode, setNewBarcode] = useState("");
+  const [show, setShow] = useState<"all" | "low">("all");
   const [receiving, setReceiving] = useState<StockItem | null>(null);
 
   const load = useCallback(async () => {
@@ -35,13 +40,14 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
   }, [ctx, notify, tr]);
   useEffect(() => { void load(); }, [load]);
 
-  // Only goods that are actually in the store room: counted items with a quantity above zero.
-  // New items and new stock come in through «شراء بضاعة»; this page only shows what is there.
-  const inStock = useMemo(() => items.filter((i) => i.track_stock && i.qtyMilli > 0n), [items]);
-  const cats = useMemo(() => categoriesOf(inStock), [inStock]);
-  const q = query.trim().toLowerCase();
-  const shown = inStock.filter((i) => matchCategory(i.category, cat) && (!q || i.name.toLowerCase().includes(q) || i.sku === query.trim()));
+  // One inventory, one list: every item of the shop. Selling takes from it; receiving adds to it
+  // (the truck on each row), and «صنف جديد» adds an item with the quantity already there.
   const low = (i: StockItem) => i.track_stock && i.qtyMilli <= BigInt(i.min_qty_milli ?? "0") && (i.min_qty_milli !== null || i.qtyMilli <= 0n);
+  const cats = useMemo(() => categoriesOf(items), [items]);
+  const q = query.trim().toLowerCase();
+  const shown = items.filter((i) => matchCategory(i.category, cat) && (show === "all" || low(i))
+    && (!q || i.name.toLowerCase().includes(q) || i.sku === query.trim()));
+  const inStock = items.filter((i) => i.track_stock && i.qtyMilli > 0n);
   // The value of what is on the shelf from the purchases actually recorded (same as the dashboard);
   // only on a database without that figure, the quantity × the card's purchase price.
   const value = items.reduce((t, i) => (!i.track_stock || i.qtyMilli <= 0n ? t
@@ -53,19 +59,36 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
     try {
       const code = await listScan.scan();
       if (!code) return;
-      const found = inStock.find((i) => i.sku === code);
-      if (found) setEditing(found); else notify("err", tr("هذا الصنف غير موجود في المستودع. أضفه من «شراء بضاعة».", "This item is not in stock. Add it from “Buy stock”."));
+      const found = items.find((i) => i.sku === code);
+      // An unknown barcode starts a new item with that barcode filled in.
+      if (found) setEditing(found); else { setNewBarcode(code); setEditing("new"); }
     } catch (e) { notify("err", errText(e, tr)); }
   }
 
   return (
     <div className="space-y-3 pt-4">
       {listScan.camera}
-      <div className="flex justify-end empty:hidden"><FxBadge ctx={ctx} cta /></div>
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap gap-2">
+          <button type="button" onClick={() => { setNewBarcode(""); setEditing("new"); }} className="btn btn-primary !min-h-11">
+            <Plus className="h-5 w-5" />{tr("صنف جديد", "New item")}
+          </button>
+          {onInvoice && (
+            <button type="button" onClick={onInvoice} className="btn btn-soft !min-h-11">
+              <Truck className="h-5 w-5" />{tr("فاتورة مورد", "Supplier invoice")}
+            </button>
+          )}
+        </div>
+        <FxBadge ctx={ctx} cta />
+      </div>
       <div className="grid grid-cols-3 gap-2">
-        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("في المستودع", "In stock")}</div><div className="num text-lg font-bold">{inStock.length}</div></div>
-        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("قيمة البضاعة", "Stock value")}</div><DualPrice ctx={ctx} minor={value} code={false} className="block text-lg font-bold" subClassName="truncate !text-[11px]" /></div>
-        <div className="tile px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("تنقص", "Low stock")}</div><div className={`num text-lg font-bold ${lowCount ? "text-[var(--pome)]" : ""}`}>{lowCount}</div></div>
+        <div className="tile min-w-0 px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("أصناف متوفرة", "In stock")}</div><div className="num text-lg font-bold">{inStock.length}</div></div>
+        <div className="tile min-w-0 px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("قيمة البضاعة", "Stock value")}</div><DualPrice ctx={ctx} minor={value} code={false} className="block text-lg font-bold" subClassName="truncate !text-[11px]" /></div>
+        <button type="button" aria-pressed={show === "low"} onClick={() => setShow(show === "low" ? "all" : "low")}
+          className={`tile min-w-0 px-3 py-2.5 text-start ${show === "low" ? "!border-[var(--pome)]" : ""}`}>
+          <div className="text-xs text-[var(--muted)]">{show === "low" ? tr("تنقص · عرض الكل", "Low · show all") : tr("تنقص", "Low stock")}</div>
+          <div className={`num text-lg font-bold ${lowCount ? "text-[var(--pome)]" : ""}`}>{lowCount}</div>
+        </button>
       </div>
 
       <div className="flex gap-2">
@@ -73,7 +96,7 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
         <button onClick={() => void scan()} className="btn btn-soft !px-3" aria-label={tr("البحث بالباركود", "Find by barcode")}><Camera className="h-5 w-5" /></button>
       </div>
 
-      <CategoryChips cats={cats} value={cat} onChange={setCat} withNone={inStock.some((i) => !i.category)} />
+      <CategoryChips cats={cats} value={cat} onChange={setCat} withNone={items.some((i) => !i.category)} />
 
       {shown.length ? (
         <ul className="tile divide-y divide-[var(--line)]">
@@ -107,14 +130,20 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
                   </span>
                 ) : <span className="text-xs text-[var(--muted)]">{tr("بلا عدّ", "Not counted")}</span>}
               </button>
+              {i.track_stock && (
+                <button type="button" onClick={() => setReceiving(i)} className="btn btn-soft me-3 !min-h-11 !px-3"
+                  aria-label={tr(`استلام بضاعة: ${i.name}`, `Receive stock: ${i.name}`)} title={tr("استلام بضاعة", "Receive stock")}>
+                  <Truck className="h-5 w-5" />
+                </button>
+              )}
             </li>
           ))}
         </ul>
       ) : loaded ? (
         <div className="tile p-6 text-center">
-          <p className="text-[15px] leading-7 text-[var(--muted)]">{inStock.length
-            ? tr("لا أصناف بهذا البحث.", "No items match this search.")
-            : tr("لا توجد بضاعة في المستودع. أضفها من «شراء بضاعة».", "Nothing in stock. Add goods from “Buy stock”.")}</p>
+          <p className="text-[15px] leading-7 text-[var(--muted)]">{items.length
+            ? (show === "low" ? tr("لا أصناف ناقصة.", "Nothing is low.") : tr("لا أصناف بهذا البحث.", "No items match this search."))
+            : tr("لا أصناف بعد. اضغط «صنف جديد» وأدخل الكمية الموجودة.", "No items yet. Tap “New item” and enter the quantity you have.")}</p>
         </div>
       ) : <p className="py-6 text-center text-[var(--muted)]">{tr("جارِ التحميل…", "Loading…")}</p>}
 
@@ -124,7 +153,7 @@ export function InventoryScreen({ ctx, notify, onDone }: { ctx: ShopContext; not
           onReceive={(it) => { setEditing(null); setReceiving(it); }} />
       )}
       {receiving && (
-        <ReceiveSheet ctx={ctx} notify={notify} item={receiving} onClose={() => setReceiving(null)}
+        <ReceiveSheet ctx={ctx} notify={notify} item={receiving} openReceipt={openReceipt} onClose={() => setReceiving(null)}
           onDone={() => { setReceiving(null); void load(); onDone(); }} />
       )}
     </div>
