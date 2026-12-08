@@ -251,7 +251,7 @@ export function makeOfflinePayment(input: {
   };
 }
 
-export type SendResult = { ok: true } | { ok: false; network: boolean; message: string };
+export type SendResult = { ok: true; replayed?: boolean } | { ok: false; network: boolean; message: string };
 
 /**
  * Sends queued operations oldest first (a credit sale goes before the payment that settles it).

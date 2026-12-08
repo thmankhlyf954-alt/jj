@@ -57,6 +57,9 @@ test("offline: an expense is kept on the phone and sent when the internet return
   await page.locator("#exp-amount").fill("5");
   await context.setOffline(true);
   await page.getByRole("button", { name: "تسجيل المصروف" }).click();
+  // The saved cash (0 in this shop) does not cover it: warned once, a second press keeps it.
+  await expect(page.getByText(/اضغط الزر مرة ثانية للحفظ رغم ذلك/)).toBeVisible();
+  await page.getByRole("button", { name: "تسجيل المصروف" }).click();
   await expect(page.getByText("حُفظ المصروف على الجهاز")).toBeVisible();
   await expect(page.getByText("1 عملية بانتظار الإرسال")).toBeVisible();
   expect(calls.filter((c) => c.fn === "post_smart_expense")).toHaveLength(0);

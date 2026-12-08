@@ -11,7 +11,7 @@ import { formatMinor, parseMinor } from "@/lib/money";
 import { isPack } from "@/lib/pack";
 import { useBarcodeScan } from "./BarcodeCamera";
 import { useImageMatch } from "./ImageMatch";
-import { CategoryChips, dateText, matchCategory } from "./ShopBits";
+import { CategoryChips, dateText, matchCategory, opSig, useSoftConfirm } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { amountDueToday, type LinkedDebt } from "@/lib/linked-debt";
 import { cacheKey, isLocalId, loadCache, mayQueue, saveCache } from "@/lib/outbox";
@@ -248,6 +248,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const seq = useRef(1);
   const [loaded, setLoaded] = useState(false);
   const autoScanned = useRef(false);
+  const soft = useSoftConfirm();
 
   const load = useCallback(async () => {
     // The saved copy shows at once (weak connection); the fresh list replaces it when it arrives.
@@ -452,6 +453,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
 
   async function finish() {
     if (parseError) return notify("err", parseError);
+    const sig = opSig(kind, cart, pay, credit, personId, newPerson);
     setBusy(true);
     try {
       // Cash may come in either currency or both; the books get its exact shop-currency value.
@@ -473,7 +475,8 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       const queue = (ls: CartLine[], who: string | null) => {
         // A name typed for this sale is kept on the device too (once), then the sale uses it.
         if (credit && !who && newPerson.trim()) { who = queueOfflineContact(ctx, newPerson, sales ? "customer" : "supplier", newPhone); keepNewPerson(who); }
-        queueOfflineTrade(ctx, kind, ls, paid, credit ? who : null);
+        queueOfflineTrade(ctx, kind, ls, paid, credit ? who : null, { force: soft.force(sig) });
+        soft.clear();
         notify("ok", sales
           ? tr("حُفظ البيع على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Sale saved on this device; it will be sent when the internet is back.")
           : tr("حُفظ الشراء على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Purchase saved on this device; it will be sent when the internet is back."));
@@ -503,7 +506,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       void load();
       onDone();
       openReceipt(done.invoiceId, true);
-    } catch (e) { notify("err", errText(e, tr)); }
+    } catch (e) { soft.note(e, sig); notify("err", errText(e, tr)); }
     setBusy(false);
   }
 
@@ -663,6 +666,7 @@ const EXPENSES: Array<{ label: string; en: string; icon: typeof Home }> = [
 
 export function ExpenseScreen({ ctx, notify, onDone }: Base & { onDone: () => void }) {
   const tr = useTr();
+  const soft = useSoftConfirm();
   const dual = useDual(ctx);
   const [what, setWhat] = useState(EXPENSES[0].label);
   const [amount, setAmount] = useState("");
@@ -670,13 +674,15 @@ export function ExpenseScreen({ ctx, notify, onDone }: Base & { onDone: () => vo
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   async function finish() {
+    const sig = opSig("exp", amount, cur, what, note);
     setBusy(true);
     try {
       const v = dual.toShopMinor(amount || "0", cur);
       const whatEn = EXPENSES.find((x) => x.label === what)?.en ?? what;
       const offlineOk = mayQueue(ctx.role, "expense");
       const queue = () => {
-        queueOfflineExpense(ctx, v, what, note);
+        queueOfflineExpense(ctx, v, what, note, { force: soft.force(sig) });
+        soft.clear();
         notify("ok", tr(`حُفظ المصروف على الجهاز (${what} ${fmt(ctx, v)}) وسيُرسل عند عودة الإنترنت.`, `Expense saved on this device (${whatEn} ${fmt(ctx, v)}); it will be sent when the internet is back.`));
         setAmount(""); setNote("");
         onDone();
@@ -692,7 +698,7 @@ export function ExpenseScreen({ ctx, notify, onDone }: Base & { onDone: () => vo
       else notify("ok", tr(`تم تسجيل المصروف: ${what} ${fmt(ctx, v)} ${ctx.currency}`, `Expense recorded: ${whatEn} ${fmt(ctx, v)} ${ctx.currency}`));
       setAmount(""); setNote("");
       onDone();
-    } catch (e) { notify("err", errText(e, tr)); }
+    } catch (e) { soft.note(e, sig); notify("err", errText(e, tr)); }
     setBusy(false);
   }
   return (
@@ -727,6 +733,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
 }) {
   const tr = useTr();
   const dual = useDual(ctx);
+  const soft = useSoftConfirm();
   const [side, setSide] = useState<"receivable" | "payable">("receivable");
   const [rows, setRows] = useState<Balance[]>([]);
   const [linked, setLinked] = useState<Map<string, LinkedDebt>>(new Map());
@@ -782,6 +789,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   const dial = dialCodeFor(ctx.currency);
 
   async function settle(b: Balance) {
+    const sig = opSig("pay", b.contactId, b.side, amount, amountCur);
     setBusy(true);
     try {
       const v = dual.toShopMinor(amount || "0", amountCur);
@@ -790,7 +798,8 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
       // A name added offline is never dollar-linked, so it can be paid offline at once.
       const offlineOk = mayQueue(ctx.role, "payment") && (isLocalId(b.contactId) || (linkedKnown && !ld && !savedLinked.has(b.contactId)));
       const queue = () => {
-        queueOfflinePayment(ctx, b, v);
+        queueOfflinePayment(ctx, b, v, { force: soft.force(sig) });
+        soft.clear();
         notify("ok", tr("حُفظت الدفعة على الجهاز وستُرسل عند عودة الإنترنت.", "Payment saved on this device; it will be sent when the internet is back."));
         setOpen(null); setAmount("");
         void load();
@@ -811,7 +820,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
       setOpen(null); setAmount("");
       await load();
       onDone();
-    } catch (e) { notify("err", errText(e, tr)); }
+    } catch (e) { soft.note(e, sig); notify("err", errText(e, tr)); }
     setBusy(false);
   }
   function remind(b: Balance) {

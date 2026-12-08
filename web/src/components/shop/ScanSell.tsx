@@ -15,7 +15,7 @@ import {
   type ShopContext, type ShopProduct,
 } from "@/lib/shop";
 import { useBarcodeScan } from "./BarcodeCamera";
-import { packText, unitText } from "./ShopBits";
+import { opSig, packText, unitText, useSoftConfirm } from "./ShopBits";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { DualPrice } from "@/components/premium/fx";
 
@@ -106,6 +106,7 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
   // Starts at the current request, so remounting (another shop or branch) never opens the camera by itself.
   const seen = useRef(request);
   const busyRef = useRef(false);
+  const soft = useSoftConfirm();
   useEffect(() => {
     // A sale in progress keeps its sheet: a new scan waits until the answer is shown.
     if (request > seen.current && !busyRef.current) { seen.current = request; void startScan(); }
@@ -128,8 +129,10 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
     busyRef.current = true;
     setBusy(true); setError("");
     const line = { productId: item.product.id, name: item.product.name, qtyMilli, unitMinor: price };
+    const sig = opSig("scan", item.product.id, qtyMilli, price);
     const queued = () => {
-      queueOfflineSale(ctx, [line], total, null);
+      queueOfflineSale(ctx, [line], total, null, { force: soft.force(sig) });
+      soft.clear();
       setState({ kind: "sold", product: item.product, qtyMilli, total, invoiceId: null, number: null });
       onDone();
     };
@@ -139,8 +142,10 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
       setState({ kind: "sold", product: item.product, qtyMilli, total, invoiceId: done.invoiceId, number: done.number });
       onDone();
     } catch (e) {
-      if (e instanceof Error && e.message.includes(LOST_CONNECTION)) queued();
-      else setError(e instanceof Error ? localizeErrorText(e.message) : tr("حدث خطأ", "Something went wrong"));
+      // Kept on the device after a lost reply; a check that refuses it then is shown, never swallowed.
+      let err: unknown = e;
+      if (e instanceof Error && e.message.includes(LOST_CONNECTION)) { try { queued(); err = null; } catch (q) { err = q; } }
+      if (err) { soft.note(err, sig); setError(err instanceof Error ? localizeErrorText(err.message) : tr("حدث خطأ", "Something went wrong")); }
     } finally { busyRef.current = false; setBusy(false); }
   }
 
