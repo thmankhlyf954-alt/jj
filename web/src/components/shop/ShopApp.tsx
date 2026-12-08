@@ -13,6 +13,7 @@ import { clearDeviceCaches, readSavedContext, readSavedToday, sameContext, saveC
 import { isNetworkError } from "@/lib/op-key";
 import { checkForUpdate, type UpdateInfo } from "@/lib/app-update";
 import { installErrorReporting } from "@/lib/error-report";
+import { checkDevice, deviceLabel, rememberKicked, takeKicked } from "@/lib/device-session";
 import { isNative, openExternal } from "@/lib/native-share";
 import { nativeGoogleSignIn } from "@/lib/native-oauth";
 import { createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
@@ -222,8 +223,38 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   // Bumped by sign-out and by switching shop or branch: an older check still running is ignored.
   const generation = useRef(0);
   // background: the app is already open from the saved copy; only a real change is applied.
+  // One account, one device (0079): signed in elsewhere → this device signs out and says why.
+  // Unsent offline operations stay on the device and go out at the next sign-in here.
+  const kick = useCallback(async (other: string | null) => {
+    let unsent = 0;
+    try {
+      const { data } = await supabase.auth.getSession();
+      const uid = data.session?.user.id ?? "";
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) ?? "";
+        if (uid && k.startsWith("sama-outbox:") && k.endsWith(`:${uid}`)) unsent += readOutbox(k).length;
+      }
+    } catch { /* storage is optional */ }
+    rememberKicked(other, unsent);
+    generation.current++;
+    clearDeviceCaches();
+    // This device only: the other device keeps its own sign-in.
+    await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
+    setCtx(null); setPhase("login");
+  }, []);
+  const deviceCheck = useCallback(async (): Promise<boolean> => {
+    const d = await checkDevice(supabase, deviceLabel(isNative()));
+    if (d.state === "kicked") { await kick(d.other); return false; }
+    if (d.state === "ok" && d.replaced != null) {
+      notify("ok", tr(`حسابك يعمل الآن على هذا الجهاز فقط${d.replaced ? `، وخرج من «${d.replaced}»` : ""}.`, `Your account now works on this device only${d.replaced ? `; signed out of "${d.replaced}"` : ""}.`));
+    }
+    return true;
+  }, [kick, notify, tr]);
+
   const refresh = useCallback(async (background = false) => {
     const gen = generation.current;
+    // Claim or check this device before reading the shop (an old device reads nothing anyway).
+    if (!(await deviceCheck()) || gen !== generation.current) return;
     try {
       const c = await loadContext(supabase, readStore(ORG_KEY), (org) => readStore(`${BRANCH_KEY}${org}`));
       if (gen !== generation.current) return;
@@ -263,7 +294,17 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         return true;
       } catch { return false; }
     }
-  }, [notify, tr]);
+  }, [notify, tr, deviceCheck]);
+
+  // Still the account's device? On return to the app, when the connection comes back, every minute.
+  useEffect(() => {
+    if (phase !== "ready") return;
+    const again = () => { if (document.visibilityState === "visible") void deviceCheck(); };
+    const t = window.setInterval(again, 60000);
+    document.addEventListener("visibilitychange", again);
+    window.addEventListener("online", again);
+    return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", again); window.removeEventListener("online", again); };
+  }, [phase, deviceCheck]);
 
   useEffect(() => {
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
@@ -733,6 +774,8 @@ function AuthFrame({ children, lang, setLang }: { children: React.ReactNode; lan
 
 function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => void; lang: Lang; setLang: (l: Lang) => void }) {
   const tr = useTr();
+  // Signed out because the account was opened on another device (0079).
+  const [kicked] = useState(() => takeKicked());
   const [mode, setMode] = useState<"in" | "up">("in");
   // The last e-mail used on this device is filled in again; the session itself stays signed in until «تسجيل الخروج».
   const [email, setEmail] = useState(() => { try { return localStorage.getItem("sama-last-email") ?? ""; } catch { return ""; } });
@@ -833,6 +876,13 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
           <h2 className="text-[24px] font-bold">{mode === "in" ? tr("مرحباً بعودتك", "Welcome back") : tr("أنشئ حسابك", "Create your account")}</h2>
           <p className="mt-1 text-[14px] text-[var(--p-muted)]">{mode === "in" ? tr("سجّل الدخول لمتابعة أعمالك.", "Sign in to continue.") : tr("ابدأ تجربتك المجانية الكاملة الآن.", "Start your full free trial now.")}</p>
         </div>
+        {kicked && (
+          <p role="alert" className="rounded-xl bg-[var(--p-gold-soft,#FFF4E5)] p-3 text-[13.5px] leading-6">
+            {tr(`سُجّل الدخول بحسابك على جهاز آخر${kicked.other ? ` («${kicked.other}»)` : ""}، فخرج هذا الجهاز. الحساب يعمل على جهاز واحد فقط.`,
+              `Your account was opened on another device${kicked.other ? ` ("${kicked.other}")` : ""}, so this one signed out. An account works on one device at a time.`)}
+            {kicked.unsent > 0 && <span className="mt-1 block font-bold">{tr(`على هذا الجهاز ${kicked.unsent} عملية لم تُرسل بعد: سجّل الدخول هنا لإرسالها.`, `${kicked.unsent} operation(s) on this device are not sent yet: sign in here to send them.`)}</span>}
+          </p>
+        )}
         <>
             <button type="button" onClick={() => void googleIn()} disabled={busy}
               className="flex w-full items-center justify-center gap-3 rounded-2xl border border-[var(--p-line)] bg-white px-4 !min-h-14 text-[16px] font-bold text-[#1f1f1f] shadow-sm transition hover:shadow-md disabled:opacity-60">
