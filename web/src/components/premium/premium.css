@@ -234,8 +234,8 @@ html[data-theme="dark"] .premium .p-sidebar { background: linear-gradient(180deg
 
 .premium .p-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 12px; background: var(--p-surface-2); border: 1px solid var(--p-line); }
 .premium .p-seg button { min-height: 32px; padding: 0 12px; border-radius: 9px; font-size: 13px; font-weight: 600; color: var(--p-muted); white-space: nowrap; }
-.premium .p-seg button[aria-pressed="true"] { background: var(--p-surface); color: var(--p-royal); box-shadow: var(--p-shadow-sm); }
-html[data-theme="dark"] .premium .p-seg button[aria-pressed="true"] { background: var(--p-royal); color: #fff; }
+.premium .p-seg button[aria-pressed="true"], .premium .p-seg button[role="tab"][aria-selected="true"] { background: var(--p-surface); color: var(--p-royal); box-shadow: var(--p-shadow-sm); }
+html[data-theme="dark"] .premium .p-seg button[aria-pressed="true"], html[data-theme="dark"] .premium .p-seg button[role="tab"][aria-selected="true"] { background: var(--p-royal); color: #fff; }
 
 .premium .p-tile {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;

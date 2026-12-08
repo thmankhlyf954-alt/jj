@@ -221,7 +221,7 @@ export function PlatformScreen({ notify }: { notify: Notify }) {
         </div>
       </div>
       <div className="p-seg" role="tablist">
-        {tabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-pressed={tab === id} aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}
+        {tabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}
       </div>
       {tab === "summary" && <OwnerSummary summary={summary} shops={shops} onGo={setTab} />}
       {tab === "packages" && <OwnerPackages packages={packages} plans={plans} support={support} trialDays={trialDays} notify={notify} onSaved={reload} />}

@@ -99,6 +99,8 @@ function LiveCamera({ count, title, hint, onDone, onClose, onFail }: {
           <Camera className="h-8 w-8" />
         </button>
         <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl bg-white/15">
+          {/* A canvas snapshot (data: URL); next/image does not apply to it in a static export. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           {shots.length > 0 && <img src={shots[shots.length - 1].toDataURL("image/jpeg", 0.7)} alt="" className="h-full w-full object-cover" />}
         </div>
       </div>

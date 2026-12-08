@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start -H 0.0.0.0 -p 8080",
     "predev": "[ -f .env.local ] || ([ -f \"$HOME/.sama-supabase.env\" ] && cp \"$HOME/.sama-supabase.env\" .env.local) || true",
-    "prebuild": "[ -f .env.local ] || ([ -f \"$HOME/.sama-supabase.env\" ] && cp \"$HOME/.sama-supabase.env\" .env.local) || true"
+    "prebuild": "[ -f .env.local ] || ([ -f \"$HOME/.sama-supabase.env\" ] && cp \"$HOME/.sama-supabase.env\" .env.local) || true",
+    "lint": "eslint src tests e2e --max-warnings=0"
   },
   "keywords": [],
   "type": "module",
@@ -40,8 +41,11 @@
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.4.6",
     "postcss": "^8.5.33",
     "tailwindcss": "^4.3.5",
-    "typescript": "^7.0.2"
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
   }
 }

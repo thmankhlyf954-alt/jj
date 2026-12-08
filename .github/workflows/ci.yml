@@ -24,7 +24,12 @@ jobs:
       - run: bash scripts/test_backup_restore_check.sh
       - run: npm test
       - run: npx -p typescript tsc --noEmit -p .
-      - run: node --test web/tests/*.test.ts
+      # Web library tests with a coverage floor (lines, branches, functions) on src/lib, where the
+      # money, stock, offline and error logic lives. Raise the floor as coverage grows; never lower it.
+      - run: >-
+          node --test --experimental-test-coverage --test-coverage-include='web/src/lib/**'
+          --test-coverage-lines=85 --test-coverage-branches=80 --test-coverage-functions=80
+          web/tests/*.test.ts
       - run: node scripts/check_rpc_contract.mjs
 
   web:
@@ -38,6 +43,11 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+        working-directory: web
+      # Zero lint warnings and a clean type check before the build.
+      - run: npm run lint
+        working-directory: web
+      - run: npx tsc --noEmit -p .
         working-directory: web
       - run: npm run build
         working-directory: web
@@ -98,3 +108,9 @@ jobs:
         env:
           DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: bash scripts/trade_concurrency_probe.sh
+      - name: Read-speed benchmark (every shop screen read under 100 ms)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          N: "5000"
+          LIMIT_MS: "100"
+        run: bash scripts/perf_bench.sh

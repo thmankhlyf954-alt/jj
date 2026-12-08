@@ -150,7 +150,7 @@ export function InvoicesView({ kind, orgId, userId, role, branches, accounts, cu
       });
     }
     setBusy(false);
-  }, [orgId, kind, currencies, branchId]);
+  }, [orgId, kind, branchId]);
 
   useEffect(() => {
     void load();

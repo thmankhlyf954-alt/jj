@@ -831,6 +831,8 @@ export function DonutChart(props: {
       );
     });
     return () => anims.forEach((a) => a.cancel());
+    // Animate once per data set (dataKey); arcs and circ come from the same data.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataKey]);
 
   const activeArc = active !== null ? arcs.find((a) => a.index === active) ?? null : null;
