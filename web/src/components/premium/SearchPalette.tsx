@@ -47,7 +47,7 @@ type IconT = ComponentType<{ size?: number; className?: string; "aria-hidden"?: 
 const SECTIONS: ReadonlyArray<{ tab: Tab; ar: string; en: string; icon: IconT }> = [
   { tab: "home", ar: "الرئيسية", en: "Dashboard", icon: House },
   { tab: "sell", ar: "المبيعات", en: "Sales", icon: ShoppingCart },
-  { tab: "buy", ar: "المشتريات", en: "Purchases", icon: Truck },
+  { tab: "stock", ar: "استلام بضاعة", en: "Receive goods", icon: Truck },
   { tab: "stock", ar: "المخزون", en: "Inventory", icon: Warehouse },
   { tab: "expense", ar: "المصروفات", en: "Expenses", icon: Wallet },
   { tab: "debts", ar: "الديون والحقوق", en: "Debts", icon: Handshake },

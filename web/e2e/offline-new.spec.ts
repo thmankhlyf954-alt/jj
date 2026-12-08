@@ -27,8 +27,8 @@ test("offline: a purchase of a new item from a new supplier on credit is kept, t
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
-  await page.getByRole("dialog").getByText("المخزون والمشتريات").click();
-  await page.getByRole("tab", { name: "شراء بضاعة" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await page.getByRole("button", { name: "فاتورة مورد" }).click();
   await goOffline(context, state);
   await page.getByRole("button", { name: "إضافة يدوية بدون كاميرا" }).click();
   await page.getByPlaceholder("اسم الصنف", { exact: true }).fill("زيت 1 لتر");
@@ -101,7 +101,7 @@ test("refused operations: one tap sends them all again, or deletes them all", as
     [`sama-outbox:${ORG}:${USER}`, JSON.stringify([failed("a", 1), failed("b", 2)])]);
   await page.goto("/");
   await page.getByText("2 مرفوض").click();
-  await expect(page.getByText(/سجّل شراءها من «المخزون والمشتريات»/)).toBeVisible();
+  await expect(page.getByText(/سجّل استلامها من «المخزون»/)).toBeVisible();
   await page.getByRole("button", { name: "أعد إرسال الكل" }).click();
   await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length, { timeout: 15_000 }).toBe(2);
   await expect(page.getByText(/مرفوض|بانتظار الإرسال/)).toHaveCount(0);

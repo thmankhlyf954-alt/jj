@@ -9,9 +9,13 @@ const MESSAGES: Array<[RegExp, string]> = [
   [/cashbox must belong to this organization, branch and currency/i, "الصندوق لا يتبع الفرع أو العملة المختارة. اختر الفرع من صورتك في الأعلى ثم أعد المحاولة."],
   [/contact does not belong to this organization/i, "هذا الاسم لا يتبع المحل الحالي. حدّث الشاشة ثم اختر الاسم من جديد."],
   [/product does not belong to this organization/i, "أحد الأصناف لا يتبع الشركة الحالية. حدّث الشاشة."],
-  [/cashbox balance cannot become negative/i, "رصيد الصندوق لا يكفي لهذه العملية. إن كان الصندوق جديداً فسجّل النقد الموجود فيه من «الصندوق» ← «عدّ الصندوق · رصيد البداية»."],
+  [/cashbox balance cannot become negative/i, "رصيد الصندوق لا يكفي لهذه العملية. حدّث التطبيق: النسخة الجديدة تقبلها ويظهر الصندوق بالسالب."],
   [/expense account or matching cashbox is not configured|cashbox must match the contact currency and branch|no cash box for this branch and currency/i, "لا يوجد صندوق لهذا الفرع بعملة المحل. افتح التطبيق بحساب المالك مرة واحدة ليُنشأ تلقائياً، ثم أعد المحاولة."],
   [/PGRST202.*record_shop_trade|record_shop_trade.*(could not find|schema cache)/i, "قاعدة البيانات تحتاج تحديث 0052 قبل استخدام هذه النسخة. تواصل مع الدعم."],
+  [/owner funds of a purchase are returned by cancelling the purchase/i, "مال المالك في شراء يُعاد بإلغاء الشراء نفسه من «سجل العمليات»."],
+  [/owner equity account is not configured/i, "حساب مالك المحل غير موجود. افتح «فحص البيانات» من الإعدادات."],
+  [/purchase total must be positive/i, "مجموع الشراء صفر؛ اكتب الكمية والسعر."],
+  [/purchase total does not match the owner funds/i, "لم يُسجَّل الشراء: المجموع لم يطابق. أعد المحاولة."],
   [/books are closed through/i, "هذا التاريخ ضمن فترة مقفلة؛ سجّل العملية بتاريخ بعد آخر إقفال."],
   [/books cannot be reopened/i, "لا يمكن إعادة فتح فترة مقفلة؛ اختر تاريخاً بعد آخر إقفال."],
   [/closing date must be today or earlier/i, "تاريخ الإقفال يجب أن يكون اليوم أو قبله."],
@@ -124,11 +128,13 @@ const LATIN_WORDS = /[A-Za-z]{3,}(?:\s+[A-Za-z_"]+){1,}/;
 export function localizeErrorText(text: string): string {
   if (!LATIN_WORDS.test(text)) return text;
   if (!ARABIC.test(text)) return arabicRpcError(text);
-  const cut = text.lastIndexOf(": ");
-  if (cut < 0) return text;
-  const head = text.slice(0, cut);
-  const tail = text.slice(cut + 2);
-  if (ARABIC.test(tail) || !LATIN_WORDS.test(tail)) return text;
-  const translated = arabicRpcError(tail);
-  return translated.startsWith("تعذر إكمال العملية") ? text : `${head}: ${translated}`;
+  // The English part can sit in the middle ("…: cashbox balance …: <box name in Arabic> …"),
+  // so try each ": " from the left and translate the first tail that starts in English.
+  for (let cut = text.indexOf(": "); cut >= 0; cut = text.indexOf(": ", cut + 2)) {
+    const tail = text.slice(cut + 2);
+    if (!/^[A-Za-z]/.test(tail) || !LATIN_WORDS.test(tail)) continue;
+    const translated = arabicRpcError(tail);
+    if (!translated.startsWith("تعذر إكمال العملية")) return `${text.slice(0, cut)}: ${translated}`;
+  }
+  return text;
 }

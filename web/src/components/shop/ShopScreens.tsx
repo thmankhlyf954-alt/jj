@@ -236,6 +236,8 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const [query, setQuery] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [credit, setCredit] = useState(false);
+  // Purchase only: paid with the owner's own money; the cash box is not touched (0083).
+  const [ownMoney, setOwnMoney] = useState(false);
   const [personId, setPersonId] = useState("");
   const [newPerson, setNewPerson] = useState("");
   const [newPhone, setNewPhone] = useState("");
@@ -459,7 +461,8 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     try { await finishOnce(); } finally { inFlight.current = false; }
   }
   async function finishOnce() {
-    const sig = opSig(kind, cart, pay, credit, personId, newPerson);
+    const own = !sales && ownMoney && !credit;
+    const sig = opSig(kind, cart, pay, credit, own, personId, newPerson);
     setBusy(true);
     try {
       // Cash may come in either currency or both; the books get its exact shop-currency value.
@@ -468,7 +471,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       if (credit) {
         if (received > total) throw new Error(tr("المدفوع أكبر من مجموع الفاتورة", "The amount paid is more than the total"));
         paid = received;
-      } else if (received > 0n && !cashOutcome(total, received, payDust(dual)).covered) {
+      } else if (!own && received > 0n && !cashOutcome(total, received, payDust(dual)).covered) {
         throw new Error(tr("المقبوض أقل من المجموع: أكمل المبلغ أو اختر «دَين».", "Less than the total: complete it or choose «On credit»."));
       }
       const offlineOk = mayQueue(ctx.role, kind);
@@ -489,6 +492,18 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay(EMPTY_PAY);
         onDone();
       };
+      if (own) {
+        // One server operation (owner's money in, purchase paid); online only, never twice.
+        if (isOffline()) throw new Error(tr("«من مالي» يحتاج الإنترنت. اتصل ثم اضغط مرة أخرى، أو اختر «من الصندوق».", "“My own money” needs the internet. Connect and tap again, or choose “From the box”."));
+        const done = await recordTrade(supabase, ctx, kind, cart, total, null, "owner");
+        notify("ok", done.replayed
+          ? tr(`هذه العملية سُجّلت من المحاولة السابقة برقم ${done.number} ولم تتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
+          : tr("تم الشراء من مالك الخاص، والصندوق كما هو", "Bought with your own money; the cash box is unchanged"));
+        setLines([]); setOwnMoney(false); setPay(EMPTY_PAY);
+        void load(); onDone(); openReceipt(done.invoiceId, true);
+        setBusy(false);
+        return;
+      }
       if (offlineOk && isOffline()) { queue(cart, contactId); setBusy(false); return; }
       if (credit && !contactId && newPerson.trim()) {
         // Keep the new name, so a retry after a lost reply reuses it (same trade key, no duplicate).
@@ -635,8 +650,9 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
           </div>
 
           <div className="seg">
-            <button aria-pressed={!credit} onClick={() => { if (credit) setPay(EMPTY_PAY); setCredit(false); }}>{sales ? tr("قبضت المبلغ كاملاً", "Paid in full") : tr("دفعت المبلغ كاملاً", "Paid in full")}</button>
-            <button aria-pressed={credit} onClick={() => { if (!credit) setPay(EMPTY_PAY); setCredit(true); }}>{tr("دَين", "On credit")}</button>
+            <button aria-pressed={!credit && !(ownMoney && !sales)} onClick={() => { if (credit) setPay(EMPTY_PAY); setCredit(false); setOwnMoney(false); }}>{sales ? tr("قبضت المبلغ كاملاً", "Paid in full") : tr("من الصندوق", "From the box")}</button>
+            {!sales && <button aria-pressed={ownMoney && !credit} onClick={() => { setPay(EMPTY_PAY); setCredit(false); setOwnMoney(true); }}>{tr("من مالي", "My own money")}</button>}
+            <button aria-pressed={credit} onClick={() => { if (!credit) setPay(EMPTY_PAY); setCredit(true); setOwnMoney(false); }}>{sales ? tr("دَين", "On credit") : tr("دَين للمورد", "Supplier credit")}</button>
           </div>
           {credit && (
             <div className="mt-3 space-y-2">
@@ -653,7 +669,12 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
               <TwoCurrencyPay ctx={ctx} dual={dual} total={total} value={pay} onChange={setPay} mode="credit" sales={sales} />
             </div>
           )}
-          {!credit && <div className="mt-3 empty:hidden"><TwoCurrencyPay ctx={ctx} dual={dual} total={total} value={pay} onChange={setPay} mode="full" sales={sales} /></div>}
+          {!sales && ownMoney && !credit && (
+            <p className="tile mt-3 px-3 py-2 text-xs leading-5 text-[var(--muted)]">
+              {tr("تدخل البضاعة المحل بقيمتها، ويُسجَّل المبلغ من مالك الخاص؛ لا يُخصم من الصندوق.", "The goods enter the shop at their value and the amount is recorded as your own money; nothing comes out of the cash box.")}
+            </p>
+          )}
+          {!credit && !(ownMoney && !sales) && <div className="mt-3 empty:hidden"><TwoCurrencyPay ctx={ctx} dual={dual} total={total} value={pay} onChange={setPay} mode="full" sales={sales} /></div>}
               </div>
             )}
             <div className="border-t border-[var(--line)] p-2.5">

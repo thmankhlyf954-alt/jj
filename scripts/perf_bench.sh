@@ -115,6 +115,7 @@ add "items list"                  "select count(*) from v_products_safe where or
 add "invoices: latest 50"         "select id from v_invoices_safe where org_id='$ORG' order by created_at desc limit 50"
 add "history: activity feed"      "select public.get_activity_feed('$ORG', null, 40)"
 add "cash box: 30 days"           "select public.get_cash_book('$ORG', 'USD', null, 30, date '$TODAY')"
+add "home: the four boxes"        "select public.get_shop_boxes('$ORG')"
 
 worst=0; failed=0
 printf "%-28s %8s\n" "read" "median ms"

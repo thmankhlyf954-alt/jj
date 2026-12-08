@@ -14,7 +14,7 @@ import { isOffline } from "@/lib/offline-read";
 import { Sheet, type Notify } from "./ShopScreens";
 import { cartonsText, opSig, unitText, useSoftConfirm } from "./ShopBits";
 import { useLang, useTr } from "@/components/premium/i18n";
-import { DualPrice, FxHint, useDual } from "@/components/premium/fx";
+import { DualPrice, FxCurToggle, FxHint, useDual, type FxCur } from "@/components/premium/fx";
 
 const BUYERS = ["owner", "admin", "accountant"];
 export const canReceive = (ctx: ShopContext, item: StockItem) => BUYERS.includes(ctx.role) && item.track_stock;
@@ -35,7 +35,11 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
   const [byCarton, setByCarton] = useState(!!pack);
   const [qty, setQty] = useState("1");
   const [price, setPrice] = useState(priceFor(!!pack));
-  const [credit, setCredit] = useState(false);
+  // The cost can be typed in either currency (ل.س or $); it is converted exactly at the shop rate.
+  const [priceCur, setPriceCur] = useState<FxCur>("shop");
+  // Who pays: the cash box, the owner's own money (the box is not touched), or the supplier waits.
+  const [pay, setPay] = useState<"box" | "owner" | "credit">("box");
+  const credit = pay === "credit";
   const [people, setPeople] = useState<ShopContact[]>([]);
   const [personId, setPersonId] = useState("");
   const [newPerson, setNewPerson] = useState("");
@@ -51,7 +55,7 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
   const calc = useMemo(() => {
     try {
       const qtyMilli = parseMinor(qty || "0", 3);
-      const unitMinor = parseMinor(price || "0", ctx.decimals);
+      const unitMinor = dual.toShopMinor(price || "0", priceCur);
       if (qtyMilli <= 0n || unitMinor <= 0n) return { qtyMilli, unitMinor, total: 0n, pieces: 0n, err: "" };
       if (byCarton && pack) {
         cartonLines(qtyMilli, pack, unitMinor); // same checks as the purchase itself
@@ -61,14 +65,14 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
     } catch (e) {
       return { qtyMilli: 0n, unitMinor: 0n, total: 0n, pieces: 0n, err: e instanceof Error ? e.message : tr("حدث خطأ", "Something went wrong") };
     }
-  }, [qty, price, byCarton, pack, ctx.decimals, item.id, item.name, tr]);
+  }, [qty, price, priceCur, dual, byCarton, pack, item.id, item.name, tr]);
 
   // What was typed in each mode is kept and restored exactly; a price is never divided and re-multiplied.
-  const [other, setOther] = useState<{ qty: string; price: string } | null>(null);
+  const [other, setOther] = useState<{ qty: string; price: string; cur: FxCur } | null>(null);
   function switchUnit(toCarton: boolean) {
     if (toCarton === byCarton || !pack) return;
-    const saved = { qty, price };
-    if (other) { setQty(other.qty); setPrice(other.price); }
+    const saved = { qty, price, cur: priceCur };
+    if (other) { setQty(other.qty); setPrice(other.price); setPriceCur(other.cur); }
     else {
       let q = "1";
       try {
@@ -79,6 +83,7 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
       } catch { /* default 1 */ }
       setQty(q);
       setPrice(priceFor(toCarton));
+      setPriceCur("shop");
     }
     setOther(saved);
     setByCarton(toCarton);
@@ -86,7 +91,7 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
 
   async function save() {
     if (calc.err) return notify("err", calc.err);
-    const sig = opSig("receive", item.id, qty, price, byCarton, credit, personId, newPerson, paidNow);
+    const sig = opSig("receive", item.id, qty, price, priceCur, byCarton, pay, personId, newPerson, paidNow);
     setBusy(true);
     try {
       let contactId: string | null = credit ? personId || null : null;
@@ -106,6 +111,19 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
         notify("ok", tr("حُفظ الاستلام على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Receipt saved on this device; it will be sent when the internet is back."));
         onDone();
       };
+      if (pay === "owner") {
+        // Online only: the owner's money and the purchase are one server operation. A lost reply
+        // keeps the same key, so tapping again is answered from the first result (never twice).
+        if (isOffline()) { notify("err", tr("«من مالي» يحتاج الإنترنت. اتصل ثم اضغط مرة أخرى، أو اختر «من الصندوق».", "“From my money” needs the internet. Connect and tap again, or choose “From the box”.")); setBusy(false); return; }
+        const done = await recordTrade(supabase, ctx, "purchase", lines, calc.total, null, "owner");
+        notify("ok", done.replayed
+          ? tr(`سُجّل هذا الاستلام من المحاولة السابقة برقم ${done.number} ولم يتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
+          : tr(`استُلم ${qtyText(calc.pieces)} ${pieceName} من ${item.name} من مالك الخاص، والصندوق كما هو`, `Received ${qtyText(calc.pieces)} ${pieceName} of ${item.name} with your own money; the cash box is unchanged`));
+        onDone();
+        if (!done.replayed) openReceipt?.(done.invoiceId);
+        setBusy(false);
+        return;
+      }
       if (isOffline()) { queue(lines, contactId); setBusy(false); return; }
       if (credit && !contactId && newPerson.trim()) {
         // Keep the new supplier, so a retry after a lost reply reuses it (same trade key, no duplicate).
@@ -142,8 +160,12 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
           <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">{byCarton ? tr("عدد الكراتين", "Cartons") : tr("الكمية", "Quantity")}</span>
             <input className="field num" inputMode={byCarton ? "numeric" : "decimal"} value={qty} onChange={(e) => setQty(e.target.value)} placeholder="1" /></label>
           <label className="block"><span className="mb-1 block text-sm text-[var(--muted)]">{byCarton ? tr("سعر شراء الكرتونة", "Cost per carton") : tr(`سعر شراء ${pieceName}`, `Cost per ${pieceName}`)}</span>
-            <input className={`field num ${price ? "" : "!border-[var(--primary)]"}`} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0" />
-            <FxHint ctx={ctx} dual={dual} text={price} cur="shop" /></label>
+            <div className="flex min-w-0 gap-1.5">
+              <input className={`field num min-w-0 flex-1 ${price ? "" : "!border-[var(--primary)]"}`} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0"
+                aria-label={`${byCarton ? tr("سعر شراء الكرتونة", "Cost per carton") : tr(`سعر شراء ${pieceName}`, `Cost per ${pieceName}`)} (${priceCur === "other" && dual.other ? dual.other : ctx.currency})`} />
+              <FxCurToggle large ctx={ctx} dual={dual} cur={priceCur} onCur={(c) => { setPrice(dual.convertText(price, priceCur, c)); setPriceCur(c); }} />
+            </div>
+            <FxHint ctx={ctx} dual={dual} text={price} cur={priceCur} /></label>
         </div>
 
         <div className="tile space-y-1 p-3 text-sm">
@@ -162,9 +184,15 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
         </div>
 
         <div className="seg">
-          <button aria-pressed={!credit} onClick={() => setCredit(false)}>{tr("دفعت المبلغ كاملاً", "Paid in full")}</button>
-          <button aria-pressed={credit} onClick={() => setCredit(true)}>{tr("دَين للمورد", "On supplier credit")}</button>
+          <button aria-pressed={pay === "box"} onClick={() => setPay("box")}>{tr("من الصندوق", "From the box")}</button>
+          <button aria-pressed={pay === "owner"} onClick={() => setPay("owner")}>{tr("من مالي", "My own money")}</button>
+          <button aria-pressed={pay === "credit"} onClick={() => setPay("credit")}>{tr("دَين للمورد", "Supplier credit")}</button>
         </div>
+        {pay === "owner" && (
+          <p className="tile px-3 py-2 text-xs leading-5 text-[var(--muted)]">
+            {tr("تدخل البضاعة المحل بقيمتها، ويُسجَّل المبلغ من مالك الخاص؛ لا يُخصم من الصندوق.", "The goods enter the shop at their value and the amount is recorded as your own money; nothing comes out of the cash box.")}
+          </p>
+        )}
         {credit && (
           <div className="space-y-2">
             <select className="field" value={personId} onChange={(e) => setPersonId(e.target.value)} aria-label={tr("المورد", "Supplier")}>

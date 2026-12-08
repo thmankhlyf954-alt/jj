@@ -497,7 +497,11 @@ export async function addContact(sb: SupabaseClient, ctx: ShopContext, name: str
 export async function recordTrade(
   sb: SupabaseClient, ctx: ShopContext, kind: "sales" | "purchase",
   lines: CartLine[], paidMinor: bigint, contactId: string | null,
+  /** "owner": goods bought with the owner's own money (paid in full, the cash box is not touched). Online only. */
+  funding: "box" | "owner" = "box",
 ): Promise<{ invoiceId: string; number: string; replayed: boolean }> {
+  const owner = funding === "owner";
+  if (owner && kind !== "purchase") fail("الدفع من مال المالك للشراء فقط");
   // An item that exists only in this device's queue is a new item here too (saved by name or code).
   lines = lines.map((l) => { const n = newItemOf(l.productId); return n ? { ...l, productId: null, barcode: l.barcode ?? n.barcode } : l; });
   contactId = await resolveContactId(sb, ctx, contactId);
@@ -509,6 +513,7 @@ export async function recordTrade(
   const total = cartTotal(active);
   if (total <= 0n) fail("الإجمالي صفر");
   if (paidMinor < 0n || paidMinor > total) fail("المبلغ المدفوع يجب أن يكون بين صفر والإجمالي");
+  if (owner && paidMinor !== total) fail("الشراء من مالك الخاص يُدفع كاملاً");
   if (paidMinor < total && !contactId) fail(kind === "sales" ? "اختر الزبون الذي عليه الباقي" : "اختر المورد الذي له الباقي");
   if (paidMinor > 0n && !ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
   if (!ctx.branchId) fail("لا يوجد فرع للمحل");
@@ -549,10 +554,16 @@ export async function recordTrade(
   const { payload, cashbox } = tradePayload(ctx, kind, contactId, wire, paidMinor);
   let data: unknown;
   try {
-    ({ data } = await keyed(ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => sb.rpc("record_shop_trade", {
-      p_org: ctx.orgId, p_branch: ctx.branchId, p_kind: kind, p_contact: contactId, p_currency: ctx.currency,
-      p_lines: wire, p_paid_minor: paidMinor.toString(), p_cashbox: cashbox, p_key: key, p_issue_date: date,
-    }), "لم تُسجَّل العملية"));
+    ({ data } = owner
+      // One server operation: the owner's money enters the box and pays the supplier (never twice).
+      ? await keyed(ctx, `trade:${ctx.orgId}:purchase-owner`, { ...payload, funding: "owner" }, "shop-buy-own", (key, date) => sb.rpc("record_owner_funded_purchase", {
+        p_org: ctx.orgId, p_branch: ctx.branchId, p_contact: contactId, p_currency: ctx.currency,
+        p_lines: wire, p_cashbox: ctx.cashboxId, p_key: key, p_issue_date: date,
+      }), "لم تُسجَّل العملية")
+      : await keyed(ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => sb.rpc("record_shop_trade", {
+        p_org: ctx.orgId, p_branch: ctx.branchId, p_kind: kind, p_contact: contactId, p_currency: ctx.currency,
+        p_lines: wire, p_paid_minor: paidMinor.toString(), p_cashbox: cashbox, p_key: key, p_issue_date: date,
+      }), "لم تُسجَّل العملية"));
   } catch (e) {
     // The lines now carry the saved items' ids and the real contact, so a queued copy of this
     // trade has the same fingerprint and takes over the lost attempt's key (never a duplicate).
@@ -1200,13 +1211,16 @@ export async function loadCashShift(sb: SupabaseClient, ctx: ShopContext): Promi
  */
 export async function recordCashCount(
   sb: SupabaseClient, ctx: ShopContext, countedMinor: bigint, note: string,
+  /** The difference is the owner's own money (put in or taken out), not a sales over/short. */
+  owner = false,
 ): Promise<{ expected: bigint; counted: bigint; difference: bigint; replayed: boolean }> {
   if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
   if (countedMinor < 0n) fail("المبلغ المعدود لا يكون سالباً");
   const why = note.trim().slice(0, 300);
-  const payload = { org: ctx.orgId, cashbox: ctx.cashboxId, counted: countedMinor, why };
+  const payload = { org: ctx.orgId, cashbox: ctx.cashboxId, counted: countedMinor, why, owner };
   const { data } = await keyed(ctx, `till:${ctx.orgId}:${ctx.cashboxId}`, payload, "shop-till", (key) => sb.rpc("record_cash_count", {
     p_org: ctx.orgId, p_cashbox: ctx.cashboxId, p_counted_minor: countedMinor.toString(), p_key: key, p_note: why || null,
+    ...(owner ? { p_owner: true } : {}),
   }), "لم يُسجَّل إغلاق الصندوق");
   const r = data as { expected_minor?: string; counted_minor?: string; difference_minor?: string; replayed?: boolean } | null;
   if (!r?.expected_minor || r.counted_minor === undefined || r.difference_minor === undefined) fail("لم يُسجَّل إغلاق الصندوق");
@@ -1317,23 +1331,6 @@ export function formatCode(code: string): string {
   return code.replace(/(.{4})(?=.)/g, "$1-");
 }
 
-/** Records the cash already in the till when the shop starts using the app (cash against opening balances). */
-export async function recordOpeningCash(sb: SupabaseClient, ctx: ShopContext, amountMinor: bigint): Promise<void> {
-  if (amountMinor <= 0n) return;
-  if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
-  const [{ data: box }, { data: opening }] = await Promise.all([
-    sb.from("cashboxes").select("account_id").eq("id", ctx.cashboxId).maybeSingle(),
-    sb.from("accounts").select("id").eq("org_id", ctx.orgId).eq("code", "3000").maybeSingle(),
-  ]);
-  if (!box?.account_id || !opening?.id) fail("حسابات المحل غير مكتملة");
-  const lines = [
-    { account_id: box.account_id, currency: ctx.currency, debit: amountMinor.toString(), credit: "0" },
-    { account_id: opening.id, currency: ctx.currency, debit: "0", credit: amountMinor.toString() },
-  ];
-  await keyed(ctx, `opening-cash:${ctx.orgId}`, { branch: ctx.branchId, lines }, "shop-opening", (key, date) => sb.rpc("post_journal_entry_safe", {
-    p_org: ctx.orgId, p_branch: ctx.branchId, p_date: date, p_memo: "رصيد الصندوق عند البدء", p_key: key, p_lines: lines,
-  }), "لم يُسجَّل رصيد الصندوق");
-}
 
 /* ---------------- المخزون ---------------- */
 export const UNITS: Array<{ id: string; name: string }> = [

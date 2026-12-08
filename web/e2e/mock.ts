@@ -50,6 +50,13 @@ function table(name: string, single: boolean): unknown {
 }
 
 /** Routes every Supabase request; returns the list of RPC calls made by the app. */
+// The four boxes (0083): they add up (worth = cash + stock + receivable − payable; collected + pending = profit).
+export const BOXES = {
+  currency: "USD", cash_minor: "15000", other_cash: [{ currency: "SYP", minor: "250000000" }], stock_minor: "320000",
+  receivable_minor: "4500", payable_minor: "9000", profit_minor: "64000", collected_profit_minor: "61000", pending_profit_minor: "3000",
+  expenses_minor: "8000", worth_minor: "330500", other_minor: "0",
+};
+
 export async function mockBackend(page: Page): Promise<Calls> {
   const calls: Calls = [];
   await page.route("https://mock.supabase.co/**", async (route: Route) => {
@@ -61,6 +68,8 @@ export async function mockBackend(page: Page): Promise<Calls> {
       const fn = url.pathname.split("/").pop() ?? "";
       calls.push({ fn, args: JSON.parse(req.postData() || "{}") });
       if (fn === "record_shop_trade") return route.fulfill({ json: { invoice_id: `inv-${calls.length}`, number: "S2026-000009", replayed: false } });
+      if (fn === "record_owner_funded_purchase") return route.fulfill({ json: { invoice_id: `inv-${calls.length}`, number: "P2026-000010", replayed: false, owner_funded_minor: "500" } });
+      if (fn === "get_shop_boxes") return route.fulfill({ json: BOXES });
       if (fn === "post_smart_expense" || fn === "post_contact_payment") return route.fulfill({ json: `id-${calls.length}` });
       if (fn === "get_cash_book") return route.fulfill({ json: {
         currency: "USD", decimals: 2, today: "2026-12-07", rate: null, rate_date: null,

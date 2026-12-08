@@ -44,3 +44,9 @@ test("every known message tells the user what to do next, not only what went wro
     assert.ok(t.split(/[.؛]/).filter((x) => x.trim()).length >= 2, `${raw} → ${t}`);
   }
 });
+
+test("an English message in the middle, followed by an Arabic box name, is still translated", () => {
+  const out = localizeErrorText("لم تُسجَّل العملية: cashbox balance cannot become negative: صندوق الفرع الرئيسي SYP (balance -2438511)");
+  assert.ok(out.startsWith("لم تُسجَّل العملية: رصيد الصندوق لا يكفي"), out);
+  assert.ok(!/cashbox balance/.test(out));
+});

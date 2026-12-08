@@ -85,7 +85,7 @@ export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0, queued = n
 
   const tillButton = onTill && (
     <button type="button" className="btn btn-soft w-full !min-h-12" onClick={onTill}>
-      {tr("عدّ الصندوق · رصيد البداية", "Count the till · opening cash")}
+      {tr("عدّ الصندوق", "Count the till")}
     </button>
   );
 
