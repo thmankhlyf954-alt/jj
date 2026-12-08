@@ -19,17 +19,13 @@ import { createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO
 import { needsTodayRate } from "@/lib/cash-book";
 import { parseMinor } from "@/lib/money";
 import { canManage, StaffSheet, subscriptionLine } from "./ShopAdmin";
-import { PlatformScreen, SubscriptionSheet } from "./Subscriptions";
 import { ScanSell } from "./ScanSell";
 import { ReturnSheet, canReturn } from "./ReturnSheet";
 import { OutboxBar } from "./OutboxBar";
 import { OUTBOX_EVENT, outboxKey, queuedTotals, readOutbox, writeOutbox, type OutboxItem } from "@/lib/outbox";
 import { TillSheet, canCloseTill } from "./TillSheet";
 import { CashBook } from "./CashBook";
-import { DoctorSheet } from "./DoctorSheet";
 import { ActivityFeed } from "./ActivityFeed";
-import { InvoiceHistory } from "./InvoiceHistory";
-import { SupportChat } from "./SupportChat";
 import { FxEditor, useFx } from "@/components/premium/fx";
 import { formatRate, otherCurrency } from "@/lib/fx";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } from "./ShopScreens";
@@ -42,7 +38,7 @@ import { entriesFor, groupOf, type NavEntry } from "@/components/premium/nav";
 import { AddSheet, BottomNav, MenuButton, MoreSheet, NotificationsList, PSheet, Sidebar, Topbar, type Note, type QuickAction } from "@/components/premium/Chrome";
 import { Dashboard } from "@/components/premium/Dashboard";
 import { SearchPalette } from "@/components/premium/SearchPalette";
-import { SettingsScreen, type Appearance } from "@/components/premium/SystemScreens";
+import type { Appearance } from "@/components/premium/SystemScreens";
 import { hasHabits, rankActions, recordUse, type ActionId } from "@/components/premium/usage";
 import { Icon3D, SamaLogo, type Icon3DName } from "@/components/premium/Icon3D";
 import "./shop.css";
@@ -69,6 +65,11 @@ const loadPro = () => import("@/components/premium/pro/ProWorkspace");
 const loadInventory = () => import("./ShopInventory");
 const loadContacts = () => import("./ContactsScreen");
 const loadStatement = () => import("./StatementSheet");
+const loadSubscriptions = () => import("./Subscriptions");
+const loadDoctor = () => import("./DoctorSheet");
+const loadInvoices = () => import("./InvoiceHistory");
+const loadSupport = () => import("./SupportChat");
+const loadSettings = () => import("@/components/premium/SystemScreens");
 /**
  * A screen loaded on first use. If its file cannot be fetched (no internet before it was ever
  * kept), it shows a retry button instead of taking the whole app down, and retrying loads again.
@@ -100,8 +101,14 @@ const ProWorkspace = lazyScreen(() => loadPro().then((m) => m.ProWorkspace));
 const InventoryScreen = lazyScreen(() => loadInventory().then((m) => m.InventoryScreen));
 const ContactsScreen = lazyScreen(() => loadContacts().then((m) => m.ContactsScreen));
 const StatementSheet = lazyScreen(() => loadStatement().then((m) => m.StatementSheet), true);
+const PlatformScreen = lazyScreen(() => loadSubscriptions().then((m) => m.PlatformScreen));
+const SubscriptionSheet = lazyScreen(() => loadSubscriptions().then((m) => m.SubscriptionSheet), true);
+const DoctorSheet = lazyScreen(() => loadDoctor().then((m) => m.DoctorSheet), true);
+const InvoiceHistory = lazyScreen(() => loadInvoices().then((m) => m.InvoiceHistory));
+const SupportChat = lazyScreen(() => loadSupport().then((m) => m.SupportChat));
+const SettingsScreen = lazyScreen(() => loadSettings().then((m) => m.SettingsScreen));
 function warmUp() {
-  const go = () => { for (const f of [loadInventory, loadContacts, loadStatement, loadPro]) void f().catch(() => undefined); };
+  const go = () => { for (const f of [loadInventory, loadContacts, loadStatement, loadInvoices, loadSettings, loadSubscriptions, loadDoctor, loadSupport, loadPro]) void f().catch(() => undefined); };
   const w = window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void };
   if (w.requestIdleCallback) w.requestIdleCallback(go, { timeout: 3000 }); else window.setTimeout(go, 1500);
 }
@@ -615,7 +622,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {groupTabs.length > 1 && (
                 <div className="p-seg mb-3 !flex w-full overflow-x-auto [scrollbar-width:none]" role="tablist" aria-label={group ? tr(...group.title) : ""}>
                   {groupTabs.map((t) => (
-                    <button key={t.tab} role="tab" className="flex-1 shrink-0 !min-h-11 !text-[14.5px]" aria-selected={tab === t.tab} aria-pressed={tab === t.tab} onClick={() => go(t.tab)}>{tr(t.ar, t.en)}</button>
+                    <button key={t.tab} role="tab" className="flex-1 shrink-0 !min-h-11 !text-[14.5px]" aria-selected={tab === t.tab} onClick={() => go(t.tab)}>{tr(t.ar, t.en)}</button>
                   ))}
                 </div>
               )}

@@ -75,7 +75,7 @@ const todayISO = () => {
 
 export type ProSection = NavId | "owner";
 
-export function ProWorkspace({ section: sectionProp, orgId, lang: langProp, onSection }: {
+export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
   section: ProSection; orgId: string; lang: Lang; onSection: (s: ProSection) => void;
 }) {
   const orgIdRef = useRef(orgId);

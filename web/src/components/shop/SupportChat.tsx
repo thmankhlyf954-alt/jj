@@ -132,6 +132,8 @@ export function SupportChat({ ctx }: { ctx: ShopContext }) {
         {msgs.map((m, i) => (
           <div key={i} className={`flex ${m.from === "me" ? "justify-start" : "justify-end"}`}>
             <div className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-[14.5px] leading-6 ${m.from === "me" ? "bg-[var(--p-royal)] text-white" : "border border-[var(--p-line)] bg-[var(--p-surface)]"}`}>
+              {/* The user's own photo as a data: URL; next/image does not apply to it. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               {m.image && <img src={m.image} alt="" className="mb-1.5 max-h-48 rounded-xl" />}
               {m.text}
             </div>

@@ -94,7 +94,7 @@ function greeting(tr: (ar: string, en: string) => string): string {
   return h < 12 ? tr("صباح الخير", "Good morning") : h < 18 ? tr("نهارك سعيد", "Good afternoon") : tr("مساء الخير", "Good evening");
 }
 
-export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullAccess, go, openReceipt, openPro, userName, reloadKey, shortcuts, learned }: {
+export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullAccess, go, openReceipt, openPro, reloadKey, shortcuts, learned }: {
   ctx: ShopContext; notify: Notify; today: TodayFigures | null; todayBusy: boolean; onRefreshToday: () => void;
   fullAccess: boolean; go: (t: Tab) => void; openReceipt: (id: string) => void; openPro: ((section: string) => void) | null;
   userName: string; reloadKey: number; shortcuts: QuickAction[]; learned: boolean;

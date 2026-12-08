@@ -66,7 +66,7 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
       // listProducts keeps the server's list itself; offline it adds queued new items, never saved here.
       products.current = fresh;
     } catch { /* offline: keep the saved copy */ }
-  }, [ctx, key]);
+  }, [ctx]);
   useEffect(() => {
     products.current = loadCache<ShopProduct>(key);
     void refresh();
@@ -95,7 +95,7 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
     setState((cur) => (cur === null || (cur.kind === "item" && cur.product.id !== product.id) || cur.kind === "sold"
       ? cur
       : { kind: "item", product, stock: product.track_stock ? s : null, fresh: true }));
-  }, [ctx, key]);
+  }, [ctx]);
 
   const startScan = useCallback(async () => {
     setState(null);
