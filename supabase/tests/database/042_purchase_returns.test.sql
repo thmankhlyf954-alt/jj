@@ -175,5 +175,68 @@ select is((select coalesce(sum(debit - credit), 0)::bigint from journal_lines wh
 select throws_ok($$update purchase_returns set reason = 'x'$$, '55000', null, 'purchase returns cannot be changed');
 select throws_ok($$delete from purchase_return_lines$$, '55000', null, 'nor their lines deleted');
 
+
+-- Review finding: returning after the average cost changed takes goods out at the current average,
+-- not the purchase price, so the stock left keeps the right value and the item can still be sold.
+reset role;
+insert into products(id, org_id, sku, name, currency, price_minor, cost_minor, tax_bp, track_stock) values
+ ('f6200000-0000-0000-0000-000000000004','a6200000-0000-0000-0000-000000000001','P-4','Avg','USD',1000,0,0,true),
+ ('f6200000-0000-0000-0000-000000000005','a6200000-0000-0000-0000-000000000001','P-5','Switch','USD',1000,0,0,false);
+select public.test_as('c6200000-0000-0000-0000-000000000001');
+insert into r select 'a1', public.record_shop_trade('a6200000-0000-0000-0000-000000000001','e6200000-0000-0000-0000-000000000001','purchase',
+  null,'USD','[{"product_id":"f6200000-0000-0000-0000-000000000004","qty_milli":"1000","unit_minor":"1000"}]',
+  '1000','f6210000-0000-0000-0000-000000000001','pr-avg-buy-0001','2026-04-10');
+insert into r select 'a2', public.record_shop_trade('a6200000-0000-0000-0000-000000000001','e6200000-0000-0000-0000-000000000001','purchase',
+  null,'USD','[{"product_id":"f6200000-0000-0000-0000-000000000004","qty_milli":"1000","unit_minor":"200"}]',
+  '200','f6210000-0000-0000-0000-000000000001','pr-avg-buy-0002','2026-04-10');
+insert into r select 'a3', public.record_shop_trade('a6200000-0000-0000-0000-000000000001','e6200000-0000-0000-0000-000000000001','sales',
+  null,'USD','[{"product_id":"f6200000-0000-0000-0000-000000000004","qty_milli":"1000","unit_minor":"1000"}]',
+  '1000','f6210000-0000-0000-0000-000000000001','pr-avg-sell-0001','2026-04-10');
+select set_config('t.a1', (select v->>'invoice_id' from r where k = 'a1'), true);
+select set_config('t.cogs0', (select (sum(debit) - sum(credit))::text from journal_lines where account_id = 'd6200000-0000-0000-0000-000000000005'), true);
+insert into r select 'a4', public.record_purchase_return('a6200000-0000-0000-0000-000000000001', current_setting('t.a1')::uuid,
+  jsonb_build_array(jsonb_build_object('invoice_line_id', (select id::text from pline where invoice_id = current_setting('t.a1')::uuid), 'qty_milli', '1000')),
+  '1000', 'f6210000-0000-0000-0000-000000000001', 'pr-avg-ret-0001', '2026-04-11');
+select is((select v->>'refund_minor' from r where k = 'a4'), '1000', 'the supplier refunds the 1000 paid');
+select is((select (sum(qty_milli)::bigint, round(sum(qty_milli::numeric * unit_cost_minor) / 1000)::bigint)::text
+           from stock_movements where product_id = 'f6200000-0000-0000-0000-000000000004'), '(0,0)',
+          'no units and no value are left: the unit left at the average cost (600), not at 1000');
+select is((select (sum(debit) - sum(credit))::bigint from journal_lines where account_id = 'd6200000-0000-0000-0000-000000000005'),
+          current_setting('t.cogs0')::bigint - 400, 'the 400 refunded above the shelf value lowers cost of goods sold');
+insert into r select 'a5', public.record_shop_trade('a6200000-0000-0000-0000-000000000001','e6200000-0000-0000-0000-000000000001','purchase',
+  null,'USD','[{"product_id":"f6200000-0000-0000-0000-000000000004","qty_milli":"1000","unit_minor":"300"}]',
+  '300','f6210000-0000-0000-0000-000000000001','pr-avg-buy-0003','2026-04-12');
+select lives_ok($$ select public.record_shop_trade('a6200000-0000-0000-0000-000000000001','e6200000-0000-0000-0000-000000000001','sales',
+  null,'USD','[{"product_id":"f6200000-0000-0000-0000-000000000004","qty_milli":"1000","unit_minor":"1000"}]',
+  '1000','f6210000-0000-0000-0000-000000000001','pr-avg-sell-0002','2026-04-12') $$, 'the item can still be sold afterwards');
+
+-- Review finding: an item bought untracked and tracked since goes back to expense, and the stock
+-- bought after the switch is not touched.
+insert into r select 's1', public.record_shop_trade('a6200000-0000-0000-0000-000000000001','e6200000-0000-0000-0000-000000000001','purchase',
+  null,'USD','[{"product_id":"f6200000-0000-0000-0000-000000000005","qty_milli":"2000","unit_minor":"100"}]',
+  '200','f6210000-0000-0000-0000-000000000001','pr-sw-buy-0001','2026-04-13');
+reset role;
+update products set track_stock = true where id = 'f6200000-0000-0000-0000-000000000005';
+select public.test_as('c6200000-0000-0000-0000-000000000001');
+insert into r select 's2', public.record_shop_trade('a6200000-0000-0000-0000-000000000001','e6200000-0000-0000-0000-000000000001','purchase',
+  null,'USD','[{"product_id":"f6200000-0000-0000-0000-000000000005","qty_milli":"5000","unit_minor":"100"}]',
+  '500','f6210000-0000-0000-0000-000000000001','pr-sw-buy-0002','2026-04-13');
+select set_config('t.s1', (select v->>'invoice_id' from r where k = 's1'), true);
+insert into r select 's3', public.record_purchase_return('a6200000-0000-0000-0000-000000000001', current_setting('t.s1')::uuid,
+  jsonb_build_array(jsonb_build_object('invoice_line_id', (select id::text from pline where invoice_id = current_setting('t.s1')::uuid), 'qty_milli', '2000')),
+  '200', 'f6210000-0000-0000-0000-000000000001', 'pr-sw-ret-0001', '2026-04-13');
+select is((select sum(qty_milli)::bigint from stock_movements where product_id = 'f6200000-0000-0000-0000-000000000005'), 5000::bigint,
+          'the 5 tracked units bought later stay on the shelf');
+select is((select count(*)::int from journal_lines jl join purchase_returns pr on pr.journal_entry_id = jl.entry_id
+           where pr.id = (select (v->>'return_id')::uuid from r where k = 's3') and jl.account_id = 'd6200000-0000-0000-0000-000000000004'), 0,
+          'the return of the untracked purchase does not touch inventory');
+
+reset role;
+select is((select sum(debit) - sum(credit) from journal_lines where account_id = 'd6200000-0000-0000-0000-000000000004'),
+          (select round(sum(qty_milli::numeric * unit_cost_minor) / 1000) from stock_movements where org_id = 'a6200000-0000-0000-0000-000000000001'),
+          'after everything, the inventory account equals the stock value exactly');
+select is((select count(*)::int from (select 1 from journal_lines where org_id = 'a6200000-0000-0000-0000-000000000001'
+           group by entry_id, currency having sum(debit) <> sum(credit)) x), 0, 'every entry is balanced');
+
 select * from finish();
 rollback;

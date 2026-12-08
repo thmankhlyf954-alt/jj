@@ -61,6 +61,12 @@ test("totals beyond 2^53 stay exact", () => {
   assert.equal(bs.balanced, true);
 });
 
+test("a summary without its account list is refused, not shown as zeros", () => {
+  assert.throws(() => parseLedger(null));
+  assert.throws(() => parseLedger({ total_entries: 3 }));
+  assert.deepEqual(parseLedger({ accounts: [] }), []);
+});
+
 test("amounts that are not whole numbers are refused, not guessed", () => {
   assert.throws(() => parseLedger({ accounts: [{ code: "1", name: "x", type: "asset", currency: "USD", debit: "1.5", credit: "0" }] }));
 });

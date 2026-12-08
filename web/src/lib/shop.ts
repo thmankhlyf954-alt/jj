@@ -1080,7 +1080,7 @@ export async function loadFinancialReports(sb: SupabaseClient, ctx: ShopContext,
     sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: null, p_to: to }),
     sb.from("organizations").select("books_closed_through").eq("id", ctx.orgId).maybeSingle(),
   ]);
-  if (p.error || t.error) fail("تعذر تحميل القوائم المالية", (p.error ?? t.error)?.message);
+  if (p.error || t.error || o.error) fail("تعذر تحميل القوائم المالية", (p.error ?? t.error ?? o.error)?.message);
   return { period: parseLedger(p.data), toDate: parseLedger(t.data), closedThrough: (o.data as { books_closed_through?: string | null } | null)?.books_closed_through ?? null };
 }
 

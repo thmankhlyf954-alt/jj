@@ -149,7 +149,8 @@ declare
   v_acc jsonb := '[]'::jsonb;
   r record;
   q bigint; l_taxable bigint; l_tax bigint;
-  v_base_cost numeric; v_residual bigint;
+  v_cur_qty bigint; v_cur_value numeric; v_take bigint; v_unit bigint; v_rem bigint;
+  v_out bigint := 0; v_moves jsonb := '[]'::jsonb; v_diff bigint;
 begin
   if v_uid is null then raise exception 'forbidden' using errcode = '42501'; end if;
   if not public.has_role(p_org, array['owner','admin','accountant']::public.member_role[]) then
@@ -208,11 +209,14 @@ begin
   for r in
     select (e->>'invoice_line_id')::bigint as line_id, (e->>'qty_milli')::bigint as q_req,
            rem.product_id, rem.qty_left, rem.taxable_left, rem.tax_left, rem.unit_minor,
-           il.discount_bp, il.tax_bp, p.track_stock
+           il.discount_bp, il.tax_bp,
+           -- Inventory or expense follows what this purchase did (did it put stock on the shelf?),
+           -- not the item's tracking flag today, which may have been switched on since.
+           exists (select 1 from public.stock_movements sm
+                   where sm.org_id = p_org and sm.invoice_id = p_invoice and sm.product_id = rem.product_id and sm.qty_milli > 0) as track_stock
     from jsonb_array_elements(p_lines) e
     left join public.purchase_return_remaining(p_invoice) rem on rem.invoice_line_id = (e->>'invoice_line_id')::bigint
     left join public.invoice_lines il on il.id = rem.invoice_line_id
-    left join public.products p on p.id = rem.product_id and p.org_id = p_org
     order by 1
   loop
     if r.product_id is null then raise exception 'line does not belong to this invoice' using errcode = '22023'; end if;
@@ -237,6 +241,39 @@ begin
   if v_refund > v_total then raise exception 'refund exceeds the return total' using errcode = '22023'; end if;
   v_debit := v_total - v_refund;
 
+  -- Items are locked first, in a fixed order, as sales and purchases do (no lock-order deadlock
+  -- with a cash sale). Goods that already left the branch cannot go back to the supplier. They
+  -- leave at the branch's current moving-average cost, like cancel_purchase: the last units take
+  -- the remaining value exactly, and two integer cost layers make the value exact. The gap from
+  -- the purchase value goes to cost of goods sold, so the stock left keeps the right value.
+  for r in
+    select (a->>'product_id')::uuid as product_id, sum((a->>'qty')::bigint)::bigint as q
+    from jsonb_array_elements(v_acc) a where (a->>'track')::boolean group by 1 order by 1
+  loop
+    perform 1 from public.products where id = r.product_id and org_id = p_org for update;
+    select coalesce(sum(qty_milli), 0), coalesce(sum(qty_milli::numeric * unit_cost_minor), 0) / 1000
+      into v_cur_qty, v_cur_value
+    from public.stock_movements
+    where org_id = p_org and product_id = r.product_id and branch_id is not distinct from v_inv.branch_id;
+    if v_cur_qty < r.q then
+      raise exception 'insufficient stock to return to the supplier' using errcode = '22023';
+    end if;
+    if v_cur_value < 0 then
+      raise exception 'inventory carrying value is negative; review stock history before selling' using errcode = '22023';
+    end if;
+    v_take := round(case when v_cur_qty = r.q then v_cur_value else v_cur_value * r.q / v_cur_qty end)::bigint;
+    v_unit := floor(v_take::numeric * 1000 / r.q)::bigint;
+    v_rem := (v_take::numeric * 1000 - v_unit::numeric * r.q)::bigint;  -- value×1000 = rem×(unit+1) + (q−rem)×unit
+    if v_rem > 0 then
+      v_moves := v_moves || jsonb_build_object('product_id', r.product_id, 'qty', v_rem, 'unit', v_unit + 1);
+    end if;
+    if r.q - v_rem > 0 then
+      v_moves := v_moves || jsonb_build_object('product_id', r.product_id, 'qty', r.q - v_rem, 'unit', v_unit);
+    end if;
+    v_out := v_out + v_take;
+  end loop;
+  v_diff := v_stock - v_out;  -- > 0: refunded more than the shelf value (cost of goods sold falls)
+
   -- The debit note can only cancel what the shop still owes on this invoice; what was already
   -- paid comes back from the supplier in cash.
   if v_debit > 0 then
@@ -260,7 +297,8 @@ begin
       for update;
     if not found then raise exception 'cashbox must belong to this organization, branch and currency' using errcode = '22023'; end if;
   end if;
-  if v_stock > 0 and v_set.inventory_account_id is null then raise exception 'inventory account is not configured' using errcode = '22023'; end if;
+  if v_diff <> 0 and v_set.cogs_account_id is null then raise exception 'cost of goods sold account is not configured' using errcode = '22023'; end if;
+  if (v_stock > 0 or v_out > 0) and v_set.inventory_account_id is null then raise exception 'inventory account is not configured' using errcode = '22023'; end if;
   if v_expense > 0 and v_set.cogs_account_id is null then raise exception 'purchase expense account is not configured' using errcode = '22023'; end if;
   if v_tax > 0 and v_set.input_tax_account_id is null then raise exception 'input tax asset account is not configured' using errcode = '22023'; end if;
 
@@ -276,8 +314,12 @@ begin
   if v_refund > 0 then
     v_lines := v_lines || jsonb_build_object('account_id', v_box.account_id, 'currency', v_inv.currency, 'debit', v_refund, 'credit', 0);
   end if;
-  if v_stock > 0 then
-    v_lines := v_lines || jsonb_build_object('account_id', v_set.inventory_account_id, 'currency', v_inv.currency, 'debit', 0, 'credit', v_stock);
+  if v_out > 0 then
+    v_lines := v_lines || jsonb_build_object('account_id', v_set.inventory_account_id, 'currency', v_inv.currency, 'debit', 0, 'credit', v_out);
+  end if;
+  if v_diff <> 0 then
+    v_lines := v_lines || jsonb_build_object('account_id', v_set.cogs_account_id, 'currency', v_inv.currency,
+                                             'debit', greatest(-v_diff, 0), 'credit', greatest(v_diff, 0));
   end if;
   if v_expense > 0 then
     v_lines := v_lines || jsonb_build_object('account_id', v_set.cogs_account_id, 'currency', v_inv.currency, 'debit', 0, 'credit', v_expense);
@@ -310,34 +352,10 @@ begin
     select v_ret, p_org, (a->>'line')::bigint, (a->>'product_id')::uuid, (a->>'qty')::bigint, (a->>'taxable')::bigint, (a->>'tax')::bigint
     from jsonb_array_elements(v_acc) a order by (a->>'line')::bigint;
 
-  -- Goods that already left the branch (sold) cannot go back to the supplier. Item rows are
-  -- locked in a fixed order, as sales and purchases do, so the check holds under concurrency.
-  for r in
-    select (a->>'product_id')::uuid as product_id, sum((a->>'qty')::numeric) as q
-    from jsonb_array_elements(v_acc) a where (a->>'track')::boolean group by 1 order by 1
-  loop
-    perform 1 from public.products where id = r.product_id and org_id = p_org for update;
-    if coalesce((select sum(sm.qty_milli) from public.stock_movements sm
-                 where sm.org_id = p_org and sm.product_id = r.product_id and sm.branch_id = v_inv.branch_id), 0) < r.q then
-      raise exception 'insufficient stock to return to the supplier' using errcode = '22023';
-    end if;
-  end loop;
-
-  -- Goods leave the shelf at their purchase value (integer layers, exact total).
-  for r in
-    select (a->>'product_id')::uuid as product_id, sum((a->>'qty')::numeric) as q, sum((a->>'taxable')::numeric) as c
-    from jsonb_array_elements(v_acc) a where (a->>'track')::boolean group by 1
-  loop
-    v_base_cost := floor(r.c * 1000 / r.q);
-    v_residual := mod(r.c * 1000, r.q)::bigint;
-    if r.q - v_residual > 0 then
-      insert into public.stock_movements(org_id, product_id, branch_id, qty_milli, unit_cost_minor, purchase_return_id, created_by)
-        values (p_org, r.product_id, v_inv.branch_id, -(r.q - v_residual)::bigint, v_base_cost::bigint, v_ret, v_uid);
-    end if;
-    if v_residual > 0 then
-      insert into public.stock_movements(org_id, product_id, branch_id, qty_milli, unit_cost_minor, purchase_return_id, created_by)
-        values (p_org, r.product_id, v_inv.branch_id, -v_residual, (v_base_cost + 1)::bigint, v_ret, v_uid);
-    end if;
+  -- Goods leave the shelf (as cancel_purchase does).
+  for r in select * from jsonb_to_recordset(v_moves) as m(product_id uuid, qty bigint, unit bigint) loop
+    insert into public.stock_movements(org_id, product_id, branch_id, qty_milli, unit_cost_minor, purchase_return_id, created_by)
+      values (p_org, r.product_id, v_inv.branch_id, -r.qty, r.unit, v_ret, v_uid);
   end loop;
 
   insert into public.audit_logs(org_id, actor, action, entity, entity_id, data)
