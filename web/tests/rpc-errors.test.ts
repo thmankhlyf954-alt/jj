@@ -9,14 +9,14 @@ test("translates the credit-invoice error seen on the Day 2 journey", () => {
 test("translates common posting errors", () => {
   assert.match(arabicRpcError("paid amount exceeds invoice total"), /أكبر من إجمالي/);
   assert.match(arabicRpcError("insufficient stock"), /المخزون/);
-  assert.match(arabicRpcError("sales accounts are not configured"), /حسابات الشركة/);
+  assert.match(arabicRpcError("sales accounts are not configured"), /حسابات المحل/);
   assert.match(arabicRpcError("entry already reversed"), /معكوس/);
 });
 
 test("keeps unknown messages visible after an Arabic lead", () => {
   assert.equal(arabicRpcError("something new"), "تعذر إكمال العملية (something new)");
-  assert.equal(arabicRpcError(""), "حدث خطأ غير معروف.");
-  assert.equal(arabicRpcError(undefined), "حدث خطأ غير معروف.");
+  assert.match(arabicRpcError(""), /^حدث خطأ غير معروف\. أعد المحاولة/);
+  assert.match(arabicRpcError(undefined), /^حدث خطأ غير معروف\. أعد المحاولة/);
 });
 
 import { localizeErrorText } from "../src/lib/rpc-errors.ts";
@@ -31,9 +31,16 @@ test("translates the duplicate account code error seen on the Day 2 journey", ()
 test("translates the English tail after an Arabic lead and leaves Arabic text alone", () => {
   assert.equal(
     localizeErrorText("حُفظت مسودة لكن تعذر الترحيل: insufficient stock"),
-    "حُفظت مسودة لكن تعذر الترحيل: الكمية المتوفرة في المخزون لا تكفي.",
+    "حُفظت مسودة لكن تعذر الترحيل: الكمية المتوفرة في المخزون لا تكفي. سجّل شراء البضاعة أولاً، أو قلّل الكمية.",
   );
   assert.equal(localizeErrorText("اختر فرع الفاتورة قبل الحفظ"), "اختر فرع الفاتورة قبل الحفظ");
   assert.equal(localizeErrorText("تعذر الحفظ: some unknown english thing"), "تعذر الحفظ: some unknown english thing");
   assert.equal(localizeErrorText("SYP"), "SYP");
+});
+
+test("every known message tells the user what to do next, not only what went wrong", () => {
+  for (const raw of ["insufficient stock", "forbidden", "credit limit exceeded", "invoice has no lines", "payment exceeds outstanding balance", "barcode already used by another item"]) {
+    const t = arabicRpcError(raw);
+    assert.ok(t.split(/[.؛]/).filter((x) => x.trim()).length >= 2, `${raw} → ${t}`);
+  }
 });

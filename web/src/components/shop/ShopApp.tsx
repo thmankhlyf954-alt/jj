@@ -15,7 +15,7 @@ import { checkForUpdate, type UpdateInfo } from "@/lib/app-update";
 import { installErrorReporting } from "@/lib/error-report";
 import { isNative, openExternal } from "@/lib/native-share";
 import { nativeGoogleSignIn } from "@/lib/native-oauth";
-import { createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, type ShopContext, type TodayFigures } from "@/lib/shop";
+import { createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, recordOpeningCash, subscriptionState, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { needsTodayRate } from "@/lib/cash-book";
 import { parseMinor } from "@/lib/money";
 import { canManage, StaffSheet, subscriptionLine } from "./ShopAdmin";
@@ -23,7 +23,7 @@ import { PlatformScreen, SubscriptionSheet } from "./Subscriptions";
 import { ScanSell } from "./ScanSell";
 import { ReturnSheet, canReturn } from "./ReturnSheet";
 import { OutboxBar } from "./OutboxBar";
-import { OUTBOX_EVENT, outboxKey, readOutbox, writeOutbox, type OutboxItem } from "@/lib/outbox";
+import { OUTBOX_EVENT, outboxKey, queuedTotals, readOutbox, writeOutbox, type OutboxItem } from "@/lib/outbox";
 import { TillSheet, canCloseTill } from "./TillSheet";
 import { CashBook } from "./CashBook";
 import { DoctorSheet } from "./DoctorSheet";
@@ -354,6 +354,9 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     return () => { window.removeEventListener("online", onLine); window.removeEventListener(OUTBOX_EVENT, refreshOutbox); window.clearInterval(t); };
   }, [phase, ctx, sync, refreshOutbox]);
   const [outboxOpen, setOutboxOpen] = useState(false);
+  // What waits on this device shows in the figures now, marked as waiting (never saved this way).
+  const queued = useMemo(() => (ctx ? queuedTotals(outbox, ctx.currency, todayISO()) : null), [outbox, ctx]);
+  const todayShown = useMemo(() => (queued ? withQueuedToday(today, queued) : today), [today, queued]);
 
   const openReceipt = useCallback(async (id: string, fresh = false) => {
     if (!ctx) return;
@@ -616,7 +619,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                   ))}
                 </div>
               )}
-              {tab === "home" && <Dashboard shortcuts={shortcuts} learned={learned} ctx={ctx} notify={notify} today={today} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
+              {tab === "home" && <Dashboard shortcuts={shortcuts} learned={learned} ctx={ctx} notify={notify} today={todayShown} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
                 fullAccess={fullAccess} go={go} openReceipt={(id) => void openReceipt(id)} openPro={fullAccess ? openPro : null} userName={userName} reloadKey={todayKey} />}
               {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} />}
               {tab === "sell" && <TradeScreen autoScan={scanPending} onAutoScanned={consumeScan} initialCode={pendingCode} onInitialCode={consumeCode} ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
@@ -629,8 +632,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                 onFx={fullAccess ? () => setFxOpen(true) : null} fxLine={fxLine} onDoctor={() => setDoctorOpen(true)} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
               {tab === "help" && <SupportChat ctx={ctx} />}
               {tab === "owner" && ctx.isPlatformOwner && <PlatformScreen notify={notify} />}
-              {tab === "cash" && <CashBook ctx={ctx} onRate={fullAccess ? () => setFxOpen(true) : null} onTill={canCloseTill(ctx) ? () => setSheet("till") : null} reloadKey={todayKey} />}
-              {tab === "history" && <ActivityFeed ctx={ctx} canCancelOps={manager} notify={notify} onChanged={changed} />}
+              {tab === "cash" && <CashBook ctx={ctx} queued={queued} pending={outbox} onRate={fullAccess ? () => setFxOpen(true) : null} onTill={canCloseTill(ctx) ? () => setSheet("till") : null} reloadKey={todayKey} />}
+              {tab === "history" && <ActivityFeed ctx={ctx} pending={outbox} canCancelOps={manager} notify={notify} onChanged={changed} />}
               {tab === "invoices" && <InvoiceHistory ctx={ctx} kind={invoiceKind} onKind={setInvoiceKind} openReceipt={(id) => void openReceipt(id)} />}
               {isProTab(tab) && PRO_SECTION[tab] && (
                 <ProWorkspace section={PRO_SECTION[tab]!} orgId={ctx.orgId} lang={lang}

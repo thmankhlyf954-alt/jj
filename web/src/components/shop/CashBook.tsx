@@ -10,6 +10,8 @@ import { needsTodayRate, todayOf, type CashBook as Book, type CashDay } from "@/
 import { useFx } from "@/components/premium/fx";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { dateText } from "./ShopBits";
+import { PendingOps } from "./PendingOps";
+import type { OutboxItem, QueuedTotals } from "@/lib/outbox";
 
 const MUTED = "var(--p-muted, var(--muted))";
 const GREEN = "var(--p-green, #18B879)";
@@ -21,8 +23,10 @@ function rateText(r: string | null): string {
 }
 
 /** onRate: opens the rate editor (owner/admin/accountant); null hides the button. */
-export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0 }: {
+export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0, queued = null, pending = [] }: {
   ctx: ShopContext; onRate: (() => void) | null;
+  /** Operations waiting on this device: added to today's box and the general box, and listed. */
+  queued?: QueuedTotals | null; pending?: OutboxItem[];
   /** Opens the till: counting the drawer, or the opening cash of a new box. */
   onTill?: (() => void) | null; reloadKey?: number;
 }) {
@@ -86,15 +90,19 @@ export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0 }: {
     );
   }
 
-  const net = today ? today.cashIn - today.cashOut : 0n;
-  const netUsd = today && today.inUsd !== null && today.outUsd !== null ? today.inUsd - today.outUsd : null;
-  const closing = today?.closing ?? past[0]?.closing ?? 0n;
-  const closingUsd = today ? today.closingUsd : null;
+  // Waiting operations count in the shop currency only; their dollar value is known once sent.
+  const q = queued && book.currency === ctx.currency && queued.cash !== 0n ? queued : null;
+  const cashIn = (today?.cashIn ?? 0n) + (q?.cashInToday ?? 0n);
+  const cashOut = (today?.cashOut ?? 0n) + (q?.cashOutToday ?? 0n);
+  const net = cashIn - cashOut;
+  const netUsd = !q && today && today.inUsd !== null && today.outUsd !== null ? today.inUsd - today.outUsd : null;
+  const closing = (today?.closing ?? past[0]?.closing ?? 0n) + (q?.cash ?? 0n);
+  const closingUsd = !q && today ? today.closingUsd : null;
 
   return (
     <div className="space-y-3 pb-4">
       {tillButton}
-      {book.offline && <p className="rounded-xl bg-[var(--warn-soft,#FFF4E5)] p-3 text-[13px]">{tr("دون إنترنت: آخر نسخة محفوظة على الجهاز، دون العمليات التي تنتظر الإرسال.", "Offline: the last copy saved on this device, without operations waiting to be sent.")}</p>}
+      {book.offline && <p className="rounded-xl bg-[var(--warn-soft,#FFF4E5)] p-3 text-[13px]">{tr("دون إنترنت: آخر نسخة محفوظة على الجهاز، مع العمليات التي تنتظر الإرسال.", "Offline: the last copy saved on this device, with operations waiting to be sent.")}</p>}
       {book.currency !== "USD" && <div className="tile flex items-center gap-3 px-4 py-3">
         <span className="min-w-0 flex-1">
           <span className="block text-[13px]" style={{ color: MUTED }}>{tr("سعر اليوم", "Today's rate")}</span>
@@ -114,10 +122,10 @@ export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0 }: {
             <span className="num" dir="ltr">{net < 0n ? "−" : ""}{m(net < 0n ? -net : net)}</span> <span className="cur-code text-sm font-bold opacity-80">{book.currency}</span>
           </p>
           {netUsd !== null && <p className="num text-sm font-bold" dir="ltr" style={{ color: MUTED }}>≈ {netUsd < 0n ? "−" : ""}{usd(netUsd < 0n ? -netUsd : netUsd)}</p>}
-          {today && (today.cashIn > 0n || today.cashOut > 0n) && (
+          {(cashIn > 0n || cashOut > 0n) && (
             <div className="mt-2 flex justify-between text-[13px]">
-              <span className="num" dir="ltr" style={{ color: GREEN }}>+{m(today.cashIn)}{today.inUsd !== null ? ` · ${usd(today.inUsd)}` : ""}</span>
-              <span className="num" dir="ltr" style={{ color: RED }}>−{m(today.cashOut)}{today.outUsd !== null ? ` · ${usd(today.outUsd)}` : ""}</span>
+              <span className="num" dir="ltr" style={{ color: GREEN, visibility: cashIn > 0n ? undefined : "hidden" }}>+{m(cashIn)}{!q && today?.inUsd != null ? ` · ${usd(today.inUsd)}` : ""}</span>
+              <span className="num" dir="ltr" style={{ color: RED, visibility: cashOut > 0n ? undefined : "hidden" }}>−{m(cashOut)}{!q && today?.outUsd != null ? ` · ${usd(today.outUsd)}` : ""}</span>
             </div>
           )}
         </div>
@@ -127,6 +135,8 @@ export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0 }: {
           {closingUsd !== null && <p className="num text-sm font-bold" dir="ltr" style={{ color: MUTED }}>≈ {usd(closingUsd)}</p>}
         </div>
       </div>
+
+      <PendingOps ctx={ctx} items={pending} cashOnly />
 
       {past.length > 0 && (
         <ul className="tile divide-y px-4 py-1" style={{ borderColor: "var(--p-line, var(--line))" }}>

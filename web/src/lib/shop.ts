@@ -13,11 +13,11 @@ import { sharedRead } from "./read-memo.ts";
 import { readCopyKey, withCopy } from "./offline-read.ts";
 import {
   flushOutbox, loadCache, cacheKey, makeOfflineContact, makeOfflineExpense, makeOfflinePayment, makeOfflineTrade, outboxKey, pendingDebtChange,
-  readOutbox, saveCache, writeOutbox, outboxSummary, idMapKey, readIdMap, writeIdMap, withRealIds, isLocalId, queuedContacts, queuedItems, newItemOf,
+  readOutbox, saveCache, writeOutbox, outboxSummary, type QueuedTotals, idMapKey, readIdMap, writeIdMap, withRealIds, isLocalId, queuedContacts, queuedItems, newItemOf,
   type OutboxContact, type OutboxItem, type OutboxTrade, type SendResult,
 } from "./outbox.ts";
 import { readSavedToday } from "./fast-start.ts";
-import { parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
+import { amountDueToday, parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
 import { hasReturnable, parseReturnContext, previewReturn, selectAll, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
 
 export type ShopContext = {
@@ -944,15 +944,31 @@ export async function setDebtLink(sb: SupabaseClient, ctx: ShopContext, contactI
 export type TodayFigures = {
   salesToday: bigint; salesCount: number; cash: bigint; owedToMe: bigint; iOwe: bigint;
   lowStock: Array<{ name: string; qtyMilli: bigint }>;
+  /** Operations waiting on this device that are already added to these figures (display only). */
+  queued?: number;
   /** null when the role may not see profit (cashier). */
   profit: null | { revenue: bigint; cogs: bigint; expenses: bigint; net: bigint; estimated: boolean };
 };
+
+/**
+ * Today's figures with the operations still waiting on this device added in (sales, cash and debts),
+ * so the home screen never looks as if an offline sale was lost. For display only: never saved.
+ */
+export function withQueuedToday(today: TodayFigures | null, q: QueuedTotals): TodayFigures | null {
+  if (!today || !q.count) return today;
+  return {
+    ...today,
+    salesToday: today.salesToday + q.sales, salesCount: today.salesCount + q.salesCount,
+    cash: today.cash + q.cash, owedToMe: today.owedToMe + q.owedToMe, iOwe: today.iOwe + q.iOwe,
+    queued: q.count,
+  };
+}
 
 type SummaryAccount = { code: string; type: string; currency: string; debit: string; credit: string };
 
 export async function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFigures> {
   const day = todayISO();
-  const [sales, dash, balances, stock, products, summary] = await Promise.all([
+  const [sales, dash, balances, stock, products, summary, linked] = await Promise.all([
     sb.from("v_invoices_safe").select("id, total_minor").eq("org_id", ctx.orgId).eq("kind", "sales").eq("status", "posted")
       .eq("currency", ctx.currency).eq("issue_date", day),
     sharedRead(`exec:${ctx.orgId}`, () => sb.rpc("get_executive_dashboard", { p_org: ctx.orgId, p_stagnant_days: 30 })),
@@ -960,6 +976,8 @@ export async function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<T
     sb.from("v_stock_on_hand").select("product_id, qty_milli").eq("org_id", ctx.orgId),
     sb.from("v_products_safe").select("id, name, track_stock").eq("org_id", ctx.orgId).eq("is_active", true),
     sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: day, p_to: day }),
+    // A dollar-linked customer owes today's value of the dollar balance, as on the debts screen.
+    listLinkedDebts(sb, ctx).catch(() => new Map<string, LinkedDebt>()),
   ]);
   if (sales.error) fail("تعذر تحميل مبيعات اليوم", sales.error.message);
   if (dash.error) fail("تعذر تحميل الأرقام", dash.error.message);
@@ -998,7 +1016,7 @@ export async function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<T
     salesToday: (sales.data ?? []).reduce((t, r) => t + BigInt(String(r.total_minor ?? "0")), 0n),
     salesCount: (sales.data ?? []).length,
     cash: BigInt(mine?.cash ?? "0"),
-    owedToMe: balances.filter((b) => b.side === "receivable").reduce((t, b) => t + b.amount, 0n),
+    owedToMe: balances.filter((b) => b.side === "receivable").reduce((t, b) => t + amountDueToday(b.amount, linked.get(b.contactId)), 0n),
     iOwe: balances.filter((b) => b.side === "payable").reduce((t, b) => t + b.amount, 0n),
     lowStock,
     profit,
