@@ -106,3 +106,22 @@ test("refused operations: one tap sends them all again, or deletes them all", as
   await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length, { timeout: 15_000 }).toBe(2);
   await expect(page.getByText(/مرفوض|بانتظار الإرسال/)).toHaveCount(0);
 });
+
+test("offline: a sale of an item that ran out is refused at once, like online, with no way around it", async ({ page, context }) => {
+  await mockBackend(page);
+  const state = { offline: false };
+  await cutWhenOffline(page, state);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المبيعات والفواتير").click();
+  await expect(page.getByPlaceholder("ابحث عن صنف أو اكتب اسماً جديداً")).toBeVisible();
+  await goOffline(context, state);
+  await page.getByPlaceholder("ابحث عن صنف أو اكتب اسماً جديداً").fill("صابون");
+  await page.getByRole("button", { name: /صابون غار حلبي/ }).first().click();
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole("button", { name: "بيع", exact: true }).click();
+    await expect(page.getByText(/نفد المخزون: المتوفر من «صابون غار حلبي» 0 فقط/).first()).toBeVisible();
+  }
+  await expect(page.getByText(/بانتظار الإرسال/)).toHaveCount(0);
+});

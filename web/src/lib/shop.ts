@@ -316,13 +316,13 @@ export const CONFIRM_AGAIN = "اضغط الزر مرة ثانية للحفظ ر�
 export const isSoftCheck = (e: unknown): boolean => e instanceof Error && e.message.includes(CONFIRM_AGAIN);
 
 /**
- * The same stock rule as the server, before a sale is kept offline: today's saved stock plus
- * queued purchases minus queued sales must cover it. A copy from another day, or none, checks
- * nothing; and the seller can still go ahead (stock may have come in on another device).
+ * The same stock rule as the server, before a sale is kept offline: the last saved stock of the
+ * branch plus queued purchases minus queued sales must cover it, or the sale is refused (no
+ * override, as online). Only a device that never saved the stock checks nothing.
  */
 export function checkOfflineStock(ctx: Pick<ShopContext, "orgId" | "userId" | "branchId" | "currency">, lines: Array<{ product_id: string; qty_milli: string; name: string }>): void {
   const copy = readStockCopy(ctx.orgId, ctx.branchId);
-  if (!copy || copy.day !== todayISO()) return;
+  if (!copy) return;
   const tracked = new Set(loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency)).filter((p) => p.track_stock).map((p) => p.id));
   const need = new Map<string, { qty: bigint; name: string }>();
   for (const l of lines) {
@@ -341,7 +341,7 @@ export function checkOfflineStock(ctx: Pick<ShopContext, "orgId" | "userId" | "b
     if (n.qty > have) {
       const left = have > 0n ? have : 0n;
       const txt = left % 1000n === 0n ? (left / 1000n).toString() : (Number(left) / 1000).toString();
-      fail(`حسب آخر مخزون محفوظ على الجهاز، المتوفر من «${n.name}» ${txt} فقط، وقد يرفض الخادم البيع عند عودة الإنترنت`, CONFIRM_AGAIN);
+      fail(`نفد المخزون: المتوفر من «${n.name}» ${txt} فقط`, "سجّل شراء البضاعة أولاً، ثم أعد البيع");
     }
   }
 }
@@ -616,10 +616,9 @@ export function queueOfflineTrade(ctx: ShopContext, kind: "sales" | "purchase", 
   if (active.some((l) => l.pack && (kind !== "purchase" || !l.productId))) fail("الشراء بالكرتونة لصنف محفوظ فقط");
   const wire = tradeWire(active.map((l) => ({ productId: l.productId ?? "", line: l })));
   // A sale the server would refuse for stock is refused now, not later when nobody is watching.
-  if (!opts.force) {
-    if (kind === "sales") checkOfflineStock(ctx, wire);
-    else checkOfflineCash(ctx, paidMinor);
-  }
+  // Stock is refused outright, like online; only the cash estimate can be passed by a second press.
+  if (kind === "sales") checkOfflineStock(ctx, wire);
+  else if (!opts.force) checkOfflineCash(ctx, paidMinor);
   const trade = makeOfflineTrade({
     kind, orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, cashboxId: ctx.cashboxId, contactId,
     lines: wire.map((w) => ({ productId: w.product_id || null, name: w.name, qtyMilli: BigInt(w.qty_milli), unitMinor: BigInt(w.unit_minor), barcode: w.barcode })),
