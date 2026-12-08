@@ -99,6 +99,7 @@ function lazyScreen<P extends object>(load: () => Promise<ComponentType<P>>, she
   };
 }
 const ProWorkspace = lazyScreen(() => loadPro().then((m) => m.ProWorkspace));
+const FinancialReports = lazyScreen(() => import("./FinancialReports").then((m) => m.FinancialReports));
 const InventoryScreen = lazyScreen(() => loadInventory().then((m) => m.InventoryScreen));
 const ContactsScreen = lazyScreen(() => loadContacts().then((m) => m.ContactsScreen));
 const StatementSheet = lazyScreen(() => loadStatement().then((m) => m.StatementSheet), true);
@@ -206,7 +207,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     void loadRateDate(supabase, ctx).then((d) => { if (live) setRateDate(d); });
     return () => { live = false; };
   }, [ctx, fxSetting?.rate, todayKey]);
-  const [returning, setReturning] = useState<string | null>(null);
+  const [returning, setReturning] = useState<{ id: string; kind: "sales" | "purchase" } | null>(null);
   const [statementVersion, setStatementVersion] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -607,7 +608,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     </>
   );
 
-  const screenWidth = tab === "home" || isProTab(tab) ? "" : tab === "stock" || tab === "buy" || tab === "contacts" ? "mx-auto max-w-5xl" : tab === "settings" || tab === "help" ? "" : "mx-auto max-w-3xl";
+  const screenWidth = tab === "home" || (isProTab(tab) && tab !== "reports") ? "" : tab === "stock" || tab === "buy" || tab === "contacts" ? "mx-auto max-w-5xl" : tab === "settings" || tab === "help" ? "" : "mx-auto max-w-3xl";
 
   return (
     <Shell>
@@ -686,7 +687,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {tab === "cash" && <CashBook ctx={ctx} queued={queued} pending={outbox} onRate={fullAccess ? () => setFxOpen(true) : null} onTill={canCloseTill(ctx) ? () => setSheet("till") : null} reloadKey={todayKey} />}
               {tab === "history" && <ActivityFeed ctx={ctx} pending={outbox} canCancelOps={manager} notify={notify} onChanged={changed} />}
               {tab === "invoices" && <InvoiceHistory ctx={ctx} kind={invoiceKind} onKind={setInvoiceKind} openReceipt={(id) => void openReceipt(id)} />}
-              {isProTab(tab) && PRO_SECTION[tab] && (
+              {tab === "reports" && <FinancialReports ctx={ctx} notify={notify} />}
+              {isProTab(tab) && tab !== "reports" && PRO_SECTION[tab] && (
                 <ProWorkspace section={PRO_SECTION[tab]!} orgId={ctx.orgId} lang={lang}
                   onSection={(s) => {
                     const back = (Object.entries(PRO_SECTION) as Array<[Tab, ProSection]>).find(([, v]) => v === s)?.[0];
@@ -723,12 +725,12 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       {sheet === "staff" && <StaffSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} />}
       {sheet === "till" && <TillSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} onDone={changed} />}
       {statement && <StatementSheet ctx={ctx} notify={notify} contact={statement} onClose={() => setStatement(null)} version={statementVersion}
-        onReturn={canReturn(ctx) && statement.side === "receivable" ? setReturning : undefined} />}
+        onReturn={canReturn(ctx, statement.side === "receivable" ? "sales" : "purchase") ? (id) => setReturning({ id, kind: statement.side === "receivable" ? "sales" : "purchase" }) : undefined} />}
       {fxOpen && <FxEditor ctx={ctx} onClose={() => setFxOpen(false)} />}
       {doctorOpen && <DoctorSheet ctx={ctx} notify={notify} onClose={() => setDoctorOpen(false)} onRepaired={changed} />}
       {receipt && <ReceiptView ctx={ctx} notify={notify} receipt={receipt.data} fresh={receipt.fresh} onClose={() => setReceipt(null)}
-        onReturn={canReturn(ctx) ? () => setReturning(receipt.data.id) : undefined} />}
-      {returning && <ReturnSheet ctx={ctx} notify={notify} invoiceId={returning} onClose={() => setReturning(null)}
+        onReturn={canReturn(ctx, receipt.data.kind) ? () => setReturning({ id: receipt.data.id, kind: receipt.data.kind }) : undefined} />}
+      {returning && <ReturnSheet ctx={ctx} notify={notify} invoiceId={returning.id} kind={returning.kind} onClose={() => setReturning(null)}
         onDone={() => { setReturning(null); setReceipt(null); setStatementVersion((v) => v + 1); changed(); }} />}
     </Shell>
   );

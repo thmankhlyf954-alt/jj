@@ -327,9 +327,9 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
                         ))}
                         {rest > 0n && <div className="flex justify-between font-semibold"><span>{tr("الباقي", "Remaining")}</span><Money ctx={ctx} value={rest} style={{ color: sales ? GOLD_TEXT : RED }} /></div>}
                       </div>
-                      {onReturn && sales && (
+                      {onReturn && (
                         <button type="button" className="stmt-noprint btn btn-soft mt-2 w-full !min-h-9 text-sm" onClick={() => onReturn(inv.id)}>
-                          <RotateCcw className="h-4 w-4" />{tr("مرتجع من هذه الفاتورة", "Return items from this invoice")}
+                          <RotateCcw className="h-4 w-4" />{sales ? tr("مرتجع من هذه الفاتورة", "Return items from this invoice") : tr("إرجاع بضاعة للمورد", "Return goods to the supplier")}
                         </button>
                       )}
                     </li>

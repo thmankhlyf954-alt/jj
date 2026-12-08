@@ -728,7 +728,9 @@ export function LineChart(props: {
         )}
       </div>
 
-      <table style={SR_ONLY}>
+      {/* A table ignores width:1px; the hidden wrapper keeps it from widening the page. */}
+      <div style={SR_ONLY}>
+      <table>
         <caption>{ariaLabel}</caption>
         <thead>
           <tr>
@@ -751,6 +753,7 @@ export function LineChart(props: {
           ))}
         </tbody>
       </table>
+      </div>
       <div aria-live="polite" style={SR_ONLY}>
         {liveText}
       </div>
@@ -955,7 +958,9 @@ export function DonutChart(props: {
           )}
         </div>
       </div>
-      <table style={SR_ONLY}>
+      {/* A table ignores width:1px; the hidden wrapper keeps it from widening the page. */}
+      <div style={SR_ONLY}>
+      <table>
         <caption>{ariaLabel}</caption>
         <tbody>
           {segments.map((s, i) => (
@@ -967,6 +972,7 @@ export function DonutChart(props: {
           ))}
         </tbody>
       </table>
+      </div>
       <div aria-live="polite" style={SR_ONLY}>
         {activeArc ? `${activeArc.seg.label}: ${activeArc.seg.display ?? compactNumber(activeArc.seg.value)} (${pctText(activeArc.frac)})` : ""}
       </div>

@@ -99,7 +99,7 @@ export function ContactsScreen({ ctx, notify, onDone }: { ctx: ShopContext; noti
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
   const [statement, setStatement] = useState<StatementContact | null>(null);
-  const [returning, setReturning] = useState<string | null>(null);
+  const [returning, setReturning] = useState<{ id: string; kind: "sales" | "purchase" } | null>(null);
   const [version, setVersion] = useState(0);
   const req = useRef(0);
 
@@ -292,8 +292,8 @@ export function ContactsScreen({ ctx, notify, onDone }: { ctx: ShopContext; noti
       )}
 
       {statement && <StatementSheet ctx={ctx} notify={notify} contact={statement} onClose={closeStatement} version={version}
-        onReturn={canReturn(ctx) && statement.side === "receivable" ? setReturning : undefined} />}
-      {returning && <ReturnSheet ctx={ctx} notify={notify} invoiceId={returning} onClose={() => setReturning(null)}
+        onReturn={canReturn(ctx, statement.side === "receivable" ? "sales" : "purchase") ? (id) => setReturning({ id, kind: statement.side === "receivable" ? "sales" : "purchase" }) : undefined} />}
+      {returning && <ReturnSheet ctx={ctx} notify={notify} invoiceId={returning.id} kind={returning.kind} onClose={() => setReturning(null)}
         onDone={() => { setReturning(null); setVersion((v) => v + 1); onDone(); }} />}
 
       {adding && (

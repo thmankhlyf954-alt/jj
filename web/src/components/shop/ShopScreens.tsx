@@ -1007,8 +1007,8 @@ export function ReceiptView({ ctx, receipt, fresh, onClose, notify, onReturn }: 
           <button className="btn btn-soft" onClick={onClose}>{tr("تم", "Done")}</button>
         )}
       </div>
-      {receipt.kind === "sales" && onReturn && (
-        <button className="btn btn-soft mt-2 w-full" onClick={onReturn}><RotateCcw className="h-4 w-4" />{tr("مرتجع من هذه الفاتورة", "Return items from this sale")}</button>
+      {onReturn && (
+        <button className="btn btn-soft mt-2 w-full" onClick={onReturn}><RotateCcw className="h-4 w-4" />{receipt.kind === "sales" ? tr("مرتجع من هذه الفاتورة", "Return items from this sale") : tr("إرجاع بضاعة للمورد", "Return goods to the supplier")}</button>
       )}
       {isNative() && <p className="mt-3 text-center text-xs leading-5 text-[var(--muted)]">{tr("للطباعة على طابعة حرارية: «مشاركة» ثم اختر تطبيق الطابعة.", "To print on a thermal printer: tap “Share”, then choose the printer app.")}</p>}
     </Sheet>
