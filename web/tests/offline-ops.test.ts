@@ -31,7 +31,12 @@ const P1 = "11111111-1111-1111-1111-111111111111";
 type Call = { fn: string; args: Record<string, unknown> };
 function fakeSb(answer: (c: Call) => { data?: unknown; error?: { message: string } | null } | "throw") {
   const calls: Call[] = [];
+  // Table reads answer "no rows" (a queued new item does not exist yet on the server).
+  const chain: Record<string, unknown> = {};
+  for (const m of ["select", "eq", "ilike", "in", "order", "not"]) chain[m] = () => chain;
+  chain.limit = async () => ({ data: [], error: null });
   const sb = {
+    from: () => chain,
     rpc: async (fn: string, args: Record<string, unknown>) => {
       const c = { fn, args }; calls.push(c);
       const a = answer(c);
@@ -292,4 +297,60 @@ test("lists open offline from the saved copy plus what is queued", async () => {
   assert.deepEqual((await shop.listBalances(down, ctx)).map((b) => b.amount), [750n]);
   const who = shop.queueOfflineContact(ctx, "جديد", "customer", "");
   assert.deepEqual((await shop.listContacts(down, ctx, "customer")).map((c) => c.id), [who]);
+});
+
+test("a lost reply when paying a name added offline: the queued copy takes over the same key", async () => {
+  const who = shop.queueOfflineContact(ctx, "علي", "customer", "");
+  queueOfflineTrade(ctx, "sales", [{ productId: P1, name: "A", qtyMilli: 1000n, unitMinor: 500n }], 0n, who);
+  const { sb, calls } = fakeSb((c) => {
+    if (c.fn === "create_contact") return { data: C1 };
+    if (c.fn === "record_shop_trade") return { data: { invoice_id: "i1", number: "S-1" } };
+    if (c.fn === "post_contact_payment") return "throw";
+    return { error: { message: "unexpected" } };
+  });
+  const row = { contactId: who, name: "علي", phone: null, side: "receivable" as const, amount: 500n };
+  let err: unknown;
+  try { await settleBalance(sb, ctx, row, 400n); } catch (e) { err = e; }
+  assert.ok(shop.canKeepOffline(err));
+  const q = queueOfflinePayment(ctx, row, 400n);
+  const lost = calls.find((c) => c.fn === "post_contact_payment")!;
+  assert.equal(lost.args.p_contact, C1);
+  assert.equal(q.key, lost.args.p_key, "same key: never paid twice");
+  assert.equal(q.contactId, C1);
+});
+
+test("a queued new item that exists by now is used as is: its price is never overwritten", async () => {
+  queueOfflineTrade(ctx, "sales", [{ productId: null, name: "شاي", qtyMilli: 1000n, unitMinor: 400n }], 400n, null);
+  const { sb, calls } = fakeSb(() => ({ data: { invoice_id: "i", number: "S" } }));
+  (sb as unknown as { from: () => unknown }).from = () => {
+    const ch: Record<string, unknown> = {};
+    for (const m of ["select", "eq", "ilike"]) ch[m] = () => ch;
+    ch.limit = async () => ({ data: [{ id: P9, name: "شاي ", sku: null }], error: null });
+    return ch;
+  };
+  await syncOutbox(sb, ctx);
+  assert.deepEqual(calls.map((c) => c.fn), ["record_shop_trade"]);
+  assert.deepEqual(calls[0].args.p_lines, [{ product_id: P9, qty_milli: "1000", unit_minor: "400" }]);
+});
+
+test("a name the server refused is not kept as 'saved': the sale says why", async () => {
+  const who = shop.queueOfflineContact(ctx, "x", "customer", "");
+  writeOutbox(box, readOutbox(box).map((s) => ({ ...s, status: "failed" as const, error: "invalid contact details" })));
+  const { sb } = fakeSb(() => ({ data: { invoice_id: "i" } }));
+  let err: unknown;
+  try { await recordTrade(sb, ctx, "sales", [{ productId: P1, name: "A", qtyMilli: 1000n, unitMinor: 500n }], 0n, who); } catch (e) { err = e; }
+  assert.match(String((err as Error).message), /رفض الخادم/);
+  assert.equal(shop.canKeepOffline(err), false);
+});
+
+test("known offline: a money operation is refused at once with a clear reason, nothing reserved", async () => {
+  const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value: { onLine: false }, configurable: true });
+  try {
+    const { sb, calls } = fakeSb(() => ({ data: "x" }));
+    await assert.rejects(recordExpense(sb, ctx, 500n, "كهرباء", ""), /تحتاج الإنترنت/);
+    assert.equal(calls.length, 0);
+  } finally {
+    if (nav) Object.defineProperty(globalThis, "navigator", nav); else delete (globalThis as Record<string, unknown>).navigator;
+  }
 });

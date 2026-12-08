@@ -8,7 +8,7 @@ import { CheckCircle2, Minus, PackageX, Plus, Receipt, ScanLine, X } from "lucid
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { qtyText } from "@/lib/share";
-import { cacheKey, loadCache, saveCache } from "@/lib/outbox";
+import { cacheKey, loadCache } from "@/lib/outbox";
 import { localizeErrorText } from "@/lib/rpc-errors";
 import {
   cartTotal, listProducts, LOST_CONNECTION, queueOfflineSale, recordTrade,
@@ -63,8 +63,8 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
   const refresh = useCallback(async () => {
     try {
       const fresh = await listProducts(supabase, ctx);
+      // listProducts keeps the server's list itself; offline it adds queued new items, never saved here.
       products.current = fresh;
-      saveCache(key, fresh);
     } catch { /* offline: keep the saved copy */ }
   }, [ctx, key]);
   useEffect(() => {
@@ -82,7 +82,6 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
       const list = await listProducts(supabase, ctx).catch(() => null);
       if (!list) return null;
       products.current = list;
-      saveCache(key, list);
       return list.find((p) => p.sku === code);
     };
     const [now, stock] = await Promise.all([

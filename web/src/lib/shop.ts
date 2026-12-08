@@ -316,7 +316,16 @@ export function queueOfflineContact(ctx: ShopContext, name: string, kind: "custo
   const box = outboxKey(ctx.orgId, ctx.userId);
   // The same new name typed again offline is the same person, not a second one.
   const same = readOutbox(box).find((s): s is OutboxContact => s.op === "contact" && s.kind === kind && s.status !== "failed" && s.name.trim().toLowerCase() === name.trim().toLowerCase());
-  if (same) return same.localId;
+  if (same) {
+    const pending = operationKey(`${ctx.userId}:contact:${ctx.orgId}`, contactPayload(ctx, name, kind, phone), "shop-contact", same.date);
+    settleOperation(`${ctx.userId}:contact:${ctx.orgId}`);
+    // A lost online attempt for this name may have reached the server: the queued copy (never
+    // sent yet) takes over its key, so the server replays it instead of adding the name twice.
+    if (pending.reused && same.attempts === 0 && same.key !== pending.key) {
+      writeOutbox(box, readOutbox(box).map((s) => (s.key === same.key ? { ...s, key: pending.key, date: pending.date } : s)));
+    }
+    return same.localId;
+  }
   const item = makeOfflineContact({ orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, name, kind, phone, date: todayISO() });
   return enqueue(ctx, adoptPending(ctx, `contact:${ctx.orgId}`, contactPayload(ctx, name, kind, phone), "shop-contact", item)).localId;
 }
@@ -343,6 +352,8 @@ export async function resolveContactId(sb: SupabaseClient, ctx: Pick<ShopContext
   if (!id || !isLocalId(id)) return id;
   const known = readIdMap(idMapKey(ctx.orgId, ctx.userId)).get(id);
   if (known) return known;
+  const refused = readOutbox(outboxKey(ctx.orgId, ctx.userId)).find((s) => s.op === "contact" && s.localId === id && s.status === "failed");
+  if (refused) fail("رفض الخادم هذا الاسم", `${refused.error ?? ""} — صحّحه من قائمة العمليات المعلّقة أو اختر اسماً آخر`);
   await syncOutbox(sb, ctx);
   const now = readIdMap(idMapKey(ctx.orgId, ctx.userId)).get(id);
   if (now) return now;
@@ -471,6 +482,11 @@ function paymentPayload(ctx: ShopContext, b: Pick<Balance, "contactId" | "side">
   return { contact: b.contactId, side: b.side, branch: ctx.branchId, cashbox: ctx.cashboxId, currency: ctx.currency, amount: amountMinor };
 }
 
+/** The server id of a name added offline once it is known on this device; other ids unchanged. */
+function realIdOf(ctx: Pick<ShopContext, "orgId" | "userId">, id: string | null): string | null {
+  return id && isLocalId(id) ? readIdMap(idMapKey(ctx.orgId, ctx.userId)).get(id) ?? id : id;
+}
+
 /** Takes over a lost online attempt's key and date (if any), then frees the slot for the next operation. */
 function adoptPending<T extends OutboxItem>(ctx: ShopContext, scope: string, payload: unknown, prefix: string, item: T): T {
   const slot = `${ctx.userId}:${scope}`;
@@ -487,6 +503,7 @@ function enqueue<T extends OutboxItem>(ctx: ShopContext, item: T): T {
 
 /** Puts a sale or purchase of saved items in the device queue. */
 export function queueOfflineTrade(ctx: ShopContext, kind: "sales" | "purchase", lines: CartLine[], paidMinor: bigint, contactId: string | null): OutboxTrade {
+  contactId = realIdOf(ctx, contactId);
   const active = lines.filter((l) => l.qtyMilli > 0n)
     .map((l) => { const n = newItemOf(l.productId); return n ? { ...l, productId: null, barcode: l.barcode ?? n.barcode } : l; });
   if (active.some((l) => !l.productId && !l.name.trim())) fail("اكتب اسم كل صنف جديد");
@@ -520,6 +537,8 @@ export function queueOfflineExpense(ctx: ShopContext, amountMinor: bigint, what:
  * the day's rate on the server, so they need a connection.
  */
 export function queueOfflinePayment(ctx: ShopContext, b: Balance, amountMinor: bigint) {
+  // A name already sent is paid under its real id, so a lost online attempt's key is taken over.
+  b = { ...b, contactId: realIdOf(ctx, b.contactId) ?? b.contactId };
   const item = makeOfflinePayment({
     orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, cashboxId: ctx.cashboxId,
     contactId: b.contactId, contactName: b.name, side: b.side, amountMinor,
@@ -528,6 +547,19 @@ export function queueOfflinePayment(ctx: ShopContext, b: Balance, amountMinor: b
   });
   if (isLocalId(b.contactId)) return enqueue(ctx, item);
   return enqueue(ctx, adoptPending(ctx, `pay:${ctx.orgId}:${b.contactId}`, paymentPayload(ctx, b, amountMinor), "shop-pay", item));
+}
+
+/** Id of an active item with this barcode (or name); null if none; undefined when it cannot be read now. */
+async function findItem(sb: SupabaseClient, orgId: string, currency: string, name: string, barcode: string | null): Promise<string | null | undefined> {
+  try {
+    let q = sb.from("v_products_safe").select("id, name, sku").eq("org_id", orgId).eq("currency", currency).eq("is_active", true);
+    q = barcode ? q.eq("sku", barcode) : q.ilike("name", name.trim().replace(/[\\%_]/g, (c) => `\\${c}`));
+    const { data, error } = await q.limit(5);
+    if (error) return isNetworkError(error.message) ? undefined : null;
+    const rows = (data ?? []) as Array<{ id: string; name: string; sku: string | null }>;
+    const hit = barcode ? rows[0] : rows.find((r) => r.name.trim().toLowerCase() === name.trim().toLowerCase());
+    return hit?.id ?? null;
+  } catch { return undefined; }
 }
 
 /**
@@ -555,6 +587,11 @@ export async function sendOffline(sb: SupabaseClient, s: OutboxItem, ids: Map<st
       for (const l of s.lines) {
         let pid = l.product_id;
         if (!pid) {
+          // An item that exists by now (made on another device, or by an earlier send) is used as
+          // it is: an old queued price must never replace its current price or cost.
+          const found = await findItem(sb, s.orgId, s.currency, l.name, l.barcode ?? null);
+          if (found === undefined) return { ok: false, network: true, message: "network" };
+          if (found) { lines.push({ product_id: found, qty_milli: l.qty_milli, unit_minor: l.unit_minor }); continue; }
           const price = s.kind === "sales" ? l.unit_minor : "0", cost = s.kind === "purchase" ? l.unit_minor : "0";
           const r = l.barcode
             ? await sb.rpc("upsert_barcode_product", { p_org: s.orgId, p_sku: l.barcode, p_name: l.name.trim(), p_currency: s.currency, p_price_minor: price, p_cost_minor: cost, p_track_stock: s.kind === "purchase" })
