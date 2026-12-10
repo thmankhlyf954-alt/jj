@@ -619,3 +619,31 @@ test("login: one tap on «الدخول بحساب جوجل» goes to Google; the
   await googleBtn.click();
   await expect.poll(() => authorize).toContain("provider=google");
 });
+
+test("inventory: items grouped under each category, sorted by profit, remembered after reopening", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  // Grouped by default: a heading per category, each with its own items.
+  await expect(page.getByRole("region", { name: "مشروبات" }).getByText("مياه معدنية 500 مل")).toBeVisible();
+  await expect(page.getByRole("region", { name: "منظفات" }).getByText("صابون غار حلبي")).toBeVisible();
+  // One list sorted by profit per unit: soap (1.50 − 0.90) before water (0.75 − 0.45).
+  await page.getByRole("button", { name: "حسب القسم" }).click();
+  await expect(page.getByRole("region", { name: "مشروبات" })).toHaveCount(0);
+  await page.getByRole("group", { name: "ترتيب المخزون" }).getByRole("button", { name: "الربح" }).click();
+  const names = page.locator("li span.truncate.font-semibold");
+  await expect(names).toHaveText(["صابون غار حلبي", "مياه معدنية 500 مل"]);
+  await expect(page.getByText("ربح القطعة").first()).toBeVisible();
+  // By quantity: the water (77 on the shelf) comes first.
+  await page.getByRole("group", { name: "ترتيب المخزون" }).getByRole("button", { name: "الكمية" }).click();
+  await expect(names).toHaveText(["مياه معدنية 500 مل", "صابون غار حلبي"]);
+  // The choice stays on this device.
+  await page.reload();
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await expect(page.getByRole("group", { name: "ترتيب المخزون" }).getByRole("button", { name: "الكمية" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "حسب القسم" })).toHaveAttribute("aria-pressed", "false");
+});
