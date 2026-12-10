@@ -213,16 +213,17 @@ test("the four boxes on the home screen add up, in both currencies, and open the
   await page.goto("/");
   const card = page.getByTestId("shop-boxes");
   await expect(card.locator("[data-box=cash]")).toContainText("150.00");
-  await expect(card.locator("[data-box=cash]")).toContainText("صندوق SYP");
-  await expect(card.locator("[data-box=cash]")).toContainText("2,500,000.00"); // the lira box, apart
+  await expect(card.locator("[data-box=cash-SYP]")).toContainText("صندوق SYP"); // the lira box: its own square
+  await expect(card.locator("[data-box=cash-SYP]")).toContainText("2,500,000.00");
+  await expect(card.locator("[data-box=cash-SYP]")).toContainText("192.31"); // ≈ in dollars at 13,000
   await expect(card.locator("[data-box=stock]")).toContainText("3,200.00");
   await expect(card.locator("[data-box=stock]")).toContainText("41,600,000.00"); // ≈ in lira at 13,000
   await expect(card.locator("[data-box=collected]")).toContainText("610.00");
   await expect(card.locator("[data-box=collected]")).toContainText("95%");
   await expect(card.locator("[data-box=pending]")).toContainText("30.00");
-  await expect(card.locator("[data-box=general]")).toContainText("3,305.00"); // one line
+  await expect(card.locator("[data-box=general]")).toContainText("3,305.00");
   await expect(card.getByText("عليك للموردين")).toHaveCount(0);
-  await card.locator("[data-box=general] button").click(); // opens what it is made of
+  await card.locator("[data-box=general]").click(); // opens what it is made of
   await expect(card.getByText("عليك للموردين")).toBeVisible();
   // The boxes come first on the home screen, then the quick shortcuts.
   const boxesTop = (await card.boundingBox())!.y;
@@ -646,4 +647,46 @@ test("inventory: items grouped under each category, sorted by profit, remembered
   await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
   await expect(page.getByRole("group", { name: "ترتيب المخزون" }).getByRole("button", { name: "الكمية" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "حسب القسم" })).toHaveAttribute("aria-pressed", "false");
+});
+
+test("boxes: asked in the shop's currency, every box a square with its dollar value; an older server's currency is never relabelled", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("sama-fx:11111111-1111-1111-1111-111111111111", JSON.stringify({ local: "SYP", rate: "13000" })));
+  await page.setViewportSize({ width: 360, height: 800 });
+  await mockBackend(page);
+  const asked: unknown[] = [];
+  await page.route("https://mock.supabase.co/rest/v1/rpc/get_shop_boxes", async (r) => {
+    const body = r.request().postDataJSON() as Record<string, unknown>;
+    asked.push(body);
+    // An older server: only the one-argument function exists, answering in another currency.
+    if ("p_currency" in body) return r.fulfill({ status: 404, json: { code: "PGRST202", message: "Could not find the function public.get_shop_boxes(p_currency, p_org)" } });
+    return r.fulfill({ json: { currency: "SYP", cash_minor: "1300000", other_cash: [], stock_minor: "0", receivable_minor: "0", payable_minor: "0",
+      profit_minor: "0", collected_profit_minor: "0", pending_profit_minor: "0", expenses_minor: "0", worth_minor: "1300000", other_minor: "0" } });
+  });
+  await page.goto("/");
+  const card = page.getByTestId("shop-boxes");
+  await expect(card.locator("[data-box=cash]")).toContainText("13,000.00");
+  await expect(card.locator("[data-box=cash]")).toContainText("SYP"); // labelled with the currency it came in
+  await expect(card.locator("[data-box=cash]")).toContainText("1.00"); // ≈ one dollar
+  expect(asked[0]).toMatchObject({ p_org: "11111111-1111-1111-1111-111111111111", p_currency: "USD" });
+  expect(asked[1]).toEqual({ p_org: "11111111-1111-1111-1111-111111111111" });
+  // Square tiles that fit a small phone, nothing wider than the screen.
+  const b = (await card.locator("[data-box=stock]").boundingBox())!;
+  expect(Math.abs(b.width - b.height)).toBeLessThan(2);
+  expect(b.width).toBeLessThan(120); // small: three to a row
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
+
+test("boxes: a very large amount is shown whole inside its small square, never cut", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("sama-fx:11111111-1111-1111-1111-111111111111", JSON.stringify({ local: "SYP", rate: "13000" })));
+  await page.setViewportSize({ width: 360, height: 800 });
+  await mockBackend(page);
+  await page.route("https://mock.supabase.co/rest/v1/rpc/get_shop_boxes", (r) => r.fulfill({ json: { currency: "USD", cash_minor: "98765432112", other_cash: [{ currency: "SYP", minor: "12500000000000" }],
+    stock_minor: "1000000000", receivable_minor: "0", payable_minor: "0", profit_minor: "0", collected_profit_minor: "0", pending_profit_minor: "0", expenses_minor: "0",
+    worth_minor: "99765432112", other_minor: "0" } }));
+  await page.goto("/");
+  const card = page.getByTestId("shop-boxes");
+  await expect(card.locator("[data-box=cash]")).toContainText("987,654,321.12");
+  await expect(card.locator("[data-box=cash-SYP]")).toContainText("125,000,000,000.00");
+  const cut = await card.locator("[data-box]").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.getAttribute("data-box")));
+  expect(cut).toEqual([]);
 });
