@@ -14,6 +14,7 @@ import { Sheet, type Notify } from "./ShopScreens";
 import { CategoryChips, matchCategory, packText, unitText } from "./ShopBits";
 import { ReceiveSheet, canReceive } from "./ReceiveSheet";
 import { parsePackSize } from "@/lib/pack";
+import { groupByCategory, INV_SORTS, shelfValue, sortItems, unitProfit, type InvSort } from "@/lib/inventory-view";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { DualPrice, FxBadge, FxCurToggle, FxHint, useDual, type FxCur } from "@/components/premium/fx";
 
@@ -33,6 +34,13 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
   const [newBarcode, setNewBarcode] = useState("");
   const [show, setShow] = useState<"all" | "low">("all");
   const [receiving, setReceiving] = useState<StockItem | null>(null);
+  // How the list is arranged; remembered on this device.
+  const [sort, setSortState] = useState<InvSort>(() => {
+    try { const v = localStorage.getItem("sama-inv-sort"); return (INV_SORTS as readonly string[]).includes(v ?? "") ? v as InvSort : "name"; } catch { return "name"; }
+  });
+  const [grouped, setGroupedState] = useState(() => { try { return localStorage.getItem("sama-inv-group") !== "0"; } catch { return true; } });
+  const setSort = (v: InvSort) => { setSortState(v); try { localStorage.setItem("sama-inv-sort", v); } catch { /* storage blocked */ } };
+  const setGrouped = (v: boolean) => { setGroupedState(v); try { localStorage.setItem("sama-inv-group", v ? "1" : "0"); } catch { /* storage blocked */ } };
 
   const load = useCallback(async () => {
     try { setItems(await listInventory(supabase, ctx)); } catch (e) { notify("err", errText(e, tr)); }
@@ -45,13 +53,17 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
   const low = (i: StockItem) => i.track_stock && i.qtyMilli <= BigInt(i.min_qty_milli ?? "0") && (i.min_qty_milli !== null || i.qtyMilli <= 0n);
   const cats = useMemo(() => categoriesOf(items), [items]);
   const q = query.trim().toLowerCase();
-  const shown = items.filter((i) => matchCategory(i.category, cat) && (show === "all" || low(i))
-    && (!q || i.name.toLowerCase().includes(q) || i.sku === query.trim()));
+  const shown = sortItems(items.filter((i) => matchCategory(i.category, cat) && (show === "all" || low(i))
+    && (!q || i.name.toLowerCase().includes(q) || i.sku === query.trim())), sort);
+  // Groups only when the list spans more than one category (a picked chip already is one).
+  const groups = grouped && !cat ? groupByCategory(shown) : null;
+  const sortLabel: Record<InvSort, string> = {
+    name: tr("الاسم", "Name"), qty: tr("الكمية", "Quantity"), value: tr("القيمة", "Value"), profit: tr("الربح", "Profit"),
+  };
   const inStock = items.filter((i) => i.track_stock && i.qtyMilli > 0n);
   // The value of what is on the shelf from the purchases actually recorded (same as the dashboard);
   // only on a database without that figure, the quantity × the card's purchase price.
-  const value = items.reduce((t, i) => (!i.track_stock || i.qtyMilli <= 0n ? t
-    : t + (i.valueMinor ?? (i.qtyMilli * BigInt(i.cost_minor)) / 1000n)), 0n);
+  const value = items.reduce((t, i) => t + shelfValue(i), 0n);
   const lowCount = items.filter(low).length;
 
   const listScan = useBarcodeScan((m) => notify("err", m));
@@ -64,6 +76,50 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
       if (found) setEditing(found); else { setNewBarcode(code); setEditing("new"); }
     } catch (e) { notify("err", errText(e, tr)); }
   }
+
+  const row = (i: StockItem) => (
+      <li key={i.id} className="flex items-center">
+        <button onClick={() => setEditing(i)} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-semibold">{i.name}</span>
+            <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-[var(--muted)]">
+              <span>{i.category ?? tr("بلا قسم", "Uncategorised")}</span>
+              <span>{tr("بيع", "Sale")} <DualPrice ctx={ctx} minor={BigInt(i.price_minor)} code={false} inline className="font-semibold text-[var(--ink)]" subClassName="!text-[11px]" /></span>
+              {i.list_currency === "USD" && i.list_price_minor != null && (
+                <span className="chip bg-[var(--p-green-soft,#E3F7EF)] px-1.5 text-[11px] font-bold text-[var(--p-green,#18B879)]" title={tr("مثبّت بالدولار", "Pinned to the dollar")}>
+                  $<span className="num" dir="ltr">{formatMinor(BigInt(i.list_price_minor), 2)}</span>
+                </span>
+              )}
+              {averageCost(i) !== null && averageCost(i)! > 0n ? (
+                <span title={tr("متوسط تكلفة القطعة من فواتير الشراء المسجّلة", "Average cost per unit from the recorded purchases")}>
+                  {tr("متوسط الشراء", "Avg cost")} <DualPrice ctx={ctx} minor={averageCost(i)!} code={false} inline subClassName="!text-[11px]" />
+                </span>
+              ) : BigInt(i.cost_minor) > 0n && (
+                <span>{tr("شراء", "Cost")} <DualPrice ctx={ctx} minor={BigInt(i.cost_minor)} code={false} inline subClassName="!text-[11px]" /></span>
+              )}
+              {sort === "profit" && unitProfit(i) !== null && (
+                <span className={`font-semibold ${unitProfit(i)! < 0n ? "text-[var(--pome)]" : "text-[var(--p-green,#18B879)]"}`}>
+                  {tr("ربح القطعة", "Profit/unit")} <DualPrice ctx={ctx} minor={unitProfit(i)!} code={false} inline subClassName="!text-[11px]" />
+                </span>
+              )}
+            </span>
+          </span>
+          {i.track_stock ? (
+            <span className={`text-end ${low(i) ? "text-[var(--pome)]" : ""}`}>
+              <span className="num block text-lg font-bold leading-6">{qtyText(i.qtyMilli)}</span>
+              <span className="text-xs">{unitText(i.unit, lang)}</span>
+              {packText(i.qtyMilli, i.pack_size, lang, i.unit) && <span dir={lang === "en" ? "ltr" : "rtl"} className="block text-[11px] text-[var(--muted)]">{packText(i.qtyMilli, i.pack_size, lang, i.unit)}</span>}
+            </span>
+          ) : <span className="text-xs text-[var(--muted)]">{tr("بلا عدّ", "Not counted")}</span>}
+        </button>
+        {i.track_stock && (
+          <button type="button" onClick={() => setReceiving(i)} className="btn btn-soft me-3 !min-h-11 !px-3"
+            aria-label={tr(`استلام بضاعة: ${i.name}`, `Receive stock: ${i.name}`)} title={tr("استلام بضاعة", "Receive stock")}>
+            <Truck className="h-5 w-5" />
+          </button>
+        )}
+      </li>
+  );
 
   return (
     <div className="space-y-3 pt-4">
@@ -98,46 +154,39 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
 
       <CategoryChips cats={cats} value={cat} onChange={setCat} withNone={items.some((i) => !i.category)} />
 
-      {shown.length ? (
-        <ul className="tile divide-y divide-[var(--line)]">
-          {shown.map((i) => (
-            <li key={i.id} className="flex items-center">
-              <button onClick={() => setEditing(i)} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold">{i.name}</span>
-                  <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-[var(--muted)]">
-                    <span>{i.category ?? tr("بلا قسم", "Uncategorised")}</span>
-                    <span>{tr("بيع", "Sale")} <DualPrice ctx={ctx} minor={BigInt(i.price_minor)} code={false} inline className="font-semibold text-[var(--ink)]" subClassName="!text-[11px]" /></span>
-                    {i.list_currency === "USD" && i.list_price_minor != null && (
-                      <span className="chip bg-[var(--p-green-soft,#E3F7EF)] px-1.5 text-[11px] font-bold text-[var(--p-green,#18B879)]" title={tr("مثبّت بالدولار", "Pinned to the dollar")}>
-                        $<span className="num" dir="ltr">{formatMinor(BigInt(i.list_price_minor), 2)}</span>
-                      </span>
-                    )}
-                    {averageCost(i) !== null && averageCost(i)! > 0n ? (
-                      <span title={tr("متوسط تكلفة القطعة من فواتير الشراء المسجّلة", "Average cost per unit from the recorded purchases")}>
-                        {tr("متوسط الشراء", "Avg cost")} <DualPrice ctx={ctx} minor={averageCost(i)!} code={false} inline subClassName="!text-[11px]" />
-                      </span>
-                    ) : BigInt(i.cost_minor) > 0n && (
-                      <span>{tr("شراء", "Cost")} <DualPrice ctx={ctx} minor={BigInt(i.cost_minor)} code={false} inline subClassName="!text-[11px]" /></span>
-                    )}
-                  </span>
-                </span>
-                {i.track_stock ? (
-                  <span className={`text-end ${low(i) ? "text-[var(--pome)]" : ""}`}>
-                    <span className="num block text-lg font-bold leading-6">{qtyText(i.qtyMilli)}</span>
-                    <span className="text-xs">{unitText(i.unit, lang)}</span>
-                    {packText(i.qtyMilli, i.pack_size, lang, i.unit) && <span dir={lang === "en" ? "ltr" : "rtl"} className="block text-[11px] text-[var(--muted)]">{packText(i.qtyMilli, i.pack_size, lang, i.unit)}</span>}
-                  </span>
-                ) : <span className="text-xs text-[var(--muted)]">{tr("بلا عدّ", "Not counted")}</span>}
-              </button>
-              {i.track_stock && (
-                <button type="button" onClick={() => setReceiving(i)} className="btn btn-soft me-3 !min-h-11 !px-3"
-                  aria-label={tr(`استلام بضاعة: ${i.name}`, `Receive stock: ${i.name}`)} title={tr("استلام بضاعة", "Receive stock")}>
-                  <Truck className="h-5 w-5" />
-                </button>
-              )}
-            </li>
+      <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label={tr("ترتيب المخزون", "Arrange stock")}>
+        <span className="text-xs font-semibold text-[var(--muted)]">{tr("ترتيب:", "Sort:")}</span>
+        {INV_SORTS.map((k) => (
+          <button key={k} type="button" aria-pressed={sort === k} onClick={() => setSort(k)}
+            className={`chip shrink-0 border px-3 py-1.5 text-[13px] font-semibold ${sort === k ? "border-[var(--night)] bg-[var(--night)] text-white" : "border-[var(--line)] bg-white text-[var(--ink)]"}`}>
+            {sortLabel[k]}
+          </button>
+        ))}
+        {cats.length > 0 && (
+          <button type="button" aria-pressed={grouped} onClick={() => setGrouped(!grouped)}
+            className={`chip shrink-0 border px-3 py-1.5 text-[13px] font-semibold ms-auto ${grouped ? "border-[var(--night)] bg-[var(--night)] text-white" : "border-[var(--line)] bg-white text-[var(--ink)]"}`}>
+            {tr("حسب القسم", "By category")}
+          </button>
+        )}
+      </div>
+
+      {shown.length && groups ? (
+        <div className="space-y-3">
+          {groups.map((g) => (
+            <section key={g.category ?? ""} aria-label={g.category ?? tr("بلا قسم", "Uncategorised")}>
+              <div className="mb-1.5 flex min-w-0 items-baseline justify-between gap-2 px-1">
+                <h3 className="min-w-0 truncate text-[15px] font-bold">{g.category ?? tr("بلا قسم", "Uncategorised")}
+                  <span className="mx-1.5 text-xs font-semibold text-[var(--muted)]">· <span className="num" dir="ltr">{g.items.length}</span> {tr("صنف", "items")}</span>
+                </h3>
+                {g.valueMinor > 0n && <DualPrice ctx={ctx} minor={g.valueMinor} code={false} className="shrink-0 text-[13px] font-semibold text-[var(--muted)]" subClassName="!text-[11px]" />}
+              </div>
+              <ul className="tile divide-y divide-[var(--line)]">{g.items.map(row)}</ul>
+            </section>
           ))}
+        </div>
+      ) : shown.length ? (
+        <ul className="tile divide-y divide-[var(--line)]">
+          {shown.map(row)}
         </ul>
       ) : loaded ? (
         <div className="tile p-6 text-center">
