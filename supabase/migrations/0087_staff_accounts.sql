@@ -131,7 +131,7 @@ begin
   if v_user is null then raise exception 'not authenticated' using errcode = '42501'; end if;
   if v_sid is null then raise exception 'no session in the access token' using errcode = '22023'; end if;
   select * into v_old from public.device_sessions where user_id = v_user for update;
-  if v_old.session_id like 'reset:%' and public.session_started(v_sid) is null then
+  if v_old.session_id like 'reset:%' and not exists (select 1 from auth.sessions x where x.id::text = v_sid and x.user_id = v_user) then
     raise exception 'signed in on another device: sign in again here' using errcode = '42501';
   end if;
   if v_old.user_id is not null and v_old.session_id <> v_sid
