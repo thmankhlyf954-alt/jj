@@ -8,6 +8,7 @@ import {
   ScanLine, ShoppingCart, Sparkles, Trash2, Upload, Volume2, VolumeX, X
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { collectDebt } from "@/lib/collect-debt";
 import { invokeAiCommand, invokeAiOcr, type AiCommandResult, type AiOcrResult } from "@/lib/aiBrain";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { resolveBranchSelection } from "@/lib/branch-selection";
@@ -542,11 +543,7 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
         if (!br || !pendingCmd.contact_id) throw new Error("لم يتم تحديد العميل للتحصيل");
         const amt = parseMinor(pendingCmd.amount ?? "0", d);
         const op_ai_col = operationKey(`ai-col:${orgId}`, { br, contact: pendingCmd.contact_id, amt }, "ai-col", todayISO());
-        const { error } = await supabase.rpc("post_debt_collection", {
-          p_org: orgId, p_branch: br, p_contact: pendingCmd.contact_id, p_date: op_ai_col.date,
-          p_amount_minor: amt.toString(), p_key: op_ai_col.key,
-        });
-        if (error) throw new Error(error.message);
+        await collectDebt(supabase, { orgId, branchId: br, contactId: pendingCmd.contact_id, amountMinor: amt, date: op_ai_col.date, key: op_ai_col.key });
         settleOperation(`ai-col:${orgId}`);
       } else if (pendingCmd.action === "quick_sale") {
         if (!br) throw new Error("اضغط التهيئة الذكية أولاً لإنشاء الفرع");

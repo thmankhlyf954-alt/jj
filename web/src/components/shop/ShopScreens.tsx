@@ -27,7 +27,7 @@ import {
   type Receipt,
 } from "@/lib/share";
 import {
-  cartTotal, categoriesOf, listContacts, receiveLinkedPayment, LOST_CONNECTION, listProducts, recordExpense, recordTrade, settleBalance, syncOutbox,
+  cartTotal, categoriesOf, listContacts, getLinkedDebt, receiveLinkedPayment, LOST_CONNECTION, listProducts, recordExpense, recordTrade, settleBalance, syncOutbox,
   queueOfflineTrade, queueOfflineExpense, queueOfflinePayment, applyQueued, saveBalancesCopy, loadBalancesCopy,
   offlineProducts, offlineContacts, queueOfflineContact, addContactAnyway, canKeepOffline, resolvedTrade, queuedNow, loadDebtsOnline,
   type Balance, type CartLine, type ShopContact, type ShopContext, type ShopProduct, 
@@ -637,6 +637,8 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   const [side, setSide] = useState<"receivable" | "payable">("receivable");
   const [rows, setRows] = useState<Balance[]>([]);
   const [linked, setLinked] = useState<Map<string, LinkedDebt>>(new Map());
+  // False while the rows are only the saved copy: who is dollar-linked is then asked before a payment.
+  const [linksFresh, setLinksFresh] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState(false);
@@ -673,6 +675,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
       saveCache(linkedIdsKey, [...l.keys()]);
       setSavedLinked(new Set(l.keys()));
       setLinkedKnown(true);
+      setLinksFresh(true);
       setRows(applyQueued(b, queuedNow(ctx))); setLinked(l); setState("ready");
     } catch (e) {
       if (isNetworkError(e instanceof Error ? e.message : String(e))) offlineCopy();
@@ -705,8 +708,9 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
       if (offlineOk && typeof navigator !== "undefined" && navigator.onLine === false) { queue(); setBusy(false); return; }
       let paid: { replayed: boolean };
       try {
-        paid = ld && ld.due !== null
-          ? await receiveLinkedPayment(supabase, ctx, b.contactId, v, ld.due)
+        const link = ld ?? (b.side === "receivable" && !linksFresh && !isLocalId(b.contactId) ? await getLinkedDebt(supabase, ctx, b.contactId) : null);
+        paid = link && link.due !== null
+          ? await receiveLinkedPayment(supabase, ctx, b.contactId, v, link.due)
           : await settleBalance(supabase, ctx, b, v);
       } catch (e) {
         if (offlineOk && canKeepOffline(e)) { queue(); setBusy(false); return; }

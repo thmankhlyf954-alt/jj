@@ -106,23 +106,26 @@ export function DebtsProPanel({ orgId, role, branches, currencies, notify, askCo
     const report = reportRes.data as { summary?: AgingSum[]; contacts?: DebtContact[] } | null;
     const masters = (contactRes.data ?? []) as ContactMaster[];
     const openItems = report?.contacts ?? [];
+    // The report holds booked values; dollar-linked customers are shown (and collected) at today's rate.
+    const links = parseLinkedDebts(linkedRes.data);
     const entries: DebtContact[] = [];
     for (const master of masters) {
       const activeRows = openItems.filter((x) => x.id === master.id);
       if (activeRows.length) {
         entries.push(...activeRows);
-      } else {
+      }
+      // No booked row, or a supplier who also still owes dollars with nothing booked.
+      const owesUnbooked = (links.get(master.id)?.due ?? ZERO) > ZERO && !activeRows.some((x) => x.account_side === "receivable");
+      if (!activeRows.length || owesUnbooked) {
         entries.push({
           id: master.id, name: master.name, phone: master.phone, kind: master.kind,
-          account_side: master.kind === "supplier" ? "payable" : "receivable",
+          account_side: master.kind === "supplier" && !owesUnbooked ? "payable" : "receivable",
           currency: master.currency, balance_minor: "0",
           credit_limit_minor: master.credit_limit_minor, due_date: null,
           notes: master.notes, overdue_days: 0, utilization_pct: 0,
         });
       }
     }
-    // The report holds booked values; dollar-linked customers are shown (and collected) at today's rate.
-    const links = parseLinkedDebts(linkedRes.data);
     const today = agingToday(report?.summary ?? [], entries, links);
     setLinked(links);
     setSummary(today.summary);

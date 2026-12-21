@@ -93,13 +93,17 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
   const mayLink = canLink && ["owner", "admin", "accountant"].includes(ctx.role);
   const [linked, setLinked] = useState<LinkedDebt | null>(null);
   const [linkFailed, setLinkFailed] = useState(false);
+  // Nothing is shown (or can be sent) before it is known whether the debt follows the dollar.
+  const [linkChecked, setLinkChecked] = useState(!canLink);
   const [linkBusy, setLinkBusy] = useState(false);
   useEffect(() => {
-    if (!canLink) return;
+    if (!canLink) { setLinkChecked(true); return; }
     let live = true;
+    setLinkChecked(false);
     getLinkedDebt(supabase, ctx, contact.id)
       .then((d) => { if (live) { setLinked(d); setLinkFailed(false); } })
-      .catch(() => { if (live) { setLinked(null); setLinkFailed(true); } });
+      .catch(() => { if (live) { setLinked(null); setLinkFailed(true); } })
+      .finally(() => { if (live) setLinkChecked(true); });
     return () => { live = false; };
   }, [canLink, ctx, contact.id, reload, version]);
   const toggleLink = async () => {
@@ -152,7 +156,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
   return (
     <Sheet title={title} onClose={onClose}>
       <style>{PRINT_CSS}</style>
-      {!data && !failed ? <Skeleton /> : failed || !data ? (
+      {(!data || !linkChecked) && !failed ? <Skeleton /> : failed || !data ? (
         <div className="tile flex flex-col items-center gap-3 px-6 py-10 text-center">
           <p className="font-semibold">{tr("تعذر تحميل كشف الحساب", "Couldn't load the statement")}</p>
           <button type="button" className="btn btn-soft" onClick={() => setReload((n) => n + 1)}>{tr("إعادة المحاولة", "Try again")}</button>
@@ -396,7 +400,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
             <div className="rule my-4" />
             <div className="flex items-baseline justify-between">
               <span className="font-bold">{sales ? tr("الرصيد المتبقي عليه", "Balance owed to you") : tr("الرصيد المتبقي له", "Balance you owe")}</span>
-              <Money ctx={ctx} value={data.totals.balance} className="text-2xl font-bold" style={{ color: balanceColor }} />
+              <Money ctx={ctx} value={balance} className="text-2xl font-bold" style={{ color: balanceColor }} />
             </div>
             <p className="mt-4 text-center text-sm" style={{ color: MUTED }}>{tr("شكراً لتعاملكم", "Thank you for your business")}</p>
             <p className="mt-1 text-center text-[11px]" style={{ color: MUTED }}>{tr("تم إنشاء الكشف ببرنامج سما المحاسبي", "Statement made with Sama accounting app")}</p>
