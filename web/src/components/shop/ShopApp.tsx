@@ -17,18 +17,17 @@ import { installErrorReporting } from "@/lib/error-report";
 import { checkDevice, deviceLabel, rememberKicked, takeKicked } from "@/lib/device-session";
 import { isNative, openExternal } from "@/lib/native-share";
 import { nativeGoogleSignIn } from "@/lib/native-oauth";
-import { createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, subscriptionState, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
+import { createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, subscriptionState, switchToLira, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
+import { accountName, signInEmail } from "@/lib/staff-login";
 import { needsTodayRate } from "@/lib/cash-book";
 import { canManage, StaffSheet, subscriptionLine } from "./ShopAdmin";
 import { ScanSell } from "./ScanSell";
-import { ReturnSheet, canReturn } from "./ReturnSheet";
+import { canCloseTill, canReturn } from "./roles";
 import { OutboxBar } from "./OutboxBar";
 import { OUTBOX_EVENT, outboxKey, queuedTotals, readOutbox, writeOutbox, type OutboxItem } from "@/lib/outbox";
-import { TillSheet, canCloseTill } from "./TillSheet";
-import { CashBook } from "./CashBook";
-import { ActivityFeed } from "./ActivityFeed";
-import { FxEditor, useFx } from "@/components/premium/fx";
-import { formatRate, otherCurrency } from "@/lib/fx";
+import { FxEditor, looksLikeOldLira, OldLiraNote, useFx } from "@/components/premium/fx";
+import { isOffline } from "@/lib/offline-read";
+import { formatRate, normalizeRate, otherCurrency } from "@/lib/fx";
 import { DebtsScreen, ExpenseScreen, ReceiptView, TradeScreen, type Notify } from "./ShopScreens";
 import { dateText, planName } from "./ShopBits";
 import { LangContext, LANG_KEY, daysText, dirFor, useTr, type Lang } from "@/components/premium/i18n";
@@ -38,14 +37,12 @@ import type { ComponentType } from "react";
 import { entriesFor, groupOf, type NavEntry } from "@/components/premium/nav";
 import { AddSheet, BottomNav, MenuButton, MoreSheet, NotificationsList, PSheet, Sidebar, Topbar, type Note, type QuickAction } from "@/components/premium/Chrome";
 import { Dashboard } from "@/components/premium/Dashboard";
-import { SearchPalette } from "@/components/premium/SearchPalette";
 import type { Appearance } from "@/components/premium/SystemScreens";
 import { hasHabits, rankActions, recordUse, type ActionId } from "@/components/premium/usage";
 import { Icon3D, SamaLogo, type Icon3DName } from "@/components/premium/Icon3D";
 import "./shop.css";
 import "@/components/premium/premium.css";
 
-const CURRENCIES = ["USD", "SYP", "IQD", "EUR", "TRY", "AED", "SAR", "JOD", "EGP", "LBP"];
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 const APPEARANCE_KEY = "sama-appearance";
 
@@ -70,6 +67,12 @@ const loadSubscriptions = () => import("./Subscriptions");
 const loadDoctor = () => import("./DoctorSheet");
 const loadInvoices = () => import("./InvoiceHistory");
 const loadSupport = () => import("./SupportChat");
+const loadReturn = () => import("./ReturnSheet");
+const loadTill = () => import("./TillSheet");
+const loadCash = () => import("./CashBook");
+const loadActivity = () => import("./ActivityFeed");
+const loadSearch = () => import("@/components/premium/SearchPalette");
+const loadReports = () => import("./FinancialReports");
 const loadSettings = () => import("@/components/premium/SystemScreens");
 /**
  * A screen loaded on first use. If its file cannot be fetched (no internet before it was ever
@@ -99,7 +102,7 @@ function lazyScreen<P extends object>(load: () => Promise<ComponentType<P>>, she
   };
 }
 const ProWorkspace = lazyScreen(() => loadPro().then((m) => m.ProWorkspace));
-const FinancialReports = lazyScreen(() => import("./FinancialReports").then((m) => m.FinancialReports));
+const FinancialReports = lazyScreen(() => loadReports().then((m) => m.FinancialReports));
 const InventoryScreen = lazyScreen(() => loadInventory().then((m) => m.InventoryScreen));
 const ContactsScreen = lazyScreen(() => loadContacts().then((m) => m.ContactsScreen));
 const StatementSheet = lazyScreen(() => loadStatement().then((m) => m.StatementSheet), true);
@@ -109,8 +112,13 @@ const DoctorSheet = lazyScreen(() => loadDoctor().then((m) => m.DoctorSheet), tr
 const InvoiceHistory = lazyScreen(() => loadInvoices().then((m) => m.InvoiceHistory));
 const SupportChat = lazyScreen(() => loadSupport().then((m) => m.SupportChat));
 const SettingsScreen = lazyScreen(() => loadSettings().then((m) => m.SettingsScreen));
+const ReturnSheet = lazyScreen(() => loadReturn().then((m) => m.ReturnSheet), true);
+const TillSheet = lazyScreen(() => loadTill().then((m) => m.TillSheet), true);
+const CashBook = lazyScreen(() => loadCash().then((m) => m.CashBook));
+const ActivityFeed = lazyScreen(() => loadActivity().then((m) => m.ActivityFeed));
+const SearchPalette = lazyScreen(() => loadSearch().then((m) => m.SearchPalette), true);
 function warmUp() {
-  const go = () => { for (const f of [loadInventory, loadContacts, loadStatement, loadInvoices, loadSettings, loadSubscriptions, loadDoctor, loadSupport, loadPro]) void f().catch(() => undefined); };
+  const go = () => { for (const f of [loadInventory, loadSearch, loadCash, loadActivity, loadReturn, loadTill, loadReports, loadContacts, loadStatement, loadInvoices, loadSettings, loadSubscriptions, loadDoctor, loadSupport, loadPro]) void f().catch(() => undefined); };
   const w = window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void };
   if (w.requestIdleCallback) w.requestIdleCallback(go, { timeout: 3000 }); else window.setTimeout(go, 1500);
 }
@@ -185,6 +193,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [todayBusy, setTodayBusy] = useState(false);
   const [sheet, setSheet] = useState<"subscription" | "staff" | "codes" | "add" | "more" | "notes" | "till" | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchUsed, setSearchUsed] = useState(false); // stays mounted after the first use, with its loaded lists
+  const openSearch = useCallback(() => { setSearchUsed(true); setSearchOpen(true); }, []);
   const [collapsed, setCollapsed] = useState(false);
   const [appearance, setAppearance, dark] = useAppearance();
   const [receipt, setReceipt] = useState<{ data: Receipt; fresh: boolean } | null>(null);
@@ -197,7 +207,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   if (ctx && fxSetting && fxOther) {
     let rate = fxSetting.rate;
     try { rate = formatRate(rate); } catch { /* shown raw */ }
-    fxLine = `${ctx.currency} + ${fxOther} · 1$ = ${rate} ${fxSetting.local}`;
+    fxLine = `1$ = ${rate}`;
   }
   // The shop types the dollar rate every day; until it does, a reminder sits in the notifications.
   const [rateDate, setRateDate] = useState<string | null | undefined>(undefined);
@@ -467,11 +477,11 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   useEffect(() => {
     if (phase !== "ready") return;
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setSearchOpen(true); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase]);
+  }, [phase, openSearch]);
 
   const sub = ctx && !ctx.isPlatformOwner ? subscriptionState(ctx.planCode, ctx.periodEnd) : null;
   const entries = useMemo(() => entriesFor(fullAccess, manager, platformOwner), [fullAccess, manager, platformOwner]);
@@ -536,6 +546,30 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               back={(ctx.orgs?.length ?? 0) > 1 ? () => { writeStore(ORG_KEY, ""); setPhase("loading"); void refresh(); } : undefined} />
           </AuthFrame>
         )}
+      </Shell>
+    );
+  }
+
+  const outboxBar = outbox.length > 0 && (
+    <OutboxBar ctx={ctx} items={outbox} open={outboxOpen} onToggle={() => setOutboxOpen((v) => !v)} onSync={() => void sync()}
+      onChange={(change) => {
+        // Applied to the stored queue as it is now (another tab or a sync may have changed it).
+        const box = outboxKey(ctx.orgId, ctx.userId);
+        const next = change(readOutbox(box));
+        writeOutbox(box, next); refreshOutbox(); if (next.some((x) => x.status === "pending")) void sync();
+      }} />
+  );
+
+  // Every shop works in lira. A shop opened in dollars moves over once, at the rate its owner confirms.
+  // (A shop in any other currency keeps working as it is: the server converts dollars only.)
+  if (ctx.currency === "USD") {
+    return (
+      <Shell>
+        {toast}
+        <AuthFrame lang={lang} setLang={setLang}>
+          {outboxBar}
+          <LiraSwitch ctx={ctx} pending={outbox.length} online={!isOffline()} notify={notify} onDone={() => { setPhase("loading"); void refresh(); }} onSignOut={() => void signOutClean()} />
+        </AuthFrame>
       </Shell>
     );
   }
@@ -619,7 +653,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
           planTitle={planTitle} planLine={planLine} onPlan={() => setSheet("subscription")} />
         <div className="p-main">
           <Topbar title={group ? tr(...group.title) : tr(...TITLES[tab])} subtitle={`${ctx.orgName}${branchName ? ` · ${branchName}` : ""}${tab === "home" ? ` · ${dateText(new Date(), lang)}` : ""}`}
-            onSearch={() => setSearchOpen(true)} notes={notes} userName={userName} orgName={ctx.orgName} email={ctx.email}
+            onSearch={() => openSearch()} notes={notes} userName={userName} orgName={ctx.orgName} email={accountName(ctx.email)}
             currency={ctx.currency} onCurrency={fullAccess ? () => setFxOpen(true) : undefined}
             lang={lang} onLang={() => setLang(lang === "ar" ? "en" : "ar")} dark={dark} onTheme={() => setAppearance(dark ? "light" : "dark")}
             profileMenu={profileMenu} onMobileMenu={() => setSheet("more")} />
@@ -635,15 +669,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                 <button className="btn btn-primary shrink-0" onClick={() => openExternal(update.url)}>{tr("تحديث", "Update")}</button>
               </div>
             )}
-            {outbox.length > 0 && (
-              <OutboxBar ctx={ctx} items={outbox} open={outboxOpen} onToggle={() => setOutboxOpen((v) => !v)} onSync={() => void sync()}
-                onChange={(change) => {
-                  // Applied to the stored queue as it is now (another tab or a sync may have changed it).
-                  const box = outboxKey(ctx.orgId, ctx.userId);
-                  const next = change(readOutbox(box));
-                  writeOutbox(box, next); refreshOutbox(); if (next.some((x) => x.status === "pending")) void sync();
-                }} />
-            )}
+            {outboxBar}
             {sub?.kind === "expired" && (
               <div className="mb-4 rounded-2xl border border-[var(--p-red)] bg-[var(--p-red-soft)] p-3 text-[14px] leading-6">
                 <b>{tr("انتهى الاشتراك.", "Subscription expired.")}</b> {tr("بياناتك محفوظة وتستطيع رؤيتها، ولتسجيل عمليات جديدة", "Your data is safe and visible. To record new transactions")} {manager ? tr("أدخل كود التفعيل.", "enter an activation code.") : tr("اطلب من صاحب المحل تفعيل الاشتراك.", "ask the shop owner to activate.")}
@@ -688,7 +714,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {tab === "contacts" && <ContactsScreen ctx={ctx} notify={notify} onDone={changed} />}
               {tab === "settings" && <SettingsScreen appearance={appearance} setAppearance={setAppearance} lang={lang} setLang={setLang} planLine={planLine}
                 onSubscription={() => setSheet("subscription")} onStaff={manager ? () => setSheet("staff") : null} onCodes={ctx.isPlatformOwner ? () => go("owner") : null}
-                onFx={fullAccess ? () => setFxOpen(true) : null} fxLine={fxLine} onDoctor={() => setDoctorOpen(true)} onSignOut={signOut} email={ctx.email} orgName={ctx.orgName} currency={ctx.currency} />}
+                onFx={fullAccess ? () => setFxOpen(true) : null} fxLine={fxLine} onDoctor={() => setDoctorOpen(true)} onSignOut={signOut} email={accountName(ctx.email)} orgName={ctx.orgName} currency={ctx.currency} />}
               {tab === "help" && <SupportChat ctx={ctx} />}
               {tab === "owner" && ctx.isPlatformOwner && <PlatformScreen notify={notify} />}
               {tab === "cash" && <CashBook ctx={ctx} queued={queued} pending={outbox} onRate={fullAccess ? () => setFxOpen(true) : null} onTill={canCloseTill(ctx) ? () => setSheet("till") : null} reloadKey={todayKey} />}
@@ -708,12 +734,12 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         </div>
       </div>
 
-      <BottomNav active={tab === "home" ? "home" : sheet === "more" ? "more" : "other"} onHome={() => go("home")} onSearch={() => setSearchOpen(true)}
+      <BottomNav active={tab === "home" ? "home" : sheet === "more" ? "more" : "other"} onHome={() => go("home")} onSearch={() => openSearch()}
         onAdd={() => { recordUse(ctx.orgId, ctx.userId, "scan"); scanSell(); }} onNotes={() => setSheet("notes")} onMore={() => setSheet("more")} noteCount={notes.length} />
 
       <ScanSell ctx={ctx} request={scanRequest} notify={notify} onDone={changed} openReceipt={(id) => void openReceipt(id)} onUnknown={sellUnknown} />
-      <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} ctx={ctx} notify={notify} fullAccess={fullAccess}
-        onNavigate={go} onOpenReceipt={(id) => void openReceipt(id)} />
+      {searchUsed && <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} ctx={ctx} notify={notify} fullAccess={fullAccess}
+        onNavigate={go} onOpenReceipt={(id) => void openReceipt(id)} />}
       {sheet === "add" && <AddSheet actions={actions} onClose={() => setSheet(null)} />}
       {sheet === "notes" && <PSheet title={tr("الإشعارات وسجل العمليات", "Notifications & history")} onClose={() => setSheet(null)}><NotesAndHistory ctx={ctx} notes={notes} onPick={() => setSheet(null)} /></PSheet>}
       {sheet === "more" && (
@@ -809,7 +835,7 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
   }, [resendAt, now]);
   const wait = Math.max(0, Math.ceil((resendAt - now) / 1000));
   const authError = (message: string, code?: string) => {
-    if (/invalid login/i.test(message)) return tr("البريد أو كلمة المرور غير صحيحة.", "Wrong email or password.");
+    if (/invalid login/i.test(message)) return tr("الاسم أو البريد أو كلمة المرور غير صحيحة.", "Wrong name, email or password.");
     if (code === "over_email_send_rate_limit" || /email rate limit|rate limit exceeded|for security purposes/i.test(message)) {
       return tr("أُرسلت رسائل كثيرة في وقت قصير. انتظر دقيقة ثم أعد المحاولة.", "Too many emails in a short time. Wait a minute and try again.");
     }
@@ -819,7 +845,7 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
   };
   const redirectTo = () => `${window.location.origin}${withBasePath("/", basePath)}`;
   async function resend() {
-    const e = unconfirmed || email.trim().toLowerCase();
+    const e = unconfirmed || signInEmail(email);
     if (!e || wait > 0) return;
     setBusy(true);
     const { error } = await supabase.auth.resend({ type: "signup", email: e, options: { emailRedirectTo: redirectTo() } });
@@ -830,12 +856,14 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
     notify("ok", tr(`أعدنا إرسال رسالة التفعيل إلى ${e}. افتح البريد (وانظر في «الرسائل غير المرغوب فيها» أيضاً).`, `We sent the confirmation email again to ${e}. Check your inbox (and spam).`));
   }
   async function go() {
-    const e = email.trim().toLowerCase();
+    // A staff name (no «@») signs in to the account the shop owner made for it.
+    const e = mode === "in" ? signInEmail(email) : email.trim().toLowerCase();
+    if (mode === "up" && !e.includes("@")) return notify("err", tr("الحساب الجديد يحتاج بريداً إلكترونياً. الموظف ينشئ حسابه صاحب المحل.", "A new account needs an e-mail. Staff accounts are made by the shop owner."));
     if (!e || password.length < 6) return notify("err", tr("اكتب البريد وكلمة مرور من 6 أحرف على الأقل.", "Enter your email and a password of at least 6 characters."));
     setBusy(true);
     const { data, error } = mode === "in"
       ? await supabase.auth.signInWithPassword({ email: e, password }).then((r) => {
-        try { if (!r.error && remember) localStorage.setItem("sama-last-email", e); else if (!remember) localStorage.removeItem("sama-last-email"); } catch { /* storage blocked */ }
+        try { if (!r.error && remember) localStorage.setItem("sama-last-email", accountName(e)); else if (!remember) localStorage.removeItem("sama-last-email"); } catch { /* storage blocked */ }
         return r;
       })
       : await supabase.auth.signUp({ email: e, password, options: { emailRedirectTo: redirectTo() } });
@@ -877,6 +905,7 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
   }
   async function forgot() {
     const e = email.trim().toLowerCase();
+    if (e && !e.includes("@")) return notify("err", tr("حساب الموظف يغيّر كلمة مروره صاحب المحل من «الموظفون».", "The shop owner sets a new password for a staff account, under Staff."));
     if (!e) return notify("err", tr("اكتب بريدك أولاً.", "Enter your email first."));
     const { error } = await supabase.auth.resetPasswordForEmail(e, { redirectTo: redirectTo() });
     if (error) notify("err", authError(error.message, (error as { code?: string }).code)); else notify("ok", tr("إن كان البريد مسجلاً ستصلك رسالة لتغيير كلمة المرور.", "If this email is registered you'll receive a reset link."));
@@ -903,7 +932,7 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
             </button>
             <p className="text-center text-[12.5px] leading-5 text-[var(--p-muted)]">{tr("نقرة واحدة، دون كلمة مرور. أول دخول ينشئ حسابك ويبدأ تجربتك المجانية.", "One tap, no password. The first time creates your account and starts your free trial.")}</p>
             {!withEmail && (
-              <button type="button" onClick={() => setWithEmail(true)} className="w-full text-center text-[13.5px] font-semibold text-[var(--p-royal)]">{tr("الدخول بالبريد وكلمة المرور", "Use e-mail and password")}</button>
+              <button type="button" onClick={() => setWithEmail(true)} className="w-full text-center text-[13.5px] font-semibold text-[var(--p-royal)]">{tr("دخول الموظف، أو بالبريد وكلمة المرور", "Staff sign-in, or e-mail and password")}</button>
             )}
         </>
         {withEmail && (<>
@@ -913,8 +942,8 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
           <button type="button" className="flex-1" aria-pressed={mode === "up"} onClick={() => setMode("up")}>{tr("حساب جديد", "New account")}</button>
         </div>
         <label className="block">
-          <span className="mb-1 block text-[13px] font-semibold text-[var(--p-muted)]">{tr("البريد الإلكتروني", "Email")}</span>
-          <input className="field !min-h-12" type="email" name="email" id="login-email" autoComplete="username email" value={email} onChange={(e) => { setEmail(e.target.value); setUnconfirmed(""); }} placeholder="name@example.com" dir="ltr" />
+          <span className="mb-1 block text-[13px] font-semibold text-[var(--p-muted)]">{mode === "in" ? tr("البريد أو اسم دخول الموظف", "Email or staff name") : tr("البريد الإلكتروني", "Email")}</span>
+          <input className="field !min-h-12" type={mode === "in" ? "text" : "email"} inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} name="email" id="login-email" autoComplete="username email" value={email} onChange={(e) => { setEmail(e.target.value); setUnconfirmed(""); }} placeholder={mode === "in" ? "ahmad" : "name@example.com"} dir="ltr" />
         </label>
         <label className="block">
           <span className="mb-1 block text-[13px] font-semibold text-[var(--p-muted)]">{tr("كلمة المرور", "Password")}</span>
@@ -990,11 +1019,58 @@ function NewPassword({ notify, onDone }: { notify: Notify; onDone: () => void })
   );
 }
 
+/** Shown instead of the app in a dollar shop: one question (the rate), then the shop is in lira. */
+function LiraSwitch({ ctx, pending, online, notify, onDone, onSignOut }: {
+  ctx: ShopContext; pending: number; online: boolean; notify: Notify; onDone: () => void; onSignOut: () => void;
+}) {
+  const tr = useTr();
+  const [rate, setRate] = useState("");
+  const [busy, setBusy] = useState(false);
+  let valid = false;
+  try { valid = !!rate.trim() && !!normalizeRate(rate); } catch { valid = false; }
+  const old = looksLikeOldLira("SYP", rate);
+  async function go() {
+    setBusy(true);
+    try {
+      await switchToLira(supabase, ctx.orgId, rate);
+      notify("ok", tr("صار المحل بالليرة السورية.", "The shop now works in Syrian pounds."));
+      onDone();
+    } catch (e) { notify("err", localizeErrorText(e instanceof Error ? e.message : String(e))); }
+    setBusy(false);
+  }
+  return (
+    <div className="p-card space-y-4 p-6">
+      <h2 className="text-2xl font-bold">{tr("المحل يعمل الآن بالليرة السورية", "The shop now works in Syrian pounds")}</h2>
+      <p className="text-sm leading-6 text-[var(--p-muted)]">
+        {tr(`«${ctx.orgName}» مفتوح بعملة ${ctx.currency}. تتحوّل الأسعار والصندوق والبضاعة والديون إلى الليرة بسعر الصرف الذي تكتبه، وتبقى فواتيرك القديمة كما هي.`,
+          `“${ctx.orgName}” was opened in ${ctx.currency}. Prices, cash, goods and debts move to pounds at the rate you enter; your old invoices stay as they are.`)}
+      </p>
+      {ctx.role !== "owner" ? (
+        <p className="rounded-xl bg-[var(--warn-soft,#FFF4DC)] px-3 py-2 text-sm leading-6 text-[#6b4a00]">{tr("اطلب من صاحب المحل أن يفتح التطبيق مرة ويكتب سعر الصرف.", "Ask the shop owner to open the app once and enter the rate.")}</p>
+      ) : pending > 0 ? (
+        <p className="rounded-xl bg-[var(--warn-soft,#FFF4DC)] px-3 py-2 text-sm leading-6 text-[#6b4a00]">{tr(`على هذا الجهاز ${pending} عملية لم تُسجَّل بعد. أرسلها أو احذفها من الشريط أعلاه، ثم حوّل المحل.`, `${pending} operations on this device are not recorded yet. Send or delete them from the bar above, then move the shop.`)}</p>
+      ) : (
+        <>
+          <label className="block">
+            <span className="mb-1 block text-sm text-[var(--p-muted)]">{tr("كم ليرة جديدة يساوي الدولار اليوم؟", "How many new pounds is one dollar today?")}</span>
+            <input className="field num" dir="ltr" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} placeholder="153" aria-label={tr("سعر الصرف", "Exchange rate")} />
+          </label>
+          {old && <OldLiraNote />}
+          <p className="text-[13px] leading-6 text-[var(--p-muted)]">{tr("إن كان موظفوك يبيعون على هواتف أخرى، فليفتحوا التطبيق مع الإنترنت أولاً حتى تُرسل عملياتهم. بعد التحويل لا تُقبل عملية بالدولار.", "If your staff sell on other phones, have them open the app online first so their operations are sent. After the move no dollar operation is accepted.")}</p>
+          {!online && <p className="text-sm text-[var(--pome)]">{tr("يلزم اتصال بالإنترنت لهذه الخطوة.", "This step needs an internet connection.")}</p>}
+          <button type="button" onClick={() => void go()} disabled={busy || !valid || old || !online} className="btn btn-primary w-full !min-h-12 text-base">{busy ? "…" : tr("حوّل المحل إلى الليرة", "Move the shop to pounds")}</button>
+        </>
+      )}
+      {(ctx.orgs?.length ?? 0) > 1 && <button type="button" onClick={() => { writeStore(ORG_KEY, ""); onDone(); }} className="w-full py-2 text-sm text-[var(--p-muted)]">{tr("محل آخر", "Another shop")}</button>}
+      <button type="button" onClick={onSignOut} className="w-full py-2 text-sm text-[var(--p-muted)]">{tr("تسجيل الخروج", "Sign out")}</button>
+    </div>
+  );
+}
+
 function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
   const tr = useTr();
   const [mode, setMode] = useState<"choose" | "owner" | "staff">("choose");
   const [name, setName] = useState("");
-  const [currency, setCurrency] = useState("USD");
   const [busy, setBusy] = useState(false);
   const [email, setEmail] = useState("");
   useEffect(() => { void supabase.auth.getUser().then(({ data }) => setEmail(data.user?.email ?? "")); }, []);
@@ -1002,7 +1078,7 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
     if (!name.trim()) return notify("err", tr("اكتب اسم المحل.", "Enter the shop name."));
     setBusy(true);
     try {
-      await createShop(supabase, name, currency);
+      await createShop(supabase, name);
       notify("ok", tr("جاهز. ابدأ بأول عملية بيع.", "Ready. Start with your first sale."));
       onDone();
     }
@@ -1020,7 +1096,7 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
       <button onClick={() => setMode("staff")} className="p-card flex w-full items-center gap-4 p-4 text-start">
         <Icon3D name="employees" tile="purple" size={52} />
         <span><span className="block text-lg font-bold">{tr("أنا موظف في محل", "I'm a staff member")}</span>
-          <span className="text-sm text-[var(--p-muted)]">{tr("صاحب المحل يضيفك ببريدك.", "The owner adds you by email.")}</span></span>
+          <span className="text-sm text-[var(--p-muted)]">{tr("صاحب المحل ينشئ لك حساباً أو يضيفك ببريدك.", "The owner makes your account or adds your email.")}</span></span>
       </button>
       <button onClick={() => void signOutClean()} className="w-full py-3 text-sm text-[var(--p-muted)]">{tr("تسجيل الخروج", "Sign out")}</button>
     </div>
@@ -1038,19 +1114,12 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
   );
   return (
     <div className="p-card space-y-4 p-6">
-      <h2 className="text-2xl font-bold">{tr("ثلاثة أسئلة فقط", "Just three questions")}</h2>
+      <h2 className="text-2xl font-bold">{tr("ما اسم محلك؟", "What is your shop called?")}</h2>
       <div>
         <div className="mb-1 text-sm text-[var(--p-muted)]">{tr("اسم المحل", "Shop name")}</div>
         <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("مثلاً: بقالة الأمل", "e.g. Hope Grocery")} />
       </div>
-      <div>
-        <div className="mb-1 text-sm text-[var(--p-muted)]">{tr("العملة التي تبيع بها", "Selling currency")}</div>
-        <div className="grid grid-cols-5 gap-2">
-          {CURRENCIES.map((c) => (
-            <button key={c} onClick={() => setCurrency(c)} aria-pressed={currency === c} className={`btn !px-0 num ${currency === c ? "btn-primary" : "btn-soft"}`}>{c}</button>
-          ))}
-        </div>
-      </div>
+      <p className="text-sm leading-6 text-[var(--p-muted)]">{tr("المحل بالليرة السورية الجديدة، وتظهر قيمة كل مبلغ بالدولار تحته بعد أن تكتب سعر الصرف.", "The shop works in new Syrian pounds; the dollar value of each amount shows under it once you enter the rate.")}</p>
       <button onClick={() => void go()} disabled={busy} className="btn btn-primary w-full !min-h-12 text-base">{busy ? "…" : tr("ابدأ", "Start")}</button>
       <button onClick={() => setMode("choose")} className="w-full py-2 text-sm text-[var(--p-muted)]">{tr("رجوع", "Back")}</button>
     </div>

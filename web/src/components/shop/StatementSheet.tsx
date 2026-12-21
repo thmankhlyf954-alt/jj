@@ -104,7 +104,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
     try {
       await setDebtLink(supabase, ctx, contact.id, linked ? null : "USD");
       notify("ok", linked ? tr("أُلغي ربط الدَّين؛ بقي الرصيد بقيمته بسعر اليوم.", "Unlinked; the balance stays at today's value.")
-        : tr("رُبط الدَّين بالدولار بسعر اليوم.", "The debt is now linked to the dollar at today's rate."));
+        : tr("صار الدَّين يتبع سعر الصرف من اليوم.", "The debt is now linked to the dollar at today's rate."));
       setReload((n) => n + 1);
     } catch (e) { notify("err", e instanceof Error ? e.message : tr("حدث خطأ", "Something went wrong")); }
     setLinkBusy(false);
@@ -205,7 +205,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
                 {linked ? (
                   <>
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="font-semibold" style={{ color: GREEN }}>{tr("دَين مربوط بالدولار", "Dollar-linked debt")}</span>
+                      <span className="font-semibold" style={{ color: GREEN }}>{tr("دَين يتبع سعر الصرف", "Dollar-linked debt")}</span>
                       <FxMoney ctx={ctx} minor={linked.linked} currency="USD" className="text-lg font-bold" />
                     </div>
                     {linked.due !== null && (
@@ -216,11 +216,11 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
                     )}
                   </>
                 ) : (
-                  <p className="text-xs leading-5" style={{ color: MUTED }}>{tr("اربط دَين هذا الزبون بالدولار حتى لا تخسر إن تغيّر سعر الصرف قبل أن يدفع.", "Link this customer's debt to the dollar so you don't lose if the rate changes before they pay.")}</p>
+                  <p className="text-xs leading-5" style={{ color: MUTED }}>{tr("اجعل دَين هذا الزبون يتبع سعر الصرف حتى لا تخسر إن تغيّر سعر الصرف قبل أن يدفع.", "Link this customer's debt to the dollar so you don't lose if the rate changes before they pay.")}</p>
                 )}
                 {mayLink && (
                   <button type="button" className="stmt-noprint btn btn-soft mt-2 w-full !min-h-9 text-sm" disabled={linkBusy} onClick={() => void toggleLink()}>
-                    {linkBusy ? "…" : linked ? tr("إلغاء الربط بالدولار", "Unlink from the dollar") : tr("اربط الدَّين بالدولار", "Link the debt to the dollar")}
+                    {linkBusy ? "…" : linked ? tr("أوقف تتبّع سعر الصرف", "Unlink from the dollar") : tr("اجعل الدَّين يتبع سعر الصرف", "Link the debt to the dollar")}
                   </button>
                 )}
               </div>
@@ -386,7 +386,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
           </div>
 
           {/* Actions: the statement goes to the customer as a picture first, text stays as a fallback. */}
-          <button type="button" disabled={imgBusy} className="btn mb-2 w-full !min-h-14 !bg-[#25D366] text-base font-bold !text-white" onClick={() => void sendImage()}>
+          <button type="button" disabled={imgBusy} className="btn mb-2 w-full !min-h-14 !bg-[#0F8A4B] text-base font-bold !text-white" onClick={() => void sendImage()}>
             <ImageIcon className="h-5 w-5" />{imgBusy ? tr("جارِ تجهيز الصورة…", "Preparing the picture…") : tr("إرسال الكشف كصورة (واتساب)", "Send as a picture (WhatsApp)")}
           </button>
           <div className={`grid gap-2 ${["grid-cols-1", "grid-cols-2", "grid-cols-3"][(isNative() ? 0 : 1) + (phone ? 1 : 0)]}`}>

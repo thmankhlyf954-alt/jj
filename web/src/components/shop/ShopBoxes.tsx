@@ -10,7 +10,7 @@ import { ChevronDown, HandCoins, Landmark, Package, PiggyBank, RefreshCw, Wallet
 import { supabase } from "@/lib/supabase";
 import type { ShopContext } from "@/lib/shop";
 import { collectedPercent, netProfit, parseShopBoxes, type ShopBoxes } from "@/lib/shop-boxes";
-import { Money, otherOf, useDual } from "@/components/premium/fx";
+import { Money, otherOf, symbolOf, useDual } from "@/components/premium/fx";
 import { formatMinor } from "@/lib/money";
 import { decimalsOf } from "@/lib/fx";
 import { useTr } from "@/components/premium/i18n";
@@ -76,13 +76,12 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
   const stale = !fresh && boxes !== null;
   const [open, setOpen] = useState(false);
 
-  // One square tile per box: icon and name at the top, the amount, and its value in the other
-  // currency (the dollar) under it. Tapping opens its screen.
+  // One small tile per box: icon and name, the amount, and its dollar value under it. Tapping opens its screen.
   const tile = (key: string, label: React.ReactNode, icon: React.ReactNode, v: bigint, cur: string, bg: string, onClick: () => void, foot?: React.ReactNode, span: 1 | 2 | 3 = 1) => (
     <button type="button" onClick={onClick} data-box={key} key={key}
-      className={`relative flex min-w-0 flex-col justify-between gap-1 rounded-2xl p-2.5 text-start text-white shadow-md ${span === 3 ? "col-span-3" : span === 2 ? "col-span-2" : "aspect-square"}`} style={{ background: bg }}>
-      <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-bold text-white/95">
-        <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-white/20">{icon}</span>
+      className={`relative flex min-w-0 flex-col justify-between gap-0.5 rounded-xl px-2 py-1.5 text-start text-white shadow-sm ${span === 3 ? "col-span-3" : span === 2 ? "col-span-2" : ""}`} style={{ background: bg }}>
+      <div className="flex min-w-0 items-center gap-1 text-[10.5px] font-bold text-white/95">
+        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-white/20">{icon}</span>
         <span className="min-w-0 leading-tight">{label}</span>
       </div>
       <div className="min-w-0">
@@ -114,21 +113,24 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
                 : failed === "bad" ? tr("أرقام الصناديق لا تتطابق، فلم تُعرض. افتح «فحص البيانات» من الإعدادات.", "The box figures do not add up, so they are not shown. Open the data check in settings.")
                 : tr("تعذر تحميل الصناديق. اضغط زر التحديث.", "Could not load the boxes. Tap refresh.")}
             </p>
-          : <div className="grid grid-cols-3 gap-2" aria-hidden>{[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="aspect-square animate-pulse rounded-3xl bg-[var(--p-surface-2,#F1F5F9)]" />)}</div>
+          : <div className="grid grid-cols-3 gap-1.5" aria-hidden>{[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="h-[62px] animate-pulse rounded-xl bg-[var(--p-surface-2,#F1F5F9)]" />)}</div>
       ) : (
         <>
-          <div className="grid min-w-0 grid-cols-3 gap-2">
+          <div className="grid min-w-0 grid-cols-3 gap-1.5">
             {tile("cash", boxes.cash < 0n ? tr("الصندوق (بالسالب)", "Cash (below zero)") : tr("الصندوق", "Cash"), <Wallet className="h-3.5 w-3.5" />, boxes.cash, boxes.currency,
               boxes.cash < 0n ? "linear-gradient(135deg,#E0245E,#B91C47)" : "linear-gradient(135deg,#10B981,#047857)", () => go("cash"))}
             {boxes.otherCash.map((o) => tile(`cash-${o.currency}`, tr(`صندوق ${o.currency}`, `${o.currency} box`), <Wallet className="h-3.5 w-3.5" />, o.minor, o.currency,
               o.minor < 0n ? "linear-gradient(135deg,#E0245E,#B91C47)" : "linear-gradient(135deg,#14B8A6,#0F766E)", () => go("cash")))}
             {tile("stock", tr("البضاعة", "Goods"), <Package className="h-3.5 w-3.5" />, boxes.stock, boxes.currency, "linear-gradient(135deg,#3B82F6,#1D4ED8)", () => go("stock"))}
-            {tile("collected", boxes.profit < 0n ? tr("الخسارة", "Loss") : <>{tr("ربح محصّل", "Profit collected")} <span className="num" dir="ltr">{pct}%</span></>, <PiggyBank className="h-3.5 w-3.5" />, boxes.collected, boxes.currency,
+            {tile("collected", boxes.profit < 0n ? tr("الخسارة", "Loss") : tr("ربح محصّل", "Collected"), <PiggyBank className="h-3.5 w-3.5" />, boxes.collected, boxes.currency,
               boxes.profit < 0n ? "linear-gradient(135deg,#E0245E,#9F1239)" : "linear-gradient(135deg,#F59E0B,#B45309)", () => go("reports"),
-              <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/25" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
-                aria-label={tr("نسبة الربح المحصّل", "Share of profit collected")}>
-                {/* Inline colour: the app's dark mode remaps the white utility classes. */}
-                <div className="h-full rounded-full" style={{ width: `${pct}%`, background: "#FFFFFF" }} />
+              <div className="mt-0.5 flex items-center gap-1">
+                <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-white/25" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
+                  aria-label={tr("نسبة الربح المحصّل", "Share of profit collected")}>
+                  {/* Inline colour: the app's dark mode remaps the white utility classes. */}
+                  <div className="h-full rounded-full" style={{ width: `${pct}%`, background: "#FFFFFF" }} />
+                </div>
+                <span className="num text-[9px] font-bold leading-none" dir="ltr">{pct}%</span>
               </div>)}
             {tile("pending", tr("ربح في الديون", "Profit in debts"), <HandCoins className="h-3.5 w-3.5" />, boxes.pending, boxes.currency, "linear-gradient(135deg,#FB923C,#C2410C)", () => go("debts"))}
             {/* العام: what the shop is worth; tap for what it is made of. Wider when it would stand alone. */}
@@ -178,7 +180,7 @@ function TileAmount({ ctx, minor, currency }: { ctx: ShopContext; minor: bigint;
   const text = (neg ? "−" : "") + formatMinor(abs, own ? ctx.decimals : decimalsOf(cur, dual.decimals));
   const o = otherOf(ctx, dual, abs, cur);
   const oText = o ? (neg ? "−" : "") + formatMinor(o.minor, o.decimals) : "";
-  const big = text.length <= 7 ? "text-[17px]" : text.length <= 10 ? "text-[15px]" : text.length <= 13 ? "text-[12.5px]" : "text-[11px]";
+  const big = text.length <= 7 ? "text-[15px]" : text.length <= 10 ? "text-[13.5px]" : text.length <= 13 ? "text-[12px]" : "text-[11px]";
   const small = oText.length <= 10 ? "text-[10.5px]" : oText.length <= 13 ? "text-[9.5px]" : "text-[8.5px]";
   return (
     <div className="min-w-0 leading-tight">
@@ -188,7 +190,7 @@ function TileAmount({ ctx, minor, currency }: { ctx: ShopContext; minor: bigint;
       </div>
       {o && (
         <div className={`mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1 font-bold text-white/85 ${small}`} dir="ltr">
-          <span className="num">≈ <Breakable text={oText} /></span><span>{o.currency}</span>
+          <span className="num">≈ <Breakable text={oText} /></span><span>{symbolOf(o.currency)}</span>
         </div>
       )}
     </div>

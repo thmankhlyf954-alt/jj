@@ -21,11 +21,6 @@ const GREEN = "var(--p-green, #18B879)";
 const GOLD_TEXT = "#9a6b0b";
 const STEP = 1000n;
 
-/** Sales returns: up to the cashier. Purchase returns (money back from a supplier): owner, admin, accountant. */
-export function canReturn(ctx: ShopContext, kind: "sales" | "purchase" = "sales"): boolean {
-  return (kind === "purchase" ? ["owner", "admin", "accountant"] : ["owner", "admin", "accountant", "cashier"]).includes(ctx.role);
-}
-
 function QtyField({ value, max, onChange, label }: { value: bigint; max: bigint; onChange: (v: bigint) => void; label: string }) {
   const tr = useTr();
   const [text, setText] = useState(value ? qtyText(value) : "");

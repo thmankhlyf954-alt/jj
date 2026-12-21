@@ -7,7 +7,7 @@ import { formatMinor } from "@/lib/money";
 import { formatRate } from "@/lib/fx";
 import { loadCashBook, type ShopContext } from "@/lib/shop";
 import { needsTodayRate, todayOf, type CashBook as Book, type CashDay } from "@/lib/cash-book";
-import { otherOf, useDual, useFx } from "@/components/premium/fx";
+import { otherOf, symbolOf, useDual, useFx } from "@/components/premium/fx";
 import type { ReactNode } from "react";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { dateText } from "./ShopBits";
@@ -72,7 +72,7 @@ export function CashBook({ ctx, onRate, onTill = null, reloadKey = 0, queued = n
     // A dollar shop's "dollar value" is the amount itself: it shows the lira value instead.
     if (savedUsd !== null && savedUsd !== undefined && (book?.currency ?? ctx.currency) !== "USD") return `$${formatMinor(savedUsd < 0n ? -savedUsd : savedUsd, 2)}`;
     const o = otherOf(ctx, dual, v < 0n ? -v : v);
-    return o ? `${formatMinor(o.minor, o.decimals)} ${o.currency}` : null;
+    return o ? `${formatMinor(o.minor, o.decimals)} ${symbolOf(o.currency)}` : null;
   };
   /** The small box under a figure with its value in the other currency. */
   const box = (text: string | null, neg = false): ReactNode => text === null ? null : (

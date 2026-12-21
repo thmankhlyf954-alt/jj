@@ -13,12 +13,12 @@
   --p-surface: #FFFFFF;
   --p-surface-2: #F7F9FD;
   --p-text: #0F1B33;
-  --p-muted: #6B7A90;
+  --p-muted: #5A687D;
   --p-line: #E4EAF3;
   --p-grid: #E6ECF5;
-  --p-green: #18B879;
+  --p-green: #0B8053;
   --p-green-soft: #E3F7EF;
-  --p-red: #E84B59;
+  --p-red: #D03546;
   --p-red-soft: #FDE8EA;
   --p-gold: #E8AD36;
   --p-gold-soft: #FCF3DF;
@@ -283,7 +283,7 @@ html[data-theme="dark"] .premium .p-seg button[aria-pressed="true"], html[data-t
   border: 4px solid var(--p-bg); transition: transform 0.15s ease;
 }
 .premium .p-fab:active { transform: scale(0.94); }
-.premium .p-fab-label { font-size: 11.5px; font-weight: 700; color: var(--p-royal); margin-top: 3px; text-align: center; }
+.premium .p-fab-label { font-size: 11.5px; font-weight: 700; color: var(--p-royal); padding: 4px 6px; margin-top: 3px; text-align: center; }
 
 /* Sheets */
 .premium .p-sheet-backdrop { background: rgba(10, 18, 36, 0.5); backdrop-filter: blur(2px); }
@@ -381,3 +381,10 @@ html[data-theme="dark"] .premium select.field option { background: var(--p-surfa
 @keyframes sama-toast-in { from { opacity: 0; transform: translateY(-14px) scale(0.98); } to { opacity: 1; transform: none; } }
 .sama-toast { animation: sama-toast-in 0.22s ease-out; }
 @media (prefers-reduced-motion: reduce) { .sama-toast { animation: none; } }
+
+/* Small royal text on the dark bar needs a lighter blue to stay readable. */
+html[data-theme="dark"] .premium .p-fab-label, .premium[data-theme="dark"] .p-fab-label { color: #6FA8FF; }
+/* Gold is a decoration colour; as text on a light card it needs a darker shade. */
+html:not([data-theme="dark"]) .premium [class*="text-[var(--p-gold"] { color: #8A5A00; }
+/* White digits on the counter dot, light and dark. */
+.premium .p-badge { background: #C62A3B; color: #fff; }

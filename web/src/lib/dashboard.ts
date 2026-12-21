@@ -265,8 +265,8 @@ export async function loadDashboard(sb: SupabaseClient, ctx: ShopContext, period
   const range = periodRange(period, lang);
   const [invoices, summary, summaryPrev, dash, balances] = await Promise.all([
     loadSeries(sb, ctx, range),
-    sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: range.from, p_to: range.to }),
-    sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: range.prevFrom, p_to: range.prevTo }),
+    sharedRead(`fin:${ctx.orgId}:${range.from}:${range.to}`, () => sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: range.from, p_to: range.to })),
+    sharedRead(`fin:${ctx.orgId}:${range.prevFrom}:${range.prevTo}`, () => sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: range.prevFrom, p_to: range.prevTo })),
     sharedRead(`exec:${ctx.orgId}`, () => sb.rpc("get_executive_dashboard", { p_org: ctx.orgId, p_stagnant_days: 30 })),
     sharedRead(`balances:${ctx.orgId}:${ctx.currency}`, () => listBalances(sb, ctx)),
   ]);

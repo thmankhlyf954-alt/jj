@@ -1,5 +1,6 @@
 // Data layer for the simple shop interface. The shop owner never sees accounts or journal entries:
 // every action below calls an existing, tested database function that writes the accounting itself.
+import { normalizeRate } from "./fx.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { computeInvoice, roundDiv } from "./invoice.ts";
 import type { Receipt } from "./share.ts";
@@ -46,7 +47,7 @@ export type ShopContext = {
 export type ShopProduct = {
   id: string; sku: string; name: string; price_minor: string; cost_minor: string; track_stock: boolean; currency: string;
   category: string | null; unit: string; min_qty_milli: string | null;
-  /** Dollar-listed item (0057): price_minor follows list_price_minor × today's rate on the server. */
+  /** Set when the price follows the exchange rate (0057, 0086): the server moves price_minor with each new rate. */
   list_currency?: string | null; list_price_minor?: string | null;
   /** Pieces in one carton (0060); stock, cost and prices stay per piece. */
   pack_size?: number | null;
@@ -180,7 +181,7 @@ export async function loadContext(
   const owner0 = rows.length > 1 ? (await sb.rpc("is_platform_owner")).data === true : false;
   if (!m) return { userId: user.id, email: user.email ?? "", orgId: "", orgName: "", role: "", currency: "", decimals: 2, branchId: "", cashboxId: null, planCode: "", periodEnd: null, isPlatformOwner: owner0, orgs, needsOrgChoice: rows.length > 1 };
   const org = (Array.isArray(m.organizations) ? m.organizations[0] : m.organizations) as { name: string; base_currency: string; default_currency: string | null } | null;
-  const currency = org?.default_currency || org?.base_currency || "USD";
+  const currency = org?.default_currency || org?.base_currency || SHOP_CURRENCY;
   const [{ data: cur }, { data: branches }, { data: boxes }, { data: sub }, { data: owner }] = await Promise.all([
     sb.from("currencies").select("decimals").eq("code", currency).maybeSingle(),
     sb.from("branches").select("id, name").eq("org_id", m.org_id).order("name"),
@@ -206,9 +207,18 @@ export async function loadContext(
   };
 }
 
-export async function createShop(sb: SupabaseClient, name: string, currency: string): Promise<void> {
-  const { error } = await sb.rpc("create_organization", { p_name: name.trim(), p_base_currency: currency });
+/** The currency every shop works in. The dollar is only the value of an amount, shown under it. */
+export const SHOP_CURRENCY = "SYP";
+
+export async function createShop(sb: SupabaseClient, name: string): Promise<void> {
+  const { error } = await sb.rpc("create_organization", { p_name: name.trim(), p_base_currency: SHOP_CURRENCY });
   if (error) fail("تعذر إنشاء المحل", error.message);
+}
+
+/** Moves a dollar shop to the lira (0086): prices, cash and goods at this rate; old invoices stay as they are. */
+export async function switchToLira(sb: SupabaseClient, orgId: string, rate: string): Promise<void> {
+  const { error } = await sb.rpc("switch_shop_to_lira", { p_org: orgId, p_rate: normalizeRate(rate) });
+  if (error) fail("لم يتحوّل المحل", error.message);
 }
 
 const PRODUCT_COLS = "id, sku, name, price_minor, cost_minor, track_stock, currency, category, unit, min_qty_milli";
@@ -989,7 +999,7 @@ export async function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<T
     sharedRead(`balances:${ctx.orgId}:${ctx.currency}`, () => listBalances(sb, ctx)),
     sb.from("v_stock_on_hand").select("product_id, qty_milli").eq("org_id", ctx.orgId),
     sb.from("v_products_safe").select("id, name, track_stock").eq("org_id", ctx.orgId).eq("is_active", true),
-    sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: day, p_to: day }),
+    sharedRead(`fin:${ctx.orgId}:${day}:${day}`, () => sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: day, p_to: day })),
     // A dollar-linked customer owes today's value of the dollar balance, as on the debts screen.
     listLinkedDebts(sb, ctx).catch(() => new Map<string, LinkedDebt>()),
   ]);
@@ -1286,16 +1296,43 @@ export async function redeemCode(sb: SupabaseClient, ctx: ShopContext, code: str
   return data as string;
 }
 
-export type StaffMember = { userId: string; email: string; role: string; isMe: boolean };
+export type StaffMember = { userId: string; email: string; role: string; isMe: boolean; /** Set for an account this shop created (0087). */ name?: string };
+export type StaffRole = "cashier" | "accountant" | "admin";
 
 export async function listStaff(sb: SupabaseClient, ctx: ShopContext): Promise<StaffMember[]> {
   const { data, error } = await sb.rpc("list_members", { p_org: ctx.orgId });
   if (error) fail("تعذر تحميل الموظفين", error.message);
+  // Names of the accounts the shop made; an older database has no such table and the list still shows.
+  const made = await sb.from("staff_accounts").select("user_id, display_name").eq("org_id", ctx.orgId);
+  const names = new Map(((made.error ? [] : made.data ?? []) as Array<{ user_id: string; display_name: string }>).map((r) => [r.user_id, r.display_name]));
   return ((data ?? []) as Array<{ user_id: string; email: string; role: string; is_me: boolean }>)
-    .map((r) => ({ userId: r.user_id, email: r.email, role: r.role, isMe: r.is_me }));
+    .map((r) => ({ userId: r.user_id, email: r.email, role: r.role, isMe: r.is_me, name: names.get(r.user_id) }));
 }
 
-export async function addStaff(sb: SupabaseClient, ctx: ShopContext, email: string, role: "cashier" | "accountant" | "admin"): Promise<void> {
+/** Calls the staff-accounts server function; its refusal comes back as a readable error. */
+async function staffCall(sb: SupabaseClient, body: Record<string, unknown>, lead: string): Promise<void> {
+  const { error } = await sb.functions.invoke("staff-accounts", { body });
+  if (!error) return;
+  const res = (error as { context?: unknown }).context;
+  let message = error.message;
+  if (res instanceof Response) {
+    const said = await res.json().catch(() => null) as { error?: unknown } | null;
+    if (typeof said?.error === "string") message = said.error;
+    else if (res.status === 404) message = "staff accounts are not available yet";
+  }
+  fail(lead, message);
+}
+
+export async function createStaffAccount(sb: SupabaseClient, ctx: ShopContext, p: { login: string; name: string; password: string; role: StaffRole }): Promise<void> {
+  await staffCall(sb, { action: "create", org_id: ctx.orgId, login: p.login.trim().toLowerCase(), name: p.name.trim(), password: p.password, role: p.role }, "لم يُنشأ حساب الموظف");
+}
+
+/** A new password for an account the shop made; the phone signed in with the old one is signed out. */
+export async function resetStaffPassword(sb: SupabaseClient, ctx: ShopContext, userId: string, password: string): Promise<void> {
+  await staffCall(sb, { action: "reset", org_id: ctx.orgId, user_id: userId, password }, "لم تتغيّر كلمة المرور");
+}
+
+export async function addStaff(sb: SupabaseClient, ctx: ShopContext, email: string, role: StaffRole): Promise<void> {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) fail("اكتب بريد الموظف كاملاً");
   const { error } = await sb.rpc("add_member_by_email", { p_org: ctx.orgId, p_email: email.trim(), p_role: role });
   if (error) fail("لم يُضَف الموظف", error.message);
@@ -1406,8 +1443,8 @@ export function categoriesOf(items: Array<{ category: string | null }>): string[
 export type ProductInput = {
   id: string | null; name: string; sku: string; category: string; unit: string;
   priceMinor: bigint; costMinor: bigint; trackStock: boolean; minQtyMilli: bigint | null;
-  /** Dollar list price in cents: a value pins the item to the dollar, null unpins it, undefined leaves it. */
-  listUsdMinor?: bigint | null;
+  /** Whether the price moves with the exchange rate; undefined leaves it as it is. */
+  followsRate?: boolean;
   /** Pieces per carton: a number sets it, null clears it, undefined leaves it. */
   packSize?: number | null;
 };
@@ -1420,13 +1457,9 @@ export async function saveProduct(sb: SupabaseClient, ctx: ShopContext, p: Produ
     p_track_stock: p.trackStock, p_min_qty_milli: p.minQtyMilli === null ? null : p.minQtyMilli.toString(),
   });
   if (error || typeof data !== "string") fail("لم يُحفظ الصنف", error?.message);
-  if (p.listUsdMinor !== undefined) {
-    if (p.listUsdMinor !== null && p.listUsdMinor < 0n) fail("سعر الدولار لا يكون سالباً");
-    const r = await sb.rpc("set_product_list_price", {
-      p_org: ctx.orgId, p_product: data, p_currency: p.listUsdMinor === null ? null : "USD",
-      p_price_minor: p.listUsdMinor === null ? null : p.listUsdMinor.toString(),
-    });
-    if (r.error) fail("حُفظ الصنف لكن لم يُثبَّت سعره بالدولار", r.error.message);
+  if (p.followsRate !== undefined) {
+    const r = await sb.rpc("set_price_follows_rate", { p_org: ctx.orgId, p_product: data, p_on: p.followsRate });
+    if (r.error) fail("حُفظ الصنف لكن لم يُحفظ ربط سعره بسعر الصرف", r.error.message);
   }
   if (p.packSize !== undefined) {
     const r = await sb.rpc("set_product_pack", { p_org: ctx.orgId, p_product: data, p_pack: p.packSize === null ? null : String(p.packSize) });
@@ -1448,12 +1481,11 @@ export async function setListPriceStep(sb: SupabaseClient, ctx: ShopContext, ste
   return Number((data as { repriced?: number } | null)?.repriced ?? 0);
 }
 
-/** One tap: every item priced in the shop currency gets a dollar price at today's rate. */
-export async function listAllPricesInUsd(sb: SupabaseClient, ctx: ShopContext): Promise<{ listed: number; skipped: number }> {
-  const { data, error } = await sb.rpc("list_all_prices_in", { p_org: ctx.orgId, p_currency: "USD" });
-  if (error) fail("لم تُحوَّل الأسعار", error.message);
-  const r = (data ?? {}) as { listed?: number; skipped?: number };
-  return { listed: Number(r.listed ?? 0), skipped: Number(r.skipped ?? 0) };
+/** One tap: every price follows the exchange rate from now on; no price changes at that moment. */
+export async function followRateForAll(sb: SupabaseClient, ctx: ShopContext): Promise<number> {
+  const { data, error } = await sb.rpc("follow_rate_for_all", { p_org: ctx.orgId });
+  if (error) fail("لم يُحفظ ربط الأسعار بسعر الصرف", error.message);
+  return Number((data as { items?: number } | null)?.items ?? 0);
 }
 
 /** Stock that was already on the shelf: added at its buying price, without counting as profit. */

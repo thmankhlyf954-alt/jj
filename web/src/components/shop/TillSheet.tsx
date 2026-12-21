@@ -19,10 +19,6 @@ const LINE = "var(--p-line, var(--line))";
 const GREEN = "var(--p-green, #18B879)";
 const RED = "var(--p-red, #E84B59)";
 
-export function canCloseTill(ctx: ShopContext): boolean {
-  return !!ctx.cashboxId && ["owner", "admin", "accountant", "cashier"].includes(ctx.role);
-}
-
 export function TillSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; notify: Notify; onClose: () => void; onDone: () => void }) {
   const tr = useTr();
   const lang = useLang();

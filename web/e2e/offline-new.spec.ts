@@ -93,7 +93,7 @@ test("offline: a customer added offline appears at once and can buy on credit", 
 test("refused operations: one tap sends them all again, or deletes them all", async ({ page }) => {
   const calls = await mockBackend(page);
   const failed = (id: string, now: number) => ({
-    op: "trade", kind: "sales", key: `offline-sale-${id}`, orgId: ORG, branchId: "b1", currency: "USD", date: "2026-12-08", createdAt: now,
+    op: "trade", kind: "sales", key: `offline-sale-${id}`, orgId: ORG, branchId: "b1", currency: "SYP", date: "2026-12-08", createdAt: now,
     status: "failed", error: "الكمية المتوفرة في المخزون لا تكفي.", attempts: 1, contactId: null, cashboxId: "cb1",
     lines: [{ product_id: "p1", qty_milli: "1000", unit_minor: "75", name: "مياه" }], paidMinor: "75", totalMinor: "75",
   });
@@ -133,7 +133,7 @@ test("waiting operations show in the home figures, the cash box and the history,
   const d = new Date();
   const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const waiting = {
-    op: "trade", kind: "sales", key: "offline-sale-w1", orgId: ORG, branchId: "b1", currency: "USD", date: day, createdAt: Date.now(),
+    op: "trade", kind: "sales", key: "offline-sale-w1", orgId: ORG, branchId: "b1", currency: "SYP", date: day, createdAt: Date.now(),
     status: "pending", attempts: 0, contactId: null, cashboxId: "cb1",
     lines: [{ product_id: "p1", qty_milli: "1000", unit_minor: "75", name: "مياه معدنية" }], paidMinor: "75", totalMinor: "75",
   };

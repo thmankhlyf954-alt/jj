@@ -62,7 +62,7 @@ const FEATURES: Array<[string, string]> = [
   ["بيع غير محدود بالكاميرا والباركود", "Unlimited sales with camera and barcode"],
   ["البيع دون إنترنت والمزامنة تلقائياً", "Offline selling with automatic sync"],
   ["المخزون والمشتريات والديون والتقارير", "Stock, purchases, debts and reports"],
-  ["البيع بعملتين ونسخ احتياطي آمن", "Two currencies and secure backups"],
+  ["قيمة كل مبلغ بالدولار ونسخ احتياطي آمن", "The dollar value of every amount and secure backups"],
 ];
 
 /* ---------------- شاشة الاشتراك للمحل ---------------- */
@@ -70,6 +70,8 @@ export function SubscriptionSheet({ ctx, notify, onClose, onChanged }: { ctx: Sh
   const tr = useTr();
   const lang = useLang();
   const [offer, setOffer] = useState<Offer | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [pick, setPick] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -81,12 +83,12 @@ export function SubscriptionSheet({ ctx, notify, onClose, onChanged }: { ctx: Sh
     let live = true;
     fetchOffer(supabase).then((o) => {
       if (!live) return;
-      setOffer(o);
+      setOffer(o); setFailed(false);
       setPick(bestValue(o.packages) ?? o.packages[0]?.code ?? null);
-    }).catch((e) => { if (live) notify("err", errText(e, tr)); });
+    }).catch((e) => { if (live) { setFailed(true); notify("err", errText(e, tr)); } });
     if (manager) void fetchPayments(supabase, ctx.orgId).then((h) => { if (live) setHistory(h); });
     return () => { live = false; };
-  }, [ctx.orgId, manager, notify, tr]);
+  }, [ctx.orgId, manager, notify, tr, attempt]);
 
   const chosen = offer?.packages.find((p) => p.code === pick) ?? null;
   const wa = chosen && offer ? whatsappLink(offer.whatsapp, tr(
@@ -115,7 +117,9 @@ export function SubscriptionSheet({ ctx, notify, onClose, onChanged }: { ctx: Sh
       </div>
 
       <div className="mb-2 flex items-center gap-2 font-bold"><Sparkles className="h-4 w-4 text-[var(--p-gold,#C9A227)]" />{tr("اختر باقتك", "Choose your plan")}</div>
-      {!offer && <div className="tile p-4 text-sm text-[var(--p-muted)]">{tr("جارِ تحميل الباقات…", "Loading plans…")}</div>}
+      {!offer && <div className="tile p-4 text-sm text-[var(--p-muted)]">{failed
+        ? <span className="flex items-center justify-between gap-2">{tr("تعذر تحميل الباقات.", "Could not load the plans.")}<button type="button" className="btn btn-soft" onClick={() => { setFailed(false); setAttempt((n) => n + 1); }}>{tr("أعد المحاولة", "Try again")}</button></span>
+        : tr("جارِ تحميل الباقات…", "Loading plans…")}</div>}
       {offer && !offer.packages.length && <div className="tile p-4 text-sm text-[var(--p-muted)]">{tr("لا توجد باقات معروضة حالياً.", "No plans are offered right now.")}</div>}
       <div className="space-y-4 pt-2">
         {offer?.packages.map((p) => <PackageCard key={p.code} p={p} all={offer.packages} selected={pick === p.code} onSelect={() => setPick(p.code)} />)}
@@ -130,7 +134,7 @@ export function SubscriptionSheet({ ctx, notify, onClose, onChanged }: { ctx: Sh
       {chosen && (
         <div className="mt-4 space-y-2">
           {wa ? (
-            <button type="button" onClick={() => openExternal(wa)} className="btn w-full !min-h-14 !bg-[#25D366] text-base font-bold !text-white">
+            <button type="button" onClick={() => openExternal(wa)} className="btn w-full !min-h-14 !bg-[#0F8A4B] text-base font-bold !text-white">
               <MessageCircle className="h-5 w-5" />{tr(`اشترك في ${chosen.nameAr} · ${money(chosen.priceMinor, chosen.currency)}`, `Subscribe to ${chosen.nameEn} · ${money(chosen.priceMinor, chosen.currency)}`)}
             </button>
           ) : (
@@ -346,7 +350,7 @@ function OwnerPackages({ packages, plans, support, trialDays, notify, onSaved }:
       </div>
 
       <div className="tile space-y-2 p-4">
-        <div className="flex items-center gap-2 font-bold"><MessageCircle className="h-4 w-4 text-[#25D366]" />{tr("رقم واتساب للاشتراك", "WhatsApp for subscriptions")}</div>
+        <div className="flex items-center gap-2 font-bold"><MessageCircle className="h-4 w-4 text-[#0F8A4B]" />{tr("رقم واتساب للاشتراك", "WhatsApp for subscriptions")}</div>
         <p className="text-[12px] leading-5 text-[var(--p-muted)]">{tr("يضغط صاحب المحل «اشترك» فتفتح محادثة واتساب معك وفيها الباقة واسم المحل.", "Tapping «Subscribe» opens a WhatsApp chat with you, with the plan and shop name filled in.")}</p>
         <input className="field num" dir="ltr" inputMode="tel" placeholder="+963 9xx xxx xxx" value={wa} onChange={(e) => setWa(e.target.value)} aria-label={tr("رقم واتساب", "WhatsApp number")} />
         <input className="field" placeholder={tr("ملاحظة تظهر تحت الزر (طرق الدفع مثلاً)", "Note under the button (payment methods)")} value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
