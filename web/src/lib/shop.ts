@@ -66,12 +66,6 @@ export function todayISO(now = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-/** @deprecated Use the keyed() helper: a fresh key per call cannot protect a retry. */
-export function newKey(prefix: string): string {
-  const rand = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  return `${prefix}-${rand}`;
-}
-
 export function cartTotal(lines: CartLine[]): bigint {
   const valid = lines.filter((l) => l.qtyMilli > 0n);
   if (!valid.length) return 0n;
@@ -762,9 +756,6 @@ export async function sendOffline(sb: SupabaseClient, s: OutboxItem, ids: Map<st
   }
 }
 
-/** Kept for existing callers. */
-export const sendOfflineSale = sendOffline;
-
 let syncing: Promise<{ sent: number; failed: number; pending: number }> | null = null;
 
 /** Sends everything queued on this device for this user; safe to call often (one run at a time). */
@@ -1313,17 +1304,6 @@ export async function addStaff(sb: SupabaseClient, ctx: ShopContext, email: stri
 export async function removeStaff(sb: SupabaseClient, ctx: ShopContext, userId: string): Promise<void> {
   const { error } = await sb.rpc("remove_member", { p_org: ctx.orgId, p_user: userId });
   if (error) fail("لم يُحذف الموظف", error.message);
-}
-
-/** Platform owner only: issues activation codes to hand to agents. */
-export async function issueCodes(sb: SupabaseClient, plan: "shop" | "mall", months: number, count: number): Promise<string[]> {
-  const out: string[] = [];
-  for (let i = 0; i < count; i++) {
-    const { data, error } = await sb.rpc("owner_issue_code", { p_plan: plan, p_months: months });
-    if (error || typeof data !== "string") fail("تعذر إصدار الكود", error?.message);
-    out.push(data);
-  }
-  return out;
 }
 
 /** «A1B2-C3D4-E5F6-A7B8»: easier to read aloud and type. */

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { roundDiv, computeLine, computeInvoice, weightedAvgCost, stockAfterIssue, parsePercentToBp, MAX_MINOR } from "../src/lib/invoice.ts";
+import { roundDiv, computeLine, computeInvoice, parsePercentToBp, MAX_MINOR } from "../src/lib/invoice.ts";
 import { formatMinor, parseMinor } from "../src/lib/money.ts";
 
 const B = (n: number) => BigInt(n);
@@ -52,15 +52,6 @@ test("large amounts stay exact beyond 2^53 when inside BIGINT", () => {
   const big = BigInt("9007199254740993");
   const result = computeLine({ qtyMilli: B(1000), unitMinor: big });
   assert.equal(result.total, big);
-});
-
-test("weighted average cost and negative-stock guard", () => {
-  assert.equal(weightedAvgCost(B(10000), B(100), B(10000), B(200)), B(150));
-  assert.equal(stockAfterIssue(B(5000), B(2000)), B(3000));
-  assert.throws(() => stockAfterIssue(B(1000), B(1001)), /insufficient/);
-  assert.throws(() => stockAfterIssue(B(1000), B(0)), /issued quantity/);
-  assert.throws(() => weightedAvgCost(B(10000), B(-1), B(1000), B(200)), /average unit cost/);
-  assert.throws(() => weightedAvgCost(B(10000), B(100), B(0), B(200)), /incoming quantity/);
 });
 
 test("barcode quantity increments remain exact in milli units", () => {

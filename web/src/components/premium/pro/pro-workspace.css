@@ -284,113 +284,15 @@ html[data-theme="dark"] .p-pro {
 }
 
 /* ------------------------------------------------------------------ */
-/* 9. Legacy custom classes (dashboard hero, KPI cards, quick actions)  */
-/*    restyled to the Premium look (same feel as .p-welcome / .p-kpi).  */
-/* ------------------------------------------------------------------ */
-.p-pro .sama-royal-hero {
-  position: relative;
-  overflow: hidden;
-  color: #fff;
-  border-radius: 22px;
-  background: radial-gradient(120% 140% at 0% 0%, #3E9BFF 0%, transparent 55%), linear-gradient(135deg, #1D74EA, #1462D3 55%, #0F4DB0);
-  box-shadow: 0 18px 36px -18px rgba(23, 105, 224, 0.75);
-}
-.p-pro .sama-royal-hero > * { position: relative; }
-.p-pro .sama-royal-hero :is(.text-white, h1, h2, h3, p, span, strong) { color: inherit; }
-.p-pro .sama-hero-btn,
-.p-pro .sama-hero-subbox {
-  background: rgba(255, 255, 255, 0.14);
-  color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  transition: background-color 0.16s ease;
-}
-.p-pro .sama-hero-subbox { border-radius: 14px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-.p-pro :is(.sama-hero-btn, .sama-hero-subbox):hover { background: rgba(255, 255, 255, 0.22); }
-
-.p-pro .sama-kpi-card {
-  position: relative;
-  overflow: hidden;
-  background: var(--p-surface);
-  color: var(--p-text);
-  border: 1px solid var(--p-line);
-  border-radius: var(--p-radius);
-  box-shadow: var(--p-shadow);
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
-}
-.p-pro .sama-kpi-card::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(120% 90% at 100% 0%, var(--kpi-soft, transparent) 0%, transparent 62%);
-}
-[dir="ltr"] .p-pro .sama-kpi-card::before { background: radial-gradient(120% 90% at 0% 0%, var(--kpi-soft, transparent) 0%, transparent 62%); }
-.p-pro .sama-kpi-card > * { position: relative; }
-.p-pro .sama-kpi-card[data-kpi="sales"] { --kpi-soft: var(--p-royal-soft); }
-.p-pro .sama-kpi-card[data-kpi="expenses"] { --kpi-soft: var(--p-gold-soft); }
-.p-pro .sama-kpi-card[data-kpi="profit"] { --kpi-soft: var(--p-green-soft); }
-.p-pro button.sama-kpi-card:hover { transform: translateY(-2px); box-shadow: var(--pp-shadow-lg); }
-
-.p-pro .sama-kpi-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 38px;
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  background: var(--p-royal-soft);
-  color: var(--pp-royal-ink);
-}
-.p-pro .sama-kpi-icon--sales { background: var(--p-royal-soft); color: var(--pp-royal-ink); }
-.p-pro .sama-kpi-icon--expenses { background: var(--p-gold-soft); color: var(--pp-gold-ink); }
-.p-pro .sama-kpi-icon--profit { background: var(--p-green-soft); color: var(--pp-green-ink); }
-
-.p-pro .sama-quick-primary,
-.p-pro .sama-quick-soft {
-  min-height: 46px;
-  border-radius: 14px;
-  font-weight: 700;
-}
-.p-pro .sama-quick-primary {
-  background: linear-gradient(145deg, #2B7BF0, var(--p-royal) 60%, #1259C4);
-  color: #fff;
-  border: 1px solid transparent;
-  box-shadow: 0 10px 20px -12px rgba(23, 105, 224, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-}
-.p-pro .sama-quick-primary:hover { filter: brightness(1.07); }
-.p-pro .sama-quick-soft {
-  background: var(--p-surface);
-  color: var(--p-text);
-  border: 1px solid var(--p-line);
-  box-shadow: var(--p-shadow-sm);
-}
-.p-pro .sama-quick-soft:hover { border-color: color-mix(in srgb, var(--p-royal) 40%, var(--p-line)); color: var(--pp-royal-ink); }
-
-/* ------------------------------------------------------------------ */
-/* 10. Privacy mode (carried over): <body class="sama-privacy-on">      */
-/*     blurs amounts on screen. Never on paper.                        */
-/* ------------------------------------------------------------------ */
-body.sama-privacy-on .p-pro :is(strong, .font-mono, td.text-end) {
-  filter: blur(6px);
-  user-select: none;
-  -webkit-user-select: none;
-  transition: filter 0.15s ease;
-}
-
-/* ------------------------------------------------------------------ */
-/* 11. Motion                                                           */
+/* 9. Motion                                                            */
 /* ------------------------------------------------------------------ */
 @media (prefers-reduced-motion: reduce) {
   .p-pro button,
   .p-pro tbody tr,
-  .p-pro :is(input, select, textarea),
-  .p-pro :is(.sama-kpi-card, .sama-quick-primary, .sama-quick-soft, .sama-hero-btn, .sama-hero-subbox) {
+  .p-pro :is(input, select, textarea) {
     transition: none;
   }
-  .p-pro button:active:not(:disabled),
-  .p-pro button.sama-kpi-card:hover { transform: none; }
-  body.sama-privacy-on .p-pro :is(strong, .font-mono, td.text-end) { transition: none; }
+  .p-pro button:active:not(:disabled) { transform: none; }
   /* Recording indicator and refresh spinners stay still. */
   .p-pro :is(.animate-pulse, .animate-spin) { animation: none; }
 }
@@ -462,9 +364,6 @@ body.sama-privacy-on .p-pro :is(strong, .font-mono, td.text-end) {
     --pp-shadow-lg: none;
     color-scheme: light;
   }
-  .p-pro .sama-royal-hero { background: #fff !important; color: #000 !important; border: 1px solid #bbb; box-shadow: none !important; }
-  .p-pro button.sama-kpi-card { display: block !important; }
-  body.sama-privacy-on .p-pro :is(strong, .font-mono, td.text-end) { filter: none !important; }
   .p-pro tbody tr { break-inside: avoid; }
 }
 

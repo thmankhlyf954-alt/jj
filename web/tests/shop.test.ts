@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cartTotal, todayISO, newKey } from "../src/lib/shop.ts";
+import { cartTotal, todayISO } from "../src/lib/shop.ts";
 
 test("cartTotal sums quantity times price exactly in minor units", () => {
   assert.equal(cartTotal([
@@ -17,10 +17,6 @@ test("cartTotal ignores empty lines and returns zero for an empty cart", () => {
 test("todayISO uses the local calendar date", () => {
   assert.equal(todayISO(new Date(2026, 11, 1, 23, 59)), "2026-12-01");
   assert.equal(todayISO(new Date(2027, 0, 5, 0, 1)), "2027-01-05");
-});
-
-test("newKey is unique per call", () => {
-  assert.notEqual(newKey("a"), newKey("a"));
 });
 
 import { subscriptionState, formatCode } from "../src/lib/shop.ts";

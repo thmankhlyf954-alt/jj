@@ -28,37 +28,6 @@
   font-feature-settings: "tnum" 1;
   -webkit-tap-highlight-color: transparent;
 }
-/* «أبيض نظيف»: صفحة بيضاء هادئة، أخضر للفعل الأساسي */
-.sama.theme-clean {
-  --bar: #ffffff;
-  --on-bar: #17202a;
-  --on-bar-muted: #6b7280;
-  --bar-btn: #f1f5f4;
-  --band: #e7f6ef;
-  --night: #17202a;
-  --night-2: #2b3644;
-  --primary: #0e9f6e;
-  --on-primary: #ffffff;
-  --primary-shadow: rgba(14, 159, 110, 0.45);
-  --page: #f6f8f7;
-  --line: #e4e9e7;
-}
-.sama.theme-clean header.counter { border-bottom: 1px solid var(--line); }
-/* «سماوي»: أزرق مشرق مع برتقالي للفعل الأساسي */
-.sama.theme-sky {
-  --bar: #1d63d8;
-  --on-bar: #ffffff;
-  --on-bar-muted: rgba(255, 255, 255, 0.8);
-  --bar-btn: rgba(255, 255, 255, 0.16);
-  --band: #1d63d8;
-  --night: #123c86;
-  --night-2: #1d63d8;
-  --primary: #ff8a00;
-  --on-primary: #ffffff;
-  --primary-shadow: rgba(255, 138, 0, 0.5);
-  --page: #f2f6fc;
-  --line: #dde6f3;
-}
 .sama .num { font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; }
 .sama :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 
@@ -80,7 +49,6 @@
 }
 .sama .rule { border-top: 2px dashed var(--line); }
 
-.sama .counter { background: var(--bar); color: var(--on-bar); }
 .sama .band { background: var(--band); color: var(--on-bar); }
 .sama .tile { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; }
 .sama .tile.is-on { background: var(--night); border-color: var(--night); color: #fff; }
@@ -107,7 +75,6 @@
 .sama .nav button[aria-current="page"] { color: var(--night); }
 .sama .nav button[aria-current="page"] .dot { opacity: 1; }
 .sama .nav .dot { width: 5px; height: 5px; border-radius: 99px; background: var(--primary); opacity: 0; }
-.sama .fab { width: 60px; height: 60px; border-radius: 999px; background: var(--primary); color: var(--on-primary); box-shadow: 0 8px 18px -6px var(--primary-shadow); margin-top: -26px; border: 4px solid var(--page); }
 
 /* الأوراق المنبثقة من الأسفل */
 .sama .sheet-backdrop { background: rgba(20, 33, 61, 0.45); }
