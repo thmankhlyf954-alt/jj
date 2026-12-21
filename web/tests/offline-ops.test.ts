@@ -370,11 +370,12 @@ test("offline sale: the saved stock (with queued purchases and sales) must cover
   sell(3000n);
   assert.throws(() => sell(1000n), /نفد المخزون/);
   // Sent: the saved stock takes them over once, when they leave the queue (2 − 2 + 3 − 3 = 0);
-  // a sale the server only replayed is not moved again.
+  // that includes one the server only replayed: a read that had it would have taken it out of the
+  // queue (lost-reply.test.ts), so what is still queued is in no saved copy.
   let n = 0;
   const { sb } = fakeSb(() => ({ data: { invoice_id: "i", number: "S", replayed: ++n === 1 } }));
   await syncOutbox(sb, ctx);
-  assert.equal(JSON.parse(ls.getItem(sk)!).qty[P1], "2000", "the replayed first sale (2) was not subtracted again");
+  assert.equal(JSON.parse(ls.getItem(sk)!).qty[P1], "0", "each one is moved once, the replayed first sale too");
   // An older copy still refuses (the same rule as online); an item never counted is 0.
   ls.setItem(sk, JSON.stringify({ day: "2000-01-01", qty: {} }));
   assert.throws(() => sell(1000n), /نفد المخزون/);

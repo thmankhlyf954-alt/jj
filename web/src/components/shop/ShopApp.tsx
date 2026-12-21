@@ -17,7 +17,7 @@ import { installErrorReporting } from "@/lib/error-report";
 import { checkDevice, deviceLabel, rememberKicked, takeKicked } from "@/lib/device-session";
 import { isNative, openExternal } from "@/lib/native-share";
 import { nativeGoogleSignIn } from "@/lib/native-oauth";
-import { createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, subscriptionState, switchToLira, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
+import { CONFIRMED_EVENT, createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, subscriptionState, switchToLira, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { accountName, signInEmail } from "@/lib/staff-login";
 import { needsTodayRate } from "@/lib/cash-book";
 import { canManage, StaffSheet, subscriptionLine } from "./ShopAdmin";
@@ -412,9 +412,11 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     const onLine = () => void sync();
     window.addEventListener("online", onLine);
     window.addEventListener(OUTBOX_EVENT, refreshOutbox);
+    // A read found queued operations on the server: they left the queue, so today's figures reload.
+    window.addEventListener(CONFIRMED_EVENT, changed);
     const t = window.setInterval(() => { if (readOutbox(outboxKey(ctx.orgId, ctx.userId)).some((s) => s.status === "pending")) void sync(); else refreshOutbox(); }, 60000);
-    return () => { window.removeEventListener("online", onLine); window.removeEventListener(OUTBOX_EVENT, refreshOutbox); window.clearInterval(t); };
-  }, [phase, ctx, sync, refreshOutbox]);
+    return () => { window.removeEventListener("online", onLine); window.removeEventListener(OUTBOX_EVENT, refreshOutbox); window.removeEventListener(CONFIRMED_EVENT, changed); window.clearInterval(t); };
+  }, [phase, ctx, sync, refreshOutbox, changed]);
   const [outboxOpen, setOutboxOpen] = useState(false);
   // What waits on this device shows in the figures now, marked as waiting (never saved this way).
   const queued = useMemo(() => (ctx ? queuedTotals(outbox, ctx.currency, todayISO()) : null), [outbox, ctx]);

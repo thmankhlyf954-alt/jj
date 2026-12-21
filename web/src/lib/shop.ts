@@ -287,19 +287,25 @@ function writeStockCopy(orgId: string, branchId: string, copy: StockCopy): void 
  */
 async function saveStockCopy(sb: SupabaseClient, ctx: ShopContext): Promise<void> {
   if (!ctx.branchId) return;
-  try {
+  // An incomplete read ends here, before any queued sale is confirmed because of it.
+  const incomplete = new Error("incomplete stock read");
+  const readAll = async () => {
     const qty: Record<string, string> = {};
     const PAGE = 1000;
     for (let from = 0; ; from += PAGE) {
       const { data, error } = await sb.from("v_stock_on_hand").select("product_id, qty_milli")
         .eq("org_id", ctx.orgId).eq("branch_id", ctx.branchId).order("product_id").range(from, from + PAGE - 1);
-      if (error || !Array.isArray(data)) return;
+      if (error || !Array.isArray(data)) throw incomplete;
       for (const r of data as Array<{ product_id: string; qty_milli: unknown }>) {
         qty[r.product_id] = (BigInt(qty[r.product_id] ?? "0") + BigInt(String(r.qty_milli ?? "0"))).toString();
       }
       if (data.length < PAGE) break;
-      if (from > 200_000) return; // never loop without end
+      if (from > 200_000) throw incomplete; // never loop without end
     }
+    return qty;
+  };
+  try {
+    const qty = await readConfirmed(sb, ctx, readAll, "stock");
     writeStockCopy(ctx.orgId, ctx.branchId, { day: todayISO(), qty });
   } catch { /* keep the previous copy */ }
 }
@@ -625,7 +631,8 @@ function adoptPending<T extends OutboxItem>(ctx: ShopContext, scope: string, pay
   const slot = `${ctx.userId}:${scope}`;
   const pending = operationKey(slot, payload, prefix, item.date);
   settleOperation(slot);
-  return pending.reused ? { ...item, key: pending.key, date: pending.date } : item;
+  // Its online attempt may have reached the server: in doubt from the start (attempts > 0).
+  return pending.reused ? { ...item, key: pending.key, date: pending.date, attempts: Math.max(1, item.attempts) } : item;
 }
 
 function enqueue<T extends OutboxItem>(ctx: ShopContext, item: T): T {
@@ -766,6 +773,99 @@ export async function sendOffline(sb: SupabaseClient, s: OutboxItem, ids: Map<st
   }
 }
 
+/* ---------- operations in doubt: sent, but the reply was lost ---------- */
+// The ledger is safe either way (a resend with the same key is replayed), but until the resend is
+// answered the operation is both in the server's figures and in this device's queue. So every read
+// whose figures the queue is added to asks the server which of those keys it has, and takes them
+// out of the queue. An operation is therefore never in the queue and in a saved copy together.
+
+/** Fired on window when a read confirmed queued operations: figures read earlier lack them. */
+export const CONFIRMED_EVENT = "sama-outbox-confirmed";
+
+type Device = Pick<ShopContext, "orgId" | "userId">;
+type CopyName = "stock" | "debts";
+
+function inDoubt(ctx: Device): OutboxItem[] {
+  return readOutbox(outboxKey(ctx.orgId, ctx.userId)).filter((s) => s.status === "pending" && s.attempts > 0);
+}
+
+/** The keys of these operations that the server has recorded, with the record's id. Throws without a connection. */
+async function recordedKeys(sb: SupabaseClient, orgId: string, items: OutboxItem[]): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  const ask = async (table: string, id: string, col: string, op: OutboxItem["op"]) => {
+    const keys = items.filter((s) => s.op === op).map((s) => s.key);
+    for (let i = 0; i < keys.length; i += 50) {
+      const { data, error } = await sb.from(table).select(id === col ? col : `${id}, ${col}`).eq("org_id", orgId).in(col, keys.slice(i, i + 50));
+      if (error) {
+        if (isNetworkError(error.message)) throw new Error(error.message);
+        return; // not readable for this role: it stays queued until its resend is answered
+      }
+      for (const r of (data ?? []) as unknown as Array<Record<string, unknown>>) found.set(String(r[col]), String(r[id]));
+    }
+  };
+  await Promise.all([
+    ask("operation_requests", "idempotency_key", "idempotency_key", "trade"),
+    ask("contact_transactions", "id", "idempotency_key", "payment"),
+    ask("journal_entries", "id", "idempotency_key", "expense"),
+    ask("contacts", "id", "creation_key", "contact"),
+  ]);
+  return found;
+}
+
+/** Operations that left the queue enter the copies saved on this device (`has`: a copy that already includes them). */
+function moveCopies(ctx: Device, items: OutboxItem[], ids: Map<string, string>, has?: CopyName): void {
+  if (!items.length) return;
+  // A name that reached the server joins the saved list under its real id, so it is found offline.
+  for (const c of items) {
+    if (c.op !== "contact") continue;
+    const key = cacheKey(c.kind === "customer" ? "customers" : "suppliers", c.orgId, c.currency);
+    const list = loadCache<ShopContact>(key);
+    const id = ids.get(c.localId);
+    if (id && !list.some((x) => x.id === id)) saveCache(key, [...list, { id, name: c.name, kind: c.kind, phone: c.phone || null, currency: c.currency }]);
+  }
+  const trades = items.filter((s): s is OutboxTrade => s.op === "trade");
+  if (has !== "stock") for (const b of new Set(trades.map((t) => t.branchId))) moveStockCopy(ctx.orgId, b, trades.filter((t) => t.branchId === b));
+  if (has !== "debts") for (const currency of new Set(items.map((s) => s.currency))) {
+    const at = { orgId: ctx.orgId, currency };
+    const copy = loadBalancesCopy(at);
+    if (copy) saveBalancesCopy(at, applyQueued(copy, withRealIds(items.filter((s) => s.currency === currency && s.op !== "contact"), ids)));
+  }
+}
+
+function confirmQueued(ctx: Device, found: Map<string, string>, has?: CopyName): void {
+  const box = outboxKey(ctx.orgId, ctx.userId);
+  const now = readOutbox(box);
+  const done = now.filter((s) => found.has(s.key));
+  if (!done.length) return;
+  const ids = readIdMap(idMapKey(ctx.orgId, ctx.userId));
+  for (const s of done) if (s.op === "contact") ids.set(s.localId, found.get(s.key)!);
+  if (done.some((s) => s.op === "contact")) writeIdMap(idMapKey(ctx.orgId, ctx.userId), ids);
+  writeOutbox(box, now.filter((s) => !found.has(s.key)));
+  moveCopies(ctx, done, ids, has);
+  try { if (typeof window !== "undefined" && typeof Event === "function") window.dispatchEvent(new Event(CONFIRMED_EVENT)); } catch { /* optional */ }
+}
+
+/**
+ * Runs a read whose figures the queue is added to, and takes out of the queue what those figures
+ * already include. An operation recorded between the read and the question is not in the figures,
+ * so they are read again. Throws without a connection: such figures must not be shown or saved.
+ */
+async function readConfirmed<T>(sb: SupabaseClient, ctx: Device, read: () => PromiseLike<T>, has?: CopyName): Promise<T> {
+  let doubt = inDoubt(ctx);
+  let known = doubt.length ? await recordedKeys(sb, ctx.orgId, doubt) : new Map<string, string>();
+  for (let i = 0; ; i++) {
+    const value = await read();
+    // A read that answered with an error has no figures: nothing leaves the queue because of it.
+    if (value && typeof value === "object" && (value as { error?: unknown }).error) return value;
+    doubt = inDoubt(ctx);
+    if (!doubt.length) return value;
+    const now = await recordedKeys(sb, ctx.orgId, doubt);
+    if ([...now.keys()].every((k) => known.has(k))) { confirmQueued(ctx, now, has); return value; }
+    if (i >= 3) fail("network request failed", "operations are still being recorded");
+    known = now;
+  }
+}
+
 let syncing: Promise<{ sent: number; failed: number; pending: number }> | null = null;
 
 /** Sends everything queued on this device for this user; safe to call often (one run at a time). */
@@ -777,27 +877,27 @@ export function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | 
     const items = readOutbox(box);
     if (!items.some((s) => s.status === "pending")) return { sent: 0, failed: 0, pending: 0 };
     const ids = readIdMap(idsKey);
-    const sentContacts: OutboxContact[] = [];
-    const moved: Array<{ branch: string; kind: "sales" | "purchase"; lines: Array<{ product_id: string; qty_milli: string }> }> = [];
+    const sent: OutboxItem[] = [];
+    const before = new Map(items.map((s) => [s.key, JSON.stringify(s)]));
     const r = await flushOutbox(items, async (s) => {
+      // Marked before it is sent: if the reply is lost or the app is closed now, it is in doubt.
+      if (s.attempts === 0) {
+        writeOutbox(box, readOutbox(box).map((x) => {
+          if (x.key !== s.key || JSON.stringify(x) !== before.get(s.key)) return x;
+          const marked = { ...x, attempts: 1 };
+          before.set(s.key, JSON.stringify(marked));
+          return marked;
+        }));
+      }
       const res = await sendOffline(sb, s, ids);
       // Saved at once: a later operation (even after a crash) needs the real id of this name.
-      if (res.ok && s.op === "contact") { writeIdMap(idsKey, ids); sentContacts.push(s); }
-      // Sent (and new on the server): the saved stock takes its quantities once it leaves the queue.
-      if (res.ok && s.op === "trade" && !res.replayed) moved.push({ branch: s.branchId, kind: s.kind, lines: s.lines });
+      if (res.ok && s.op === "contact") writeIdMap(idsKey, ids);
+      if (res.ok) sent.push(s);
       return res;
     });
-    // A name that reached the server joins the saved list under its real id, so it is found offline.
-    for (const c of sentContacts) {
-      const key = cacheKey(c.kind === "customer" ? "customers" : "suppliers", c.orgId, c.currency);
-      const list = loadCache<ShopContact>(key);
-      const id = ids.get(c.localId);
-      if (id && !list.some((x) => x.id === id)) saveCache(key, [...list, { id, name: c.name, kind: c.kind, phone: c.phone || null, currency: c.currency }]);
-    }
     // Re-read before writing: an operation queued meanwhile must not be lost, one deleted
     // meanwhile by the user must not come back, and one the user retried meanwhile keeps the retry.
     const now = readOutbox(box);
-    const before = new Map(items.map((s) => [s.key, JSON.stringify(s)]));
     const current = new Map(now.map((s) => [s.key, s]));
     const kept = r.left.flatMap((s) => {
       const cur = current.get(s.key);
@@ -806,7 +906,8 @@ export function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | 
     });
     writeOutbox(box, [...kept, ...now.filter((s) => !before.has(s.key))]);
     // Together with leaving the queue, never before: a check meanwhile must not count them twice.
-    for (const b of new Set(moved.map((m) => m.branch))) moveStockCopy(ctx.orgId, b, moved.filter((m) => m.branch === b));
+    // One that a read has already confirmed and taken out of the queue is in the copies by then.
+    moveCopies(ctx, sent.filter((s) => current.has(s.key)), ids);
     return { sent: r.sent, failed: r.failed, pending: r.left.filter((s) => s.status === "pending").length };
   })().finally(() => { syncing = null; });
   return syncing;
@@ -873,11 +974,18 @@ export async function recordExpense(sb: SupabaseClient, ctx: ShopContext, amount
   return { replayed: reused };
 }
 
-export async function listBalances(sb: SupabaseClient, ctx: ShopContext): Promise<Balance[]> {
-  try {
+/** The debts as the server has them now, saved on the device; throws without a connection. */
+function freshBalances(sb: SupabaseClient, ctx: ShopContext): Promise<Balance[]> {
+  return sharedRead(`balances:${ctx.orgId}:${ctx.currency}`, async () => {
     const { rows } = await loadDebtsOnline(sb, ctx);
     saveBalancesCopy(ctx, rows);
     return rows;
+  });
+}
+
+export async function listBalances(sb: SupabaseClient, ctx: ShopContext): Promise<Balance[]> {
+  try {
+    return await freshBalances(sb, ctx);
   } catch (e) {
     // No connection: the saved debts corrected by what is queued on this device.
     const saved = offlineFailure(e) ? loadBalancesCopy(ctx) : null;
@@ -896,7 +1004,11 @@ export function queuedNow(ctx: Pick<ShopContext, "orgId" | "userId">): OutboxIte
  * Dollar-linked customers are at today's rate. If their list cannot be read this fails: the booked
  * value must never pass for what is owed today.
  */
-export async function loadDebtsOnline(sb: SupabaseClient, ctx: ShopContext): Promise<{ rows: Balance[]; linked: Map<string, LinkedDebt> }> {
+export function loadDebtsOnline(sb: SupabaseClient, ctx: ShopContext): Promise<{ rows: Balance[]; linked: Map<string, LinkedDebt> }> {
+  return readConfirmed(sb, ctx, () => readDebts(sb, ctx), "debts");
+}
+
+async function readDebts(sb: SupabaseClient, ctx: ShopContext): Promise<{ rows: Balance[]; linked: Map<string, LinkedDebt> }> {
   const [{ data, error }, linked] = await Promise.all([
     sb.from("v_contact_balances").select("contact_id, name, phone, account_side, currency, balance_minor")
       .eq("org_id", ctx.orgId).eq("currency", ctx.currency).not("account_side", "is", null),
@@ -999,13 +1111,18 @@ export function withQueuedToday(today: TodayFigures | null, q: QueuedTotals): To
 
 type SummaryAccount = { code: string; type: string; currency: string; debit: string; credit: string };
 
-export async function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFigures> {
+export function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFigures> {
+  return readConfirmed(sb, ctx, () => readToday(sb, ctx));
+}
+
+async function readToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFigures> {
   const day = todayISO();
   const [sales, dash, balances, stock, products, summary] = await Promise.all([
     sb.from("v_invoices_safe").select("id, total_minor").eq("org_id", ctx.orgId).eq("kind", "sales").eq("status", "posted")
       .eq("currency", ctx.currency).eq("issue_date", day),
     sharedRead(`exec:${ctx.orgId}`, () => sb.rpc("get_executive_dashboard", { p_org: ctx.orgId, p_stagnant_days: 30 })),
-    sharedRead(`balances:${ctx.orgId}:${ctx.currency}`, () => listBalances(sb, ctx)),
+    // Never the saved copy here: it has the queue added already, and the screen adds it again.
+    freshBalances(sb, ctx),
     sb.from("v_stock_on_hand").select("product_id, qty_milli").eq("org_id", ctx.orgId),
     sb.from("v_products_safe").select("id, name, track_stock").eq("org_id", ctx.orgId).eq("is_active", true),
     sharedRead(`fin:${ctx.orgId}:${day}:${day}`, () => sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: day, p_to: day })),
@@ -1190,7 +1307,7 @@ export async function cancelOperation(sb: SupabaseClient, ctx: ShopContext, kind
 /** The cash book; its latest page is kept on the device and shown offline (offline: true). */
 export async function loadCashBook(sb: SupabaseClient, ctx: ShopContext, before: string | null = null): Promise<CashBook & { offline?: boolean }> {
   const call = () => sb.rpc("get_cash_book", { p_org: ctx.orgId, p_currency: ctx.currency, p_before: before, p_days: 30, p_today: todayISO() });
-  const { data, error, saved } = before ? { ...(await call()), saved: false } : await withCopy(readCopyKey("cash-book", ctx.orgId, ctx.currency), call);
+  const { data, error, saved } = before ? { ...(await call()), saved: false } : await withCopy(readCopyKey("cash-book", ctx.orgId, ctx.currency), () => readConfirmed(sb, ctx, call));
   if (error) fail("تعذر تحميل الصندوق", error.message);
   return { ...parseCashBook(data), offline: saved };
 }
