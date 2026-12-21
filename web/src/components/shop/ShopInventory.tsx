@@ -35,6 +35,8 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
   const [show, setShow] = useState<"all" | "short" | InvAlert>("all");
   // When each item last sold (0085), for «راكد»; null = unknown, then nothing is called stagnant.
   const [acts, setActs] = useState<Map<string, SalesActivity> | null>(null);
+  // The moment the list was loaded: alerts are judged against it (not re-read on every render).
+  const [now, setNow] = useState(() => Date.now());
   const [receiving, setReceiving] = useState<StockItem | null>(null);
   // How the list is arranged; remembered on this device.
   const [sort, setSortState] = useState<InvSort>(() => {
@@ -47,7 +49,7 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
   const load = useCallback(async () => {
     try {
       const [list, activity] = await Promise.all([listInventory(supabase, ctx), listSalesActivity(supabase, ctx)]);
-      setItems(list); setActs(activity);
+      setItems(list); setActs(activity); setNow(Date.now());
     } catch (e) { notify("err", errText(e, tr)); }
     setLoaded(true);
   }, [ctx, notify, tr]);
@@ -58,7 +60,6 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
   const low = (i: StockItem) => i.track_stock && i.qtyMilli <= BigInt(i.min_qty_milli ?? "0") && (i.min_qty_milli !== null || i.qtyMilli <= 0n);
   const cats = useMemo(() => categoriesOf(items), [items]);
   const q = query.trim().toLowerCase();
-  const now = Date.now();
   const alertOf = (i: StockItem) => alertsOf(i, acts ? acts.get(i.id) ?? { lastSoldAt: null, lastInAt: null } : undefined, now);
   const alertCounts = countAlerts(items, acts, now);
   const alertLabel: Record<InvAlert, string> = {
