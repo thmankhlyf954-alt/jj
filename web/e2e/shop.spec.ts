@@ -589,7 +589,7 @@ test("login: one tap on «الدخول بحساب جوجل» goes to Google; the
   const googleBtn = page.getByRole("button", { name: "الدخول بحساب جوجل" });
   await expect(googleBtn).toBeVisible();
   await expect(page.getByPlaceholder("name@example.com")).toHaveCount(0);
-  await page.getByRole("button", { name: "الدخول بالبريد وكلمة المرور" }).click();
+  await page.getByRole("button", { name: "دخول الموظف، أو بالبريد وكلمة المرور" }).click();
   await expect(page.getByPlaceholder("name@example.com")).toBeVisible();
   await googleBtn.click();
   await expect.poll(() => authorize).toContain("provider=google");
@@ -696,4 +696,55 @@ test("inventory alerts: without the sales history (older server) nothing is call
   const alerts = page.getByRole("group", { name: "تنبيهات المخزون" });
   await expect(alerts.getByRole("button", { name: /نفد/ })).toBeVisible();
   await expect(alerts.getByRole("button", { name: /راكد/ })).toHaveCount(0);
+});
+
+test("staff: the owner makes an account with a name and a password, sees it once, and can renew the password", async ({ page }) => {
+  await mockBackend(page);
+  const sent: Array<Record<string, unknown>> = [];
+  await page.route("https://mock.supabase.co/rest/v1/rpc/list_members", (r) => r.fulfill({ json: [
+    { user_id: "u-owner", email: "owner@test.local", role: "owner", is_me: true },
+    ...(sent.length ? [{ user_id: "u-ahmad", email: "ahmad@staff.sama.invalid", role: "cashier", is_me: false }] : []),
+  ] }));
+  await page.route(/rest\/v1\/staff_accounts/, (r) => r.fulfill({ json: sent.length ? [{ user_id: "u-ahmad", display_name: "أحمد" }] : [] }));
+  await page.route("https://mock.supabase.co/functions/v1/staff-accounts", (r) => {
+    if (r.request().method() === "OPTIONS") return r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } });
+    const body = r.request().postDataJSON() as Record<string, unknown>;
+    if (body.login === "taken") return r.fulfill({ status: 409, headers: { "access-control-allow-origin": "*" }, json: { error: "staff login is taken" } });
+    sent.push(body);
+    return r.fulfill({ headers: { "access-control-allow-origin": "*" }, json: { ok: true } });
+  });
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("الموظفون", { exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "الموظفون" });
+  await sheet.getByLabel("اسم الموظف").fill("أحمد");
+  await sheet.getByLabel("اسم الدخول", { exact: true }).fill("taken");
+  await sheet.getByRole("button", { name: "إنشاء الحساب" }).click();
+  await expect(page.getByText(/اسم الدخول هذا مستخدم/)).toBeVisible();
+  await sheet.getByLabel("اسم الدخول", { exact: true }).fill("Ahmad");
+  const password = await sheet.getByLabel("كلمة المرور", { exact: true }).inputValue();
+  expect(password).toMatch(/^[a-z2-9]{4}-[a-z2-9]{4}$/);
+  await sheet.getByRole("button", { name: "إنشاء الحساب" }).click();
+  await expect(sheet.getByRole("status")).toContainText(password);
+  expect(sent[0]).toMatchObject({ action: "create", login: "ahmad", name: "أحمد", role: "cashier", password });
+  await expect(page.getByText("sama.invalid")).toHaveCount(0); // the inner address is never shown
+  await sheet.getByRole("button", { name: "تم", exact: true }).click();
+  await expect(sheet.getByText(password)).toHaveCount(0);
+  await sheet.getByRole("button", { name: "كلمة مرور جديدة لـ أحمد" }).click();
+  await sheet.getByRole("button", { name: "أنشئ كلمة مرور جديدة" }).click();
+  await expect(sheet.getByRole("status")).toContainText("ahmad");
+  expect(sent[1]).toMatchObject({ action: "reset", user_id: "u-ahmad" });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
+
+test("scan & sell: the same printed code read with a leading zero is the same item", async ({ page }) => {
+  await fakeScanner(page, "0012345678905");
+  await mockBackend(page);
+  await page.route(/rest\/v1\/v_products_safe/, (r) => r.fulfill({ json: [{ id: "p9", org_id: ORG, sku: "012345678905", name: "شاحن سريع", price_minor: "153000", cost_minor: "100000", track_stock: false, currency: "SYP",
+    category: null, unit: "unit", min_qty_milli: null, list_currency: null, list_price_minor: null, pack_size: null }] }));
+  await page.goto("/");
+  await page.locator(".p-fab").click();
+  await expect(page.getByRole("dialog", { name: "شاحن سريع" })).toBeVisible();
 });

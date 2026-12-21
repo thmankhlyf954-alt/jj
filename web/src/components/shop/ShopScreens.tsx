@@ -9,6 +9,7 @@ import { supabase } from "@/lib/supabase";
 import { shareNodeAsImage } from "@/lib/share-image";
 import { ReminderCard, type ReminderCardData } from "./ReminderCard";
 import { formatMinor, parseMinor } from "@/lib/money";
+import { codeKey, findByCode } from "@/lib/barcode";
 import { isPack } from "@/lib/pack";
 import { useBarcodeScan } from "./BarcodeCamera";
 import { useImageMatch } from "./ImageMatch";
@@ -158,7 +159,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const [cat, setCat] = useState("");
   const cats = useMemo(() => categoriesOf(products), [products]);
   const shown = useMemo(
-    () => products.filter((p) => matchCategory(p.category, cat) && (!q || p.name.toLowerCase().includes(q) || p.sku === query.trim())).slice(0, 90),
+    () => products.filter((p) => matchCategory(p.category, cat) && (!q || p.name.toLowerCase().includes(q) || (q && codeKey(p.sku) === codeKey(query)))).slice(0, 90),
     [products, q, query, cat],
   );
   const exact = products.some((p) => p.name.trim().toLowerCase() === q);
@@ -188,7 +189,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   // to fill in (name, quantity, price).
   const exactMatch = (typed: string) => {
     const t = typed.trim().toLowerCase();
-    return t ? products.find((p) => p.name.trim().toLowerCase() === t || p.sku === typed.trim()) : undefined;
+    return t ? products.find((p) => p.name.trim().toLowerCase() === t || codeKey(p.sku) === codeKey(typed)) : undefined;
   };
   // A typed run of digits is a barcode: it goes through the barcode path, so it is saved as the
   // item's code (and the next scan finds it), never as the item's name.
@@ -218,7 +219,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const onCode = (code: string) => {
     // A code handed over from scan & sell was already explained in its sheet: no pop-up again.
     const quiet = quietNext.current; quietNext.current = false;
-    const found = products.find((p) => p.sku === code);
+    const found = findByCode(products, code);
     if (found) { add(found); notify("ok", tr(`أُضيف ${found.name}`, `Added ${found.name}`)); return; }
     if (lines.some((l) => l.barcode === code)) return;
     setLines((ls) => [...ls, { key: seq.current++, productId: null, name: "", qty: "1", price: "", barcode: code }]);

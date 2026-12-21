@@ -11,7 +11,8 @@ import { addContactAnyway, listBalances, listContacts, type ShopContact, type Sh
 import { useTr, type Tr } from "@/components/premium/i18n";
 import { Sheet, type Notify } from "./ShopScreens";
 import { StatementSheet, type StatementContact } from "./StatementSheet";
-import { ReturnSheet, canReturn } from "./ReturnSheet";
+import { ReturnSheet } from "./ReturnSheet";
+import { canReturn } from "./roles";
 
 type Side = "customers" | "suppliers";
 type SortKey = "name" | "balance";

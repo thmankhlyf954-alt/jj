@@ -71,7 +71,7 @@ export function SettingsScreen({ appearance, setAppearance, lang, setLang, planL
       <section className="p-card p-rise p-rise-3 p-2">
         <div className="px-3 pb-1 pt-2 text-[12px] font-bold text-[var(--p-muted)]">{tr("الحساب والاشتراك", "Account & subscription")}</div>
         <Row icon="subscription" tile="gold" title={tr("الاشتراك والباقات", "Subscription & plans")} hint={planLine} onClick={onSubscription} />
-        {onStaff && <Row icon="employees" tile="blue" title={tr("الموظفون والصلاحيات", "Staff & roles")} hint={tr("أضف كاشير أو محاسب ببريده", "Add a cashier or accountant by email")} onClick={onStaff} />}
+        {onStaff && <Row icon="employees" tile="blue" title={tr("الموظفون والصلاحيات", "Staff & roles")} hint={tr("أنشئ حساباً لكاشير أو محاسب", "Make an account for a cashier or accountant")} onClick={onStaff} />}
         {onCodes && <Row icon="crown" tile="purple" title={tr("إدارة الاشتراكات", "Manage subscriptions")} hint={tr("الباقات والأسعار والمحلات والأكواد · لمالك المنصة", "Plans, prices, shops, codes · platform owner")} onClick={onCodes} />}
         {onDoctor && <Row icon="settings" tile="blue" title={tr("إصلاح التطبيق", "Repair the app")} hint={tr("يفحص كل جزء، يصلح الأعطال، ويُبلغ بما لا يُصلح", "Checks every part, fixes problems, reports the rest")} onClick={onDoctor} />}
         <Row icon="logout" tile="red" title={tr("تسجيل الخروج", "Sign out")} onClick={onSignOut} />

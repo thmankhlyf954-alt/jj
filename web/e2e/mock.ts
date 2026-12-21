@@ -106,7 +106,7 @@ export async function fakeScanner(page: Page, code: string) {
   await page.addInitScript((c) => {
     (window as unknown as { BarcodeDetector: unknown }).BarcodeDetector = class {
       static async getSupportedFormats() { return ["ean_13"]; }
-      async detect() { await new Promise((r) => setTimeout(r, 200)); return [{ rawValue: c }]; }
+      async detect() { await new Promise((r) => setTimeout(r, 200)); return [{ rawValue: c, format: "ean_13" }]; }
     };
   }, code);
 }

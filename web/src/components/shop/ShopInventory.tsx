@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Camera, Plus, Truck } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { codeKey, findByCode } from "@/lib/barcode";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { qtyText } from "@/lib/share";
 import { useBarcodeScan } from "./BarcodeCamera";
@@ -71,7 +72,7 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
   };
   const shown = sortItems(items.filter((i) => matchCategory(i.category, cat)
     && (show === "all" || (show === "short" ? low(i) : alertOf(i).includes(show)))
-    && (!q || i.name.toLowerCase().includes(q) || i.sku === query.trim())), sort);
+    && (!q || i.name.toLowerCase().includes(q) || codeKey(i.sku) === codeKey(query))), sort);
   // Groups only when the list spans more than one category (a picked chip already is one).
   const groups = grouped && !cat ? groupByCategory(shown) : null;
   const sortLabel: Record<InvSort, string> = {
@@ -88,7 +89,7 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
     try {
       const code = await listScan.scan();
       if (!code) return;
-      const found = items.find((i) => i.sku === code);
+      const found = findByCode(items, code);
       // An unknown barcode starts a new item with that barcode filled in.
       if (found) setEditing(found); else { setNewBarcode(code); setEditing("new"); }
     } catch (e) { notify("err", errText(e, tr)); }

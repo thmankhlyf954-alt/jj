@@ -999,7 +999,7 @@ export async function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<T
     sharedRead(`balances:${ctx.orgId}:${ctx.currency}`, () => listBalances(sb, ctx)),
     sb.from("v_stock_on_hand").select("product_id, qty_milli").eq("org_id", ctx.orgId),
     sb.from("v_products_safe").select("id, name, track_stock").eq("org_id", ctx.orgId).eq("is_active", true),
-    sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: day, p_to: day }),
+    sharedRead(`fin:${ctx.orgId}:${day}:${day}`, () => sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: day, p_to: day })),
     // A dollar-linked customer owes today's value of the dollar balance, as on the debts screen.
     listLinkedDebts(sb, ctx).catch(() => new Map<string, LinkedDebt>()),
   ]);
@@ -1296,16 +1296,43 @@ export async function redeemCode(sb: SupabaseClient, ctx: ShopContext, code: str
   return data as string;
 }
 
-export type StaffMember = { userId: string; email: string; role: string; isMe: boolean };
+export type StaffMember = { userId: string; email: string; role: string; isMe: boolean; /** Set for an account this shop created (0087). */ name?: string };
+export type StaffRole = "cashier" | "accountant" | "admin";
 
 export async function listStaff(sb: SupabaseClient, ctx: ShopContext): Promise<StaffMember[]> {
   const { data, error } = await sb.rpc("list_members", { p_org: ctx.orgId });
   if (error) fail("تعذر تحميل الموظفين", error.message);
+  // Names of the accounts the shop made; an older database has no such table and the list still shows.
+  const made = await sb.from("staff_accounts").select("user_id, display_name").eq("org_id", ctx.orgId);
+  const names = new Map(((made.error ? [] : made.data ?? []) as Array<{ user_id: string; display_name: string }>).map((r) => [r.user_id, r.display_name]));
   return ((data ?? []) as Array<{ user_id: string; email: string; role: string; is_me: boolean }>)
-    .map((r) => ({ userId: r.user_id, email: r.email, role: r.role, isMe: r.is_me }));
+    .map((r) => ({ userId: r.user_id, email: r.email, role: r.role, isMe: r.is_me, name: names.get(r.user_id) }));
 }
 
-export async function addStaff(sb: SupabaseClient, ctx: ShopContext, email: string, role: "cashier" | "accountant" | "admin"): Promise<void> {
+/** Calls the staff-accounts server function; its refusal comes back as a readable error. */
+async function staffCall(sb: SupabaseClient, body: Record<string, unknown>, lead: string): Promise<void> {
+  const { error } = await sb.functions.invoke("staff-accounts", { body });
+  if (!error) return;
+  const res = (error as { context?: unknown }).context;
+  let message = error.message;
+  if (res instanceof Response) {
+    const said = await res.json().catch(() => null) as { error?: unknown } | null;
+    if (typeof said?.error === "string") message = said.error;
+    else if (res.status === 404) message = "staff accounts are not available yet";
+  }
+  fail(lead, message);
+}
+
+export async function createStaffAccount(sb: SupabaseClient, ctx: ShopContext, p: { login: string; name: string; password: string; role: StaffRole }): Promise<void> {
+  await staffCall(sb, { action: "create", org_id: ctx.orgId, login: p.login.trim().toLowerCase(), name: p.name.trim(), password: p.password, role: p.role }, "لم يُنشأ حساب الموظف");
+}
+
+/** A new password for an account the shop made; the phone signed in with the old one is signed out. */
+export async function resetStaffPassword(sb: SupabaseClient, ctx: ShopContext, userId: string, password: string): Promise<void> {
+  await staffCall(sb, { action: "reset", org_id: ctx.orgId, user_id: userId, password }, "لم تتغيّر كلمة المرور");
+}
+
+export async function addStaff(sb: SupabaseClient, ctx: ShopContext, email: string, role: StaffRole): Promise<void> {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) fail("اكتب بريد الموظف كاملاً");
   const { error } = await sb.rpc("add_member_by_email", { p_org: ctx.orgId, p_email: email.trim(), p_role: role });
   if (error) fail("لم يُضَف الموظف", error.message);

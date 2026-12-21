@@ -1,15 +1,19 @@
 // Barcode scanning. Inside the Android app it uses Google's ready-made code scanner
 // (ML Kit, no camera permission needed); in a browser the caller falls back to the camera view.
 import { Capacitor } from "@capacitor/core";
+import { cleanCode } from "./barcode";
 
 export function isNativeApp(): boolean {
   return Capacitor.isNativePlatform();
 }
 
+/** Google's scanner module was found on this phone: not asked again before every scan. */
+let moduleReady = false;
+
 /** Opens the native scanner and returns the first code, or null if the user closed it. */
 export async function scanNative(): Promise<string | null> {
-  const { BarcodeScanner } = await import("@capacitor-mlkit/barcode-scanning");
-  if (Capacitor.getPlatform() === "android") {
+  const { BarcodeFormat, BarcodeScanner } = await import("@capacitor-mlkit/barcode-scanning");
+  if (Capacitor.getPlatform() === "android" && !moduleReady) {
     const { available } = await BarcodeScanner.isGoogleBarcodeScannerModuleAvailable();
     if (!available) {
       // First use on this phone: wait for Google's scanner module, then open it (no second tap).
@@ -25,9 +29,15 @@ export async function scanNative(): Promise<string | null> {
       });
     }
   }
+  moduleReady = true;
   try {
-    const { barcodes } = await BarcodeScanner.scan();
-    return barcodes[0]?.rawValue?.trim() || null;
+    // Only the codes shops use (faster and fewer misreads); the camera zooms to a small or far code by itself.
+    const { barcodes } = await BarcodeScanner.scan({
+      autoZoom: true,
+      formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.UpcA, BarcodeFormat.UpcE, BarcodeFormat.Code128, BarcodeFormat.Code39,
+        BarcodeFormat.Code93, BarcodeFormat.Itf, BarcodeFormat.Codabar, BarcodeFormat.QrCode, BarcodeFormat.DataMatrix],
+    });
+    return cleanCode(barcodes[0]?.rawValue ?? "") || null;
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     if (/cancel/i.test(msg)) return null;

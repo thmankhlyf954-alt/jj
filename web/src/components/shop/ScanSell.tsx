@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, Minus, PackageX, Plus, Receipt, ScanLine, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { parseMinor } from "@/lib/money";
+import { findByCode } from "@/lib/barcode";
 import { qtyText } from "@/lib/share";
 import { cacheKey, loadCache } from "@/lib/outbox";
 import { localizeErrorText } from "@/lib/rpc-errors";
@@ -74,7 +75,7 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
 
   const show = useCallback(async (code: string) => {
     setError(""); setQty("1");
-    const cached = products.current.find((x) => x.sku === code);
+    const cached = findByCode(products.current, code);
     // The saved copy shows at once; the current price is confirmed before selling.
     if (cached) setState({ kind: "item", product: cached, stock: cached.track_stock ? undefined : null, fresh: false });
     // The current list (price, still sold, same barcode); null when it cannot be read now (offline).
@@ -82,7 +83,7 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
       const list = await listProducts(supabase, ctx).catch(() => null);
       if (!list) return null;
       products.current = list;
-      return list.find((p) => p.sku === code);
+      return findByCode(list, code);
     };
     const [now, stock] = await Promise.all([
       fetchNow(),
