@@ -84,7 +84,7 @@ export function ActivityFeed({ ctx, canCancelOps = false, notify, onChanged, pen
     <div>
       {savedCopy && !error && <p className="mb-2 rounded-xl bg-[var(--warn-soft,#FFF4E5)] p-3 text-[13px]">{tr("دون إنترنت: آخر نسخة محفوظة على الجهاز.", "Offline: the last copy saved on this device.")}</p>}
       {pending.length > 0 && <div className="mb-3"><PendingOps ctx={ctx} items={pending} /></div>}
-      {error && <p className="mb-2 rounded-xl bg-[var(--warn-soft,#FFF4E5)] p-3 text-[13px]">{tr("تعذر تحميل السجل. تحقق من الإنترنت.", "Could not load the history. Check the internet.")}</p>}
+      {error && <p className="mb-2 rounded-xl bg-[var(--warn-soft,#FFF4E5)] p-3 text-[13px]">{tr("تعذر تحميل السجل. تحقق من الإنترنت.", "Could not load the history. Check the internet.")} <button type="button" className="ms-1 min-h-9 px-2 font-bold underline" onClick={() => void load(null)}>{tr("أعد المحاولة", "Try again")}</button></p>}
       {!busy && !items.length && !error && !pending.length && <p className="py-8 text-center text-sm text-[var(--p-muted)]">{tr("لا عمليات بعد.", "No operations yet.")}</p>}
       <ul className="space-y-1">
         {items.map((a, i) => (

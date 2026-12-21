@@ -122,6 +122,7 @@ const MESSAGES: Array<[RegExp, string]> = [
   [/(sales|receivable|payable|inventory|tax|control|purchase expense|input tax asset).* accounts? (is|are) not configured|must be configured/i, "حسابات المحل الأساسية غير مكتملة. افتح التطبيق بحساب المالك مرة ليُكمل الإعداد، أو تواصل مع الدعم."],
   [/AI consent required|consent_required/i, "المساعد الذكي متوقف حتى يوافق صاحب المحل على إرسال بيانات المحل إليه. يوافق المالك من شاشة «الدعم»."],
   [/only an owner can allow the AI assistant/i, "صاحب المحل فقط يستطيع تفعيل المساعد الذكي."],
+  [/^(internal( server)? error|bad gateway|service unavailable|gateway time-?out|upstream .*|statement timeout.*|canceling statement due to statement timeout)$/i, "الخادم مشغول الآن. أعد المحاولة بعد قليل."],
   [/forbidden|not authenticated|permission denied/i, "لا تملك صلاحية تنفيذ هذه العملية. اطلبها من صاحب المحل."],
 ];
 

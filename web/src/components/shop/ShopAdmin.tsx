@@ -40,6 +40,7 @@ export function StaffSheet({ ctx, notify, onClose }: { ctx: ShopContext; notify:
   const lang = useLang();
   const [rows, setRows] = useState<StaffMember[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [way, setWay] = useState<"new" | "email">("new");
   const [name, setName] = useState("");
   const [login, setLogin] = useState("");
@@ -51,7 +52,7 @@ export function StaffSheet({ ctx, notify, onClose }: { ctx: ShopContext; notify:
   const [card, setCard] = useState<{ name: string; login: string; password: string } | null>(null);
   const [resetting, setResetting] = useState<string | null>(null);
   const load = useCallback(async () => {
-    try { setRows(await listStaff(supabase, ctx)); setLoaded(true); } catch (e) { notify("err", errText(e, tr)); }
+    try { setRows(await listStaff(supabase, ctx)); setLoaded(true); setFailed(false); } catch (e) { setFailed(true); notify("err", errText(e, tr)); }
   }, [ctx, notify, tr]);
   useEffect(() => { void load(); }, [load]);
 
@@ -134,7 +135,9 @@ export function StaffSheet({ ctx, notify, onClose }: { ctx: ShopContext; notify:
             </li>
           );
         })}
-        {!loaded && <li className="px-4 py-3 text-sm text-[var(--muted)]">{tr("جارِ التحميل…", "Loading…")}</li>}
+        {!loaded && (failed
+          ? <li className="flex items-center justify-between gap-2 px-4 py-3 text-sm">{tr("تعذر تحميل الموظفين.", "Could not load the staff.")}<button type="button" className="btn btn-soft" onClick={() => void load()}>{tr("أعد المحاولة", "Try again")}</button></li>
+          : <li className="px-4 py-3 text-sm text-[var(--muted)]">{tr("جارِ التحميل…", "Loading…")}</li>)}
       </ul>
       <form className="tile space-y-3 p-4" onSubmit={(e) => { e.preventDefault(); void add(); }}>
         <div className="font-bold">{tr("إضافة موظف", "Add staff member")}</div>

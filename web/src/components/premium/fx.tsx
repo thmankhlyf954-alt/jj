@@ -322,7 +322,7 @@ export function FxBadge({ ctx, cta = false, className = "" }: { ctx: ShopContext
     <>
       {label ? (
         <button type="button" onClick={() => setOpen(true)} aria-label={tr("تعديل سعر الصرف", "Edit exchange rate")}
-          className={`inline-flex items-center gap-1.5 rounded-full border border-[var(--p-line)] bg-[var(--p-gold-soft)] px-3 py-1 text-xs font-semibold text-[var(--ink)] ${className}`}>
+          className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--p-line)] bg-[var(--p-gold-soft)] px-3 py-1 text-xs font-semibold text-[var(--ink)] ${className}`}>
           {label}
         </button>
       ) : (

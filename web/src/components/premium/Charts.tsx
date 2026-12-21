@@ -31,7 +31,7 @@ const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : use
 
 const THEME = {
   grid: "var(--p-grid, #E6ECF5)",
-  muted: "var(--p-muted, #6B7A90)",
+  muted: "var(--p-muted, #5A687D)",
   surface: "var(--p-surface, #fff)",
   text: "var(--p-text, #0F1B33)",
   royal: "var(--p-royal, #1769E0)",

@@ -290,7 +290,7 @@ function PaletteBody({
       <div className="relative flex h-full w-full flex-col overflow-hidden bg-[var(--p-surface,#fff)] text-[var(--p-text,#0F1B33)] shadow-2xl sm:h-auto sm:max-h-[75vh] sm:max-w-2xl sm:rounded-2xl sm:border sm:border-[var(--p-line,#E4EAF3)]">
         {/* Search field */}
         <div className="flex items-center gap-3 border-b border-[var(--p-line,#E4EAF3)] px-4 py-3 sm:px-5">
-          <Search size={20} className="shrink-0 text-[var(--p-muted,#6B7A90)]" aria-hidden />
+          <Search size={20} className="shrink-0 text-[var(--p-muted,#5A687D)]" aria-hidden />
           <input
             ref={inputRef}
             type="search"
@@ -301,7 +301,7 @@ function PaletteBody({
             }}
             onKeyDown={onInputKey}
             placeholder={tr("ابحث في الأقسام والأصناف والعملاء والفواتير...", "Search sections, products, customers, invoices...")}
-            className="min-w-0 flex-1 bg-transparent py-1.5 text-base outline-none placeholder:text-[var(--p-muted,#6B7A90)] [&::-webkit-search-cancel-button]:hidden"
+            className="min-w-0 flex-1 bg-transparent py-1.5 text-base outline-none placeholder:text-[var(--p-muted,#5A687D)] [&::-webkit-search-cancel-button]:hidden"
             role="combobox"
             aria-expanded="true"
             aria-controls={`${uid}-list`}
@@ -320,7 +320,7 @@ function PaletteBody({
                 setActive(0);
                 inputRef.current?.focus();
               }}
-              className="hidden rounded-lg px-2 py-1 text-xs text-[var(--p-muted,#6B7A90)] hover:bg-[var(--p-royal-soft,#E8F1FD)] sm:block"
+              className="hidden rounded-lg px-2 py-1 text-xs text-[var(--p-muted,#5A687D)] hover:bg-[var(--p-royal-soft,#E8F1FD)] sm:block"
             >
               {tr("مسح", "Clear")}
             </button>
@@ -329,7 +329,7 @@ function PaletteBody({
             type="button"
             onClick={onClose}
             aria-label={tr("إغلاق", "Close")}
-            className="grid size-9 shrink-0 place-items-center rounded-xl text-[var(--p-muted,#6B7A90)] hover:bg-[var(--p-royal-soft,#E8F1FD)] hover:text-[var(--p-royal,#1769E0)]"
+            className="grid size-9 shrink-0 place-items-center rounded-xl text-[var(--p-muted,#5A687D)] hover:bg-[var(--p-royal-soft,#E8F1FD)] hover:text-[var(--p-royal,#1769E0)]"
           >
             <X size={18} aria-hidden />
           </button>
@@ -339,7 +339,7 @@ function PaletteBody({
         <div ref={listRef} id={`${uid}-list`} role="listbox" aria-label={tr("النتائج", "Results")} className="flex-1 overflow-y-auto overscroll-contain px-2 py-2 sm:px-3">
           {groups.map((g) => (
             <div key={g.id} role="group" aria-labelledby={`${uid}-g-${g.id}`} className="mb-1">
-              <div id={`${uid}-g-${g.id}`} className="px-3 pb-1 pt-2 text-xs font-semibold text-[var(--p-muted,#6B7A90)]">
+              <div id={`${uid}-g-${g.id}`} className="px-3 pb-1 pt-2 text-xs font-semibold text-[var(--p-muted,#5A687D)]">
                 {g.label}
               </div>
               {g.items.map((it) => {
@@ -384,7 +384,7 @@ function PaletteBody({
                       </span>
                       {it.sub && (
                         <span
-                          className={`block truncate text-xs ${on ? "opacity-80" : "text-[var(--p-muted,#6B7A90)]"}`}
+                          className={`block truncate text-xs ${on ? "opacity-80" : "text-[var(--p-muted,#5A687D)]"}`}
                         >
                           {it.subNum ? (
                             <span className="num" dir="ltr">
@@ -409,14 +409,14 @@ function PaletteBody({
           ))}
 
           {loading && (
-            <div className="flex items-center gap-2 px-3 py-3 text-xs text-[var(--p-muted,#6B7A90)]" role="status">
+            <div className="flex items-center gap-2 px-3 py-3 text-xs text-[var(--p-muted,#5A687D)]" role="status">
               <LoaderCircle size={14} className="animate-spin" aria-hidden />
               {tr("جارٍ تحميل البيانات...", "Loading data...")}
             </div>
           )}
 
           {empty && (
-            <div className="px-3 py-10 text-center text-sm text-[var(--p-muted,#6B7A90)]" role="status">
+            <div className="px-3 py-10 text-center text-sm text-[var(--p-muted,#5A687D)]" role="status">
               {tr("لا توجد نتائج مطابقة", "No matching results")}
               <span className="mt-1 block text-xs">
                 “{query.trim()}”
@@ -426,7 +426,7 @@ function PaletteBody({
         </div>
 
         {/* Footer hints */}
-        <div className="hidden items-center gap-4 border-t border-[var(--p-line,#E4EAF3)] px-5 py-2.5 text-xs text-[var(--p-muted,#6B7A90)] sm:flex">
+        <div className="hidden items-center gap-4 border-t border-[var(--p-line,#E4EAF3)] px-5 py-2.5 text-xs text-[var(--p-muted,#5A687D)] sm:flex">
           <Hint keys={["↑", "↓"]} label={tr("للتنقل", "to navigate")} />
           <span aria-hidden>·</span>
           <Hint keys={["Enter"]} label={tr("للفتح", "to open")} />

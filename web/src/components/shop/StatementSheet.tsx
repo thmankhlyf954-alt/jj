@@ -386,7 +386,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
           </div>
 
           {/* Actions: the statement goes to the customer as a picture first, text stays as a fallback. */}
-          <button type="button" disabled={imgBusy} className="btn mb-2 w-full !min-h-14 !bg-[#25D366] text-base font-bold !text-white" onClick={() => void sendImage()}>
+          <button type="button" disabled={imgBusy} className="btn mb-2 w-full !min-h-14 !bg-[#0F8A4B] text-base font-bold !text-white" onClick={() => void sendImage()}>
             <ImageIcon className="h-5 w-5" />{imgBusy ? tr("جارِ تجهيز الصورة…", "Preparing the picture…") : tr("إرسال الكشف كصورة (واتساب)", "Send as a picture (WhatsApp)")}
           </button>
           <div className={`grid gap-2 ${["grid-cols-1", "grid-cols-2", "grid-cols-3"][(isNative() ? 0 : 1) + (phone ? 1 : 0)]}`}>

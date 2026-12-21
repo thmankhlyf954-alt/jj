@@ -12,7 +12,7 @@ import {
   type ShopContext, type StockItem,
 } from "@/lib/shop";
 import { Sheet, type Notify } from "./ShopScreens";
-import { CategoryChips, matchCategory, packText, unitText } from "./ShopBits";
+import { CategoryChips, matchCategory, packText, unitText, LoadFailed } from "./ShopBits";
 import { ReceiveSheet, canReceive } from "./ReceiveSheet";
 import { parsePackSize } from "@/lib/pack";
 import { alertsOf, countAlerts, daysSince, groupByCategory, INV_ALERTS, INV_SORTS, shelfValue, sortItems, unitProfit, type InvAlert, type InvSort, type SalesActivity } from "@/lib/inventory-view";
@@ -47,11 +47,12 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
   const setSort = (v: InvSort) => { setSortState(v); try { localStorage.setItem("sama-inv-sort", v); } catch { /* storage blocked */ } };
   const setGrouped = (v: boolean) => { setGroupedState(v); try { localStorage.setItem("sama-inv-group", v ? "1" : "0"); } catch { /* storage blocked */ } };
 
+  const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
     try {
       const [list, activity] = await Promise.all([listInventory(supabase, ctx), listSalesActivity(supabase, ctx)]);
-      setItems(list); setActs(activity); setNow(Date.now());
-    } catch (e) { notify("err", errText(e, tr)); }
+      setItems(list); setActs(activity); setNow(Date.now()); setFailed(false);
+    } catch (e) { setFailed(true); notify("err", errText(e, tr)); }
     setLoaded(true);
   }, [ctx, notify, tr]);
   useEffect(() => { void load(); }, [load]);
@@ -165,7 +166,8 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
         </div>
         <FxBadge ctx={ctx} cta />
       </div>
-      <div className="grid grid-cols-3 gap-2">
+      {failed && !items.length && <LoadFailed onRetry={() => void load()} />}
+      {!(failed && !items.length) && <div className="grid grid-cols-3 gap-2">
         <div className="tile min-w-0 px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("أصناف متوفرة", "In stock")}</div><div className="num text-lg font-bold">{inStock.length}</div></div>
         <div className="tile min-w-0 px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("قيمة البضاعة", "Stock value")}</div><DualPrice ctx={ctx} minor={value} code={false} className="block text-lg font-bold" subClassName="truncate !text-[11px]" /></div>
         <button type="button" aria-pressed={show === "short"} onClick={() => setShow(show === "short" ? "all" : "short")}
@@ -173,7 +175,7 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
           <div className="text-xs text-[var(--muted)]">{show === "short" ? tr("تنقص · عرض الكل", "Low · show all") : tr("تنقص", "Low stock")}</div>
           <div className={`num text-lg font-bold ${lowCount ? "text-[var(--pome)]" : ""}`}>{lowCount}</div>
         </button>
-      </div>
+      </div>}
 
       <div className="flex gap-2">
         <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("ابحث عن صنف أو باركود", "Search items or barcode")} />
@@ -230,7 +232,7 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
         <ul className="tile divide-y divide-[var(--line)]">
           {shown.map(row)}
         </ul>
-      ) : loaded ? (
+      ) : failed && !items.length ? null : loaded ? (
         <div className="tile p-6 text-center">
           <p className="text-[15px] leading-7 text-[var(--muted)]">{items.length
             ? (show === "short" ? tr("لا أصناف ناقصة.", "Nothing is low.") : show !== "all" ? tr("لا أصناف بهذا التنبيه.", "No items with this alert.") : tr("لا أصناف بهذا البحث.", "No items match this search."))

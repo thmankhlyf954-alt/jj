@@ -95,3 +95,15 @@ export function useSoftConfirm() {
 
 /** A stable text for "the same operation" (bigints included). */
 export const opSig = (...parts: unknown[]) => JSON.stringify(parts, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
+
+/** Shown in place of a list that could not be loaded: never an empty list, which would read as "you have nothing". */
+export function LoadFailed({ onRetry, busy = false }: { onRetry: () => void; busy?: boolean }) {
+  const tr = useTr();
+  return (
+    <div role="alert" className="tile mt-4 space-y-3 p-6 text-center">
+      <p className="font-semibold">{tr("تعذر تحميل البيانات الآن", "Could not load the data now")}</p>
+      <p className="text-sm leading-6 text-[var(--muted)]">{tr("بياناتك محفوظة على الخادم ولم يتغيّر منها شيء. تحقق من الإنترنت ثم أعد المحاولة.", "Your data is safe on the server; nothing changed. Check the internet, then try again.")}</p>
+      <button type="button" onClick={onRetry} disabled={busy} className="btn btn-primary">{busy ? "…" : tr("أعد المحاولة", "Try again")}</button>
+    </div>
+  );
+}

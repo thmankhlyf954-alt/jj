@@ -590,7 +590,14 @@ test("login: one tap on «الدخول بحساب جوجل» goes to Google; the
   await expect(googleBtn).toBeVisible();
   await expect(page.getByPlaceholder("name@example.com")).toHaveCount(0);
   await page.getByRole("button", { name: "دخول الموظف، أو بالبريد وكلمة المرور" }).click();
-  await expect(page.getByPlaceholder("name@example.com")).toBeVisible();
+  // Staff sign in with the name the owner gave them; it becomes the account's inner address.
+  const tried: string[] = [];
+  await page.route("https://mock.supabase.co/auth/v1/token**", (r) => { tried.push(String((r.request().postDataJSON() as { email?: string }).email)); return r.fulfill({ status: 400, json: { code: "invalid_credentials", message: "Invalid login credentials" } }); });
+  await page.getByLabel("البريد أو اسم دخول الموظف").fill("Ahmad");
+  await page.locator("#login-password").fill("k7mw-29pt");
+  await page.getByRole("button", { name: "دخول", exact: true }).click();
+  await expect.poll(() => tried[0]).toBe("ahmad@staff.sama.invalid");
+  await expect(page.getByText("الاسم أو البريد أو كلمة المرور غير صحيحة.")).toBeVisible();
   await googleBtn.click();
   await expect.poll(() => authorize).toContain("provider=google");
 });
@@ -747,4 +754,25 @@ test("scan & sell: the same printed code read with a leading zero is the same it
   await page.goto("/");
   await page.locator(".p-fab").click();
   await expect(page.getByRole("dialog", { name: "شاحن سريع" })).toBeVisible();
+});
+
+test("a list that cannot be loaded says so and offers another try; it never looks like an empty shop", async ({ page }) => {
+  await mockBackend(page);
+  let broken = true;
+  await page.route(/rest\/v1\/(v_products_safe|v_stock|rpc\/(list_contact_balances|get_contact_balances|list_balances))|v_contact/, (r) => (broken ? r.fulfill({ status: 500, json: { message: "internal error" } }) : r.fallback()));
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (/^sama-(cache|copy|read)/.test(k)) localStorage.removeItem(k); });
+  const open = async (name: string) => { await page.getByRole("button", { name: "المزيد" }).click(); await page.getByRole("dialog").getByText(name, { exact: true }).first().click(); };
+  await open("المخزون");
+  await expect(page.getByText("تعذر تحميل البيانات الآن")).toBeVisible();
+  await expect(page.getByText(/لا أصناف بعد/)).toHaveCount(0);
+  await expect(page.getByText(/الخادم مشغول الآن/).first()).toBeVisible(); // never raw English
+  await open("المبيعات والفواتير");
+  await expect(page.getByText("تعذر تحميل البيانات الآن")).toBeVisible();
+  await expect(page.getByText(/لا أصناف بعد/)).toHaveCount(0);
+  broken = false;
+  await page.getByRole("button", { name: "أعد المحاولة" }).click();
+  await expect(page.getByText("مياه معدنية 500 مل").first()).toBeVisible();
+  await expect(page.getByText("تعذر تحميل البيانات الآن")).toHaveCount(0);
 });

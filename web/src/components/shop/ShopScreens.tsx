@@ -13,7 +13,7 @@ import { codeKey, findByCode } from "@/lib/barcode";
 import { isPack } from "@/lib/pack";
 import { useBarcodeScan } from "./BarcodeCamera";
 import { useImageMatch } from "./ImageMatch";
-import { CategoryChips, dateText, matchCategory, opSig, useSoftConfirm } from "./ShopBits";
+import { CategoryChips, LoadFailed, dateText, matchCategory, opSig, useSoftConfirm } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { amountDueToday, type LinkedDebt } from "@/lib/linked-debt";
 import { cacheKey, isLocalId, loadCache, mayQueue, saveCache } from "@/lib/outbox";
@@ -122,6 +122,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const [manualCode, setManualCode] = useState<string | null>(null);
   const seq = useRef(1);
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
   const autoScanned = useRef(false);
   const soft = useSoftConfirm();
 
@@ -137,7 +138,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     try {
       // Without a connection both lists come from the last saved copy plus what is queued here.
       const [p, c] = await Promise.all([listProducts(supabase, ctx), listContacts(supabase, ctx, who)]);
-      setProducts(p); setPeople(c);
+      setProducts(p); setPeople(c); setFailed(false);
       // Lines added from the saved copy follow the current price, unless the seller typed one.
       if (saved.length) setLines((ls) => ls.map((l) => {
         const was = l.productId ? saved.find((x) => x.id === l.productId) : undefined;
@@ -149,7 +150,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     } catch (e) {
       // Never opened online on this device: a new sale or purchase still works with new names.
       if (isOffline()) notify("ok", tr("لا يوجد اتصال: اكتب الأصناف بأسمائها، وتُحفظ وتُرسل عند عودة الإنترنت.", "Offline: type the items by name; they are saved and sent when the internet is back."));
-      else notify("err", errText(e, tr));
+      else { setFailed(true); notify("err", errText(e, tr)); }
     }
     setLoaded(true);
   }, [ctx, notify, sales, tr]);
@@ -452,7 +453,8 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
           );
         })}
       </div>
-      {!products.length && !q && (
+      {!products.length && failed && <LoadFailed onRetry={() => void load()} />}
+      {!products.length && !failed && !q && (
         <p className="mt-6 text-center text-[15px] leading-7 text-[var(--muted)]">
           {sales
             ? tr("لا أصناف بعد. اكتب اسم أول صنف تبيعه، أو امسح الباركود.", "No items yet. Type the name of the first item you sell, or scan its barcode.")
@@ -645,16 +647,19 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   const [savedLinked, setSavedLinked] = useState<Set<string>>(new Set());
   // Offline payments are allowed only once the dollar-linked list is known (fetched or saved).
   const [linkedKnown, setLinkedKnown] = useState(false);
+  // Until the first answer (or a saved copy) nothing is claimed about who owes what.
+  const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const load = useCallback(async () => {
     const copy = loadBalancesCopy(ctx);
     setSavedLinked(new Set(loadCache<string>(linkedIdsKey)));
     let saved = false;
     try { saved = typeof localStorage !== "undefined" && localStorage.getItem(linkedIdsKey) !== null; } catch { /* no storage */ }
     setLinkedKnown(saved);
-    if (copy?.length) setRows((cur) => (cur.length ? cur : applyQueued(copy, queuedNow(ctx))));
+    if (copy?.length) { setRows((cur) => (cur.length ? cur : applyQueued(copy, queuedNow(ctx)))); setState("ready"); }
     const offlineCopy = () => {
       // A saved empty list is a real answer (no debts); only "never saved" needs a connection.
-      if (copy) { setRows(applyQueued(copy, queuedNow(ctx))); return; }
+      if (copy) { setRows(applyQueued(copy, queuedNow(ctx))); setState("ready"); return; }
+      setState("failed");
       notify("ok", tr("لا يوجد اتصال، ولم تُحفظ الديون على هذا الجهاز بعد. افتح هذه الشاشة مرة مع الإنترنت.", "Offline, and debts were never saved on this device. Open this screen once while online."));
     };
     // Known to be offline: the saved copy at once, without waiting for requests that cannot succeed.
@@ -671,10 +676,10 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
         setSavedLinked(new Set(got.keys()));
         setLinkedKnown(true);
       }
-      setRows(applyQueued(b, queuedNow(ctx))); setLinked(l);
+      setRows(applyQueued(b, queuedNow(ctx))); setLinked(l); setState("ready");
     } catch (e) {
       if (isNetworkError(e instanceof Error ? e.message : String(e))) offlineCopy();
-      else notify("err", errText(e, tr));
+      else { setState((cur) => (cur === "ready" ? cur : "failed")); notify("err", errText(e, tr)); }
     }
   }, [ctx, notify, tr, linkedIdsKey]);
   useEffect(() => { void load(); }, [load]);
@@ -753,12 +758,12 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
         <button aria-pressed={side === "receivable"} onClick={() => { setSide("receivable"); setOpen(null); }}>{tr("الديون", "Debts")}</button>
         <button aria-pressed={side === "payable"} onClick={() => { setSide("payable"); setOpen(null); }}>{tr("دين خاص بي", "My debts")}</button>
       </div>
-      <div className="flex items-baseline justify-between px-1">
+      {state === "ready" && <div className="flex items-baseline justify-between px-1">
         <span className="text-sm text-[var(--muted)]">{side === "receivable"
           ? tr(`${shown.length} زبون`, `${shown.length} ${shown.length === 1 ? "customer" : "customers"}`)
           : tr(`${shown.length} مورد`, `${shown.length} ${shown.length === 1 ? "supplier" : "suppliers"}`)}</span>
         <DualPrice ctx={ctx} minor={sum} className={`text-end text-2xl font-bold ${side === "receivable" ? "text-[#8a5a00]" : "text-[var(--pome)]"}`} subClassName="!text-sm" />
-      </div>
+      </div>}
       {shown.length ? shown.map((b) => {
         const isOpen = open === b.contactId;
         return (
@@ -818,7 +823,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
             )}
           </div>
         );
-      }) : <p className="py-8 text-center text-[var(--muted)]">{side === "receivable" ? tr("لا أحد مدين لك الآن.", "No one owes you right now.") : tr("لست مديناً لأحد الآن.", "You don't owe anyone right now.")}</p>}
+      }) : state === "failed" ? <LoadFailed onRetry={() => { setState("loading"); void load(); }} /> : state === "loading" ? <p className="py-8 text-center text-[var(--muted)]">{tr("جارِ التحميل…", "Loading…")}</p> : <p className="py-8 text-center text-[var(--muted)]">{side === "receivable" ? tr("لا أحد مدين لك الآن.", "No one owes you right now.") : tr("لست مديناً لأحد الآن.", "You don't owe anyone right now.")}</p>}
     </div>
   );
 }
@@ -876,7 +881,7 @@ export function ReceiptView({ ctx, receipt, fresh, onClose, notify, onReturn }: 
         <p className="mt-4 text-center text-sm text-[var(--muted)]">{receipt.kind === "sales" ? tr("شكراً لزيارتكم", "Thank you for your visit") : tr("شكراً لتعاملكم", "Thank you for your business")}</p>
         <p className="mt-1 text-center text-[11px] text-[var(--muted)]">{tr("تم إنشاء الفاتورة ببرنامج سما المحاسبي", "Invoice made with Sama accounting app")}</p>
       </div>
-      <button type="button" disabled={imgBusy} className="btn mb-2 w-full !min-h-14 !bg-[#25D366] text-base font-bold !text-white" onClick={() => void sendImage()}>
+      <button type="button" disabled={imgBusy} className="btn mb-2 w-full !min-h-14 !bg-[#0F8A4B] text-base font-bold !text-white" onClick={() => void sendImage()}>
         <ImageIcon className="h-5 w-5" />{imgBusy ? tr("جارِ تجهيز الصورة…", "Preparing the picture…") : tr("إرسال الفاتورة كصورة (واتساب)", "Send as a picture (WhatsApp)")}
       </button>
       <div className="grid grid-cols-2 gap-2">
