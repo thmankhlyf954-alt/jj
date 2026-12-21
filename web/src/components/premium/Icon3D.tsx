@@ -766,8 +766,6 @@ const ICONS: Record<Icon3DName, Draw> = {
   ),
 };
 
-export const ICON3D_NAMES: Icon3DName[] = Object.keys(ICONS) as Icon3DName[];
-
 /* ------------------------------------------------------------------ */
 /* Components                                                          */
 /* ------------------------------------------------------------------ */

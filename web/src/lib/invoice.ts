@@ -77,23 +77,3 @@ export function computeInvoice(lines: InvoiceLineInput[]) {
   assertNonNegativeBigInt(total, "invoice total");
   return { lines: results, subtotal, discount, tax, total };
 }
-
-/** Weighted average cost, with all quantities and unit costs in their documented minor units. */
-export function weightedAvgCost(onHandMilli: bigint, avgMinor: bigint, incomingMilli: bigint, incomingCostMinor: bigint): bigint {
-  assertNonNegativeBigInt(onHandMilli, "on-hand quantity");
-  assertNonNegativeBigInt(avgMinor, "average unit cost");
-  assertNonNegativeBigInt(incomingMilli, "incoming quantity", false);
-  assertNonNegativeBigInt(incomingCostMinor, "incoming unit cost");
-  const totalQty = onHandMilli + incomingMilli;
-  assertNonNegativeBigInt(totalQty, "total quantity", false);
-  const totalValue = onHandMilli * avgMinor + incomingMilli * incomingCostMinor;
-  return roundDiv(totalValue, totalQty);
-}
-
-/** Issue stock only when sufficient quantity exists; negative stock is never silently created. */
-export function stockAfterIssue(onHandMilli: bigint, issuedMilli: bigint): bigint {
-  assertNonNegativeBigInt(onHandMilli, "on-hand quantity");
-  assertNonNegativeBigInt(issuedMilli, "issued quantity", false);
-  if (issuedMilli > onHandMilli) throw new Error("insufficient stock");
-  return onHandMilli - issuedMilli;
-}

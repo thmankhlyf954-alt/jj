@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { trialBalance, statements, deriveAlerts, toCSV } from "../web/src/lib/reports.ts";
-import { DICTS, translate, dirOf } from "../web/src/lib/i18n.ts";
+import { DICTS, translate } from "../web/src/lib/i18n.ts";
 import { NAV, navFor, roleAllows, CAN } from "../web/src/lib/nav.ts";
 
 const accounts = [
@@ -90,11 +90,9 @@ test("every nav item has labels in Arabic and English; both dictionaries have id
   }
 });
 
-test("translate falls back, interpolates, and direction follows language", () => {
+test("translate falls back and interpolates", () => {
   assert.equal(translate("en", "alert.unbalancedCurrency", { currency: "USD" }).includes("USD"), true);
   assert.equal(translate("ar", "no.such.key"), "no.such.key");
-  assert.equal(dirOf("ar"), "rtl");
-  assert.equal(dirOf("en"), "ltr");
 });
 
 test("menu follows account type; branches always reachable; enterprise sees all 12", () => {

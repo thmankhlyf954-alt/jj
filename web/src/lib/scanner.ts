@@ -34,8 +34,3 @@ export async function scanNative(): Promise<string | null> {
     throw e;
   }
 }
-
-/** Whether this browser can read barcodes from the camera by itself. */
-export function browserCanScan(): boolean {
-  return typeof window !== "undefined" && "BarcodeDetector" in window && !!navigator.mediaDevices?.getUserMedia;
-}

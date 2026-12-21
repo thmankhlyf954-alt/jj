@@ -2,7 +2,6 @@
 // status: "available" = وظيفة فعلية موجودة اليوم، "soon" = مخططة ولم تُبنَ بعد.
 
 export type AccountMode = "personal" | "retail" | "enterprise";
-export const ACCOUNT_MODES: AccountMode[] = ["personal", "retail", "enterprise"];
 
 export type NavId =
   | "home" | "accounting" | "sales" | "purchases" | "inventory" | "contacts"

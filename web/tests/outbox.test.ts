@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { flushOutbox, makeOfflineSale, outboxSummary, readOutbox, retryFailed, writeOutbox, type KV } from "../src/lib/outbox.ts";
+import { flushOutbox, makeOfflineTrade, outboxSummary, readOutbox, retryFailed, writeOutbox, type KV } from "../src/lib/outbox.ts";
 
+/** A queued sale. */
+const makeOfflineSale = (input: Omit<Parameters<typeof makeOfflineTrade>[0], "kind">) => makeOfflineTrade({ ...input, kind: "sales" });
 const mem = (): KV => { const m = new Map<string, string>(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) }; };
 const base = { orgId: "o", branchId: "b", currency: "SYP", cashboxId: "cb", contactId: null, date: "2026-12-02" };
 const line = { productId: "p1", name: "Cable", qtyMilli: 2000n, unitMinor: 500n };

@@ -3,7 +3,7 @@
 // bottom navigation with the prominent "add" button (phones), and the add / more sheets.
 import { useBackLayer } from "@/lib/use-back-layer";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bell, ChevronsLeft, ChevronsRight, Home, LogOut, Menu, Moon, ScanLine, Search, Sun, X } from "lucide-react";
+import { Bell, ChevronsLeft, ChevronsRight, Home, Menu, Moon, ScanLine, Search, Sun, X } from "lucide-react";
 import { Icon3D, SamaLogo, type Icon3DName, type Icon3DTone } from "./Icon3D";
 import { useLang, useTr } from "./i18n";
 import type { NavEntry } from "./nav";
@@ -281,4 +281,3 @@ export function MenuButton({ icon, children, onClick, danger }: { icon: ReactNod
   return <button type="button" role="menuitem" className={`p-menu-item ${danger ? "is-danger" : ""}`} onClick={onClick}>{icon}{children}</button>;
 }
 
-export { LogOut };

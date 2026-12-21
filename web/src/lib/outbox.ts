@@ -56,8 +56,6 @@ export type OutboxItem = OutboxTrade | OutboxExpense | OutboxPayment | OutboxCon
 
 export const LOCAL_PREFIX = "local-";
 export const isLocalId = (id: string | null | undefined): boolean => !!id && id.startsWith(LOCAL_PREFIX);
-/** @deprecated kept for older imports: every queued operation, not only sales. */
-export type OutboxSale = OutboxItem;
 
 export type KV = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
 
@@ -190,11 +188,6 @@ export function makeOfflineTrade(input: {
     paidMinor: input.paidMinor.toString(), totalMinor: input.totalMinor.toString(), date: input.date,
     createdAt: input.now ?? Date.now(), status: "pending", attempts: 0,
   };
-}
-
-/** Kept for existing callers: a queued sale. */
-export function makeOfflineSale(input: Omit<Parameters<typeof makeOfflineTrade>[0], "kind">): OutboxTrade {
-  return makeOfflineTrade({ ...input, kind: "sales" });
 }
 
 export function makeOfflineExpense(input: {

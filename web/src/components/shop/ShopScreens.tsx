@@ -2,8 +2,8 @@
 import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Camera, ChevronDown, ChevronUp, Home, Image as ImageIcon, Minus, MoreHorizontal, Package, Phone, Plus, Printer, RefreshCw, RotateCcw, ScanSearch, Share2, ShoppingCart,
-  Trash2, Truck, Users, Wallet, Wrench, X, Zap,
+  Camera, ChevronDown, ChevronUp, Home, Image as ImageIcon, Minus, MoreHorizontal, Phone, Plus, Printer, RotateCcw, ScanSearch, Share2, 
+  Trash2, Truck, Users, Wrench, X, Zap,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { shareNodeAsImage } from "@/lib/share-image";
@@ -26,10 +26,10 @@ import {
   type Receipt,
 } from "@/lib/share";
 import {
-  cartTotal, categoriesOf, listContacts, listLinkedDebts, receiveLinkedPayment, LOST_CONNECTION, listProducts, loadRecent, loadToday, recordExpense, recordTrade, settleBalance, syncOutbox,
+  cartTotal, categoriesOf, listContacts, listLinkedDebts, receiveLinkedPayment, LOST_CONNECTION, listProducts, recordExpense, recordTrade, settleBalance, syncOutbox,
   queueOfflineTrade, queueOfflineExpense, queueOfflinePayment, applyQueued, saveBalancesCopy, loadBalancesCopy,
   offlineProducts, offlineContacts, queueOfflineContact, addContactAnyway, canKeepOffline, resolvedTrade, queuedNow, listBalancesOnline,
-  type Balance, type CartLine, type RecentItem, type ShopContact, type ShopContext, type ShopProduct, type TodayFigures,
+  type Balance, type CartLine, type ShopContact, type ShopContext, type ShopProduct, 
 } from "@/lib/shop";
 
 export type Notify = (type: "ok" | "err", text: string) => void;
@@ -77,134 +77,6 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
         </div>
         {children}
       </div>
-    </div>
-  );
-}
-
-/* ================= اليوم ================= */
-export function TodayScreen({ ctx, notify, openReceipt, go, quick }: Base & { openReceipt: (id: string) => void; go: (tab: "debts") => void; quick?: (tab: "expense" | "debts") => void }) {
-  const tr = useTr();
-  const [data, setData] = useState<TodayFigures | null>(null);
-  const [recent, setRecent] = useState<RecentItem[]>([]);
-  const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => {
-    setBusy(true);
-    try {
-      const [t, r] = await Promise.all([loadToday(supabase, ctx), loadRecent(supabase, ctx)]);
-      setData(t); setRecent(r);
-    } catch (e) { notify("err", errText(e, tr)); }
-    setBusy(false);
-  }, [ctx, notify, tr]);
-  useEffect(() => { void load(); }, [load]);
-
-  const now = new Date();
-  const salesCountText = (n: number) => tr(`${n} فاتورة`, `${n} ${n === 1 ? "sale" : "sales"}`);
-  const row = (label: string, value: bigint, sign: "+" | "-", hint?: string) => (
-    <div className="flex items-baseline justify-between py-1.5">
-      <span className="text-[15px]">{label}{hint && <span className="ms-2 text-xs text-[var(--muted)]">{hint}</span>}</span>
-      <Money ctx={ctx} value={value} sign={sign === "-" ? "-" : undefined} className={`text-end text-[17px] font-semibold ${sign === "-" ? "text-[var(--pome)]" : ""}`} />
-    </div>
-  );
-
-  return (
-    <div>
-      <section className="band -mx-4 -mt-px rounded-b-[28px] px-4 pb-9 pt-1">
-        <div className="paper px-5 pb-5 pt-4">
-          <div className="mb-2 flex items-center justify-between text-sm text-[var(--muted)]">
-            <span>{tr("حساب اليوم حتى الساعة", "Today so far, as of")} <span className="num">{clock(now)}</span></span>
-            <button onClick={() => void load()} disabled={busy} aria-label={tr("تحديث", "Refresh")} className="rounded-lg p-1 text-[var(--night)]">
-              <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />
-            </button>
-          </div>
-          {!data ? <p className="py-8 text-center text-[var(--muted)]">{tr("جارِ الحساب…", "Calculating…")}</p> : data.profit ? (
-            <>
-              {row(tr("المبيعات", "Sales"), data.profit.revenue, "+", salesCountText(data.salesCount))}
-              {row(tr("تكلفة البضاعة المباعة", "Cost of goods sold"), data.profit.cogs, "-")}
-              {row(tr("المصاريف", "Expenses"), data.profit.expenses, "-")}
-              <div className="rule my-2" />
-              <div className="flex items-end justify-between pt-1">
-                <span className="text-base font-bold">{tr("ربح اليوم", "Today's profit")}</span>
-                <Money ctx={ctx} value={data.profit.net} className={`text-[34px] font-bold leading-none ${data.profit.net < 0n ? "text-[var(--pome)]" : "text-[var(--mint)]"}`} />
-              </div>
-              {data.profit.estimated && (
-                <p className="mt-3 rounded-lg bg-[var(--warn-soft)] px-3 py-2 text-[13px] leading-6 text-[#6b4a00]">
-                  {tr(
-                    "بعت أصنافاً لم تسجّل سعر شرائها، فالربح تقديري. سجّلها مرة في «شراء» ليصبح دقيقاً.",
-                    "You sold items with no purchase price recorded, so this profit is an estimate. Record them once under “Buy” to make it exact.",
-                  )}
-                </p>
-              )}
-            </>
-          ) : (
-            <div className="flex items-end justify-between pt-1">
-              <span className="text-base font-bold">{tr("بعت اليوم", "Sold today")}<span className="ms-2 text-xs font-normal text-[var(--muted)]">{salesCountText(data.salesCount)}</span></span>
-              <Money ctx={ctx} value={data.salesToday} className="text-[34px] font-bold leading-none text-[var(--mint)]" />
-            </div>
-          )}
-        </div>
-      </section>
-
-      {data && (
-        <div className="mt-6 space-y-3">
-          {quick && (
-            <div className="grid grid-cols-2 gap-3">
-              <button onClick={() => quick("expense")} className="btn btn-soft !min-h-12">{tr("سجّل مصروفاً", "Add expense")}</button>
-              <button onClick={() => quick("debts")} className="btn btn-soft !min-h-12">{tr("قبض دَين", "Collect debt")}</button>
-            </div>
-          )}
-          <div className="tile flex items-center gap-3 px-4 py-3">
-            <span className="grid h-10 w-10 place-items-center rounded-xl bg-[var(--night)] text-white"><Wallet className="h-5 w-5" /></span>
-            <span className="flex-1 text-[15px]">{tr("في الصندوق الآن", "Cash in drawer")}</span>
-            <Money ctx={ctx} value={data.cash} className="text-xl font-bold" />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <button onClick={() => go("debts")} className="tile px-4 py-3 text-start">
-              <div className="text-[13px] text-[var(--muted)]">{tr("الديون", "Debts")}</div>
-              <Money ctx={ctx} value={data.owedToMe} className="mt-1 block text-lg font-bold text-[#8a5a00]" />
-            </button>
-            <button onClick={() => go("debts")} className="tile px-4 py-3 text-start">
-              <div className="text-[13px] text-[var(--muted)]">{tr("دين خاص بي", "My debts")}</div>
-              <Money ctx={ctx} value={data.iOwe} className="mt-1 block text-lg font-bold text-[var(--pome)]" />
-            </button>
-          </div>
-
-          <section className="tile px-4 py-3">
-            <h3 className="mb-1 text-[15px] font-bold">{tr("آخر العمليات", "Recent activity")}</h3>
-            {recent.length ? (
-              <ul className="divide-y divide-[var(--line)]">
-                {recent.map((r) => (
-                  <li key={r.id}>
-                    <button onClick={() => openReceipt(r.id)} className="flex w-full items-center gap-3 py-2.5 text-start">
-                      <span className={`grid h-9 w-9 place-items-center rounded-lg ${r.kind === "sales" ? "bg-[var(--mint-soft)] text-[var(--mint)]" : "bg-[#e6ebf5] text-[var(--night)]"}`}>
-                        {r.kind === "sales" ? <ShoppingCart className="h-4 w-4" /> : <Package className="h-4 w-4" />}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[15px] font-semibold">{r.party ?? (r.kind === "sales" ? tr("بيع نقدي", "Cash sale") : tr("شراء", "Purchase"))}</span>
-                        <span className="text-xs text-[var(--muted)]"><span className="num">{clock(new Date(r.createdAt))}</span> {r.number}</span>
-                      </span>
-                      <span className="text-end">
-                        <Money ctx={ctx} value={r.total} className="block font-semibold" />
-                        {r.paid < r.total && <span className="text-xs font-semibold text-[#8a5a00]">{tr("دَين", "On credit")}</span>}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : <p className="py-3 text-sm text-[var(--muted)]">{tr("لا عمليات بعد. اضغط زر البيع الذهبي لتسجيل أول بيعة.", "Nothing yet. Tap the gold Sell button to record your first sale.")}</p>}
-          </section>
-
-          {data.lowStock.length > 0 && (
-            <section className="tile px-4 py-3">
-              <h3 className="mb-2 text-[15px] font-bold">{tr("ينفد قريباً", "Running low")}</h3>
-              <div className="flex flex-wrap gap-2">
-                {data.lowStock.map((p) => (
-                  <span key={p.name} className="chip bg-[var(--pome-soft)] px-3 py-1.5 text-sm text-[#8f2a2a]">{p.name} <span className="num font-bold">{qtyText(p.qtyMilli)}</span></span>
-                ))}
-              </div>
-            </section>
-          )}
-        </div>
-      )}
     </div>
   );
 }

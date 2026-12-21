@@ -2,17 +2,10 @@
 // ملاحظة: النماذج القديمة (الحسابات/القيود/الضوابط) ما زالت بالعربية فقط ولم تُترجم بعد.
 
 export type Lang = "ar" | "en";
-export const LANGS: Lang[] = ["ar", "en"];
-export const dirOf = (l: Lang): "rtl" | "ltr" => (l === "ar" ? "rtl" : "ltr");
 
 type Dict = Record<string, string>;
 
 const ar: Dict = {
-  "lang.name": "العربية",
-  "mode.label": "نمط الحساب",
-  "mode.personal": "شخصي",
-  "mode.retail": "محل / تاجر",
-  "mode.enterprise": "شركة / مؤسسة",
   "nav.home": "الرئيسية",
   "nav.accounting": "المالية والمحاسبة",
   "nav.sales": "المبيعات",
@@ -42,10 +35,6 @@ const ar: Dict = {
   "kpi.assets": "الأصول",
   "kpi.liabilities": "الالتزامات",
   "kpi.cash": "أرصدة الصناديق",
-  "kpi.branches": "الفروع",
-  "kpi.accounts": "الحسابات",
-  "kpi.cashboxes": "الصناديق",
-  "kpi.entries": "القيود المرحّلة",
   "alerts.title": "مركز التنبيهات",
   "alerts.none": "لا توجد تنبيهات حالياً.",
   "alert.unbalancedCurrency": "مجموع المدين لا يساوي الدائن في عملة {currency}. راجع القيود فوراً.",
@@ -54,8 +43,6 @@ const ar: Dict = {
   "alert.noBranches": "لا يوجد فرع بعد؛ يلزم فرع واحد على الأقل لترحيل القيود.",
   "alert.noAccounts": "لا توجد حسابات بعد؛ أضف دليل الحسابات.",
   "alert.noCashboxes": "لم تُضَف صناديق بعد.",
-  "acct.journal": "القيود اليومية",
-  "acct.coa": "دليل الحسابات",
   "reports.title": "التقارير المالية",
   "reports.trial": "ميزان المراجعة",
   "reports.income": "قائمة الدخل",
@@ -83,21 +70,9 @@ const ar: Dict = {
   "reports.currentEarnings": "أرباح الفترة الحالية",
   "reports.liabEquity": "الالتزامات + حقوق الملكية + الأرباح",
   "reports.check": "فرق التوازن",
-  "role.label": "دورك",
-  "role.owner": "مالك",
-  "role.admin": "مدير",
-  "role.accountant": "محاسب",
-  "role.cashier": "أمين صندوق",
-  "role.viewer": "مشاهد",
-  "role.readonly": "صلاحيتك الحالية للقراءة فقط في هذا القسم.",
 };
 
 const en: Dict = {
-  "lang.name": "English",
-  "mode.label": "Account type",
-  "mode.personal": "Personal",
-  "mode.retail": "Retail / Merchant",
-  "mode.enterprise": "Company / Enterprise",
   "nav.home": "Home",
   "nav.accounting": "Finance & Accounting",
   "nav.sales": "Sales",
@@ -127,10 +102,6 @@ const en: Dict = {
   "kpi.assets": "Assets",
   "kpi.liabilities": "Liabilities",
   "kpi.cash": "Cashbox balances",
-  "kpi.branches": "Branches",
-  "kpi.accounts": "Accounts",
-  "kpi.cashboxes": "Cashboxes",
-  "kpi.entries": "Posted entries",
   "alerts.title": "Alerts center",
   "alerts.none": "No alerts right now.",
   "alert.unbalancedCurrency": "Total debit does not equal total credit in {currency}. Review entries immediately.",
@@ -139,8 +110,6 @@ const en: Dict = {
   "alert.noBranches": "No branch yet; at least one branch is required to post entries.",
   "alert.noAccounts": "No accounts yet; add your chart of accounts.",
   "alert.noCashboxes": "No cashboxes added yet.",
-  "acct.journal": "Journal entries",
-  "acct.coa": "Chart of accounts",
   "reports.title": "Financial reports",
   "reports.trial": "Trial balance",
   "reports.income": "Income statement",
@@ -168,13 +137,6 @@ const en: Dict = {
   "reports.currentEarnings": "Current period earnings",
   "reports.liabEquity": "Liabilities + equity + earnings",
   "reports.check": "Imbalance",
-  "role.label": "Your role",
-  "role.owner": "Owner",
-  "role.admin": "Admin",
-  "role.accountant": "Accountant",
-  "role.cashier": "Cashier",
-  "role.viewer": "Viewer",
-  "role.readonly": "Your current role is read-only in this section.",
 };
 
 export const DICTS: Record<Lang, Dict> = { ar, en };
