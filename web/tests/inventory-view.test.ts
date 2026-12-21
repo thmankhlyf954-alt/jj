@@ -54,3 +54,41 @@ test("grouping: one group per category A→Z, uncategorised last, with in-stock 
   const total = g.reduce((t, x) => t + x.valueMinor, 0n);
   assert.equal(total, xs.reduce((t, i) => t + shelfValue(i), 0n), "groups add up to the whole list");
 });
+
+import { alertsOf, countAlerts, daysSince } from "../src/lib/inventory-view.ts";
+const NOW = Date.UTC(2026, 11, 21);
+const DAY = 86_400_000;
+
+test("alerts: out of stock, low by its minimum, sold at a loss, without a price", () => {
+  assert.deepEqual(alertsOf(item("a", { qtyMilli: 0n, price_minor: "100", cost_minor: "50" }), undefined, NOW), ["out"]);
+  assert.deepEqual(alertsOf(item("b", { qtyMilli: -2000n, price_minor: "100" }), undefined, NOW), ["out"]);
+  assert.deepEqual(alertsOf(item("c", { qtyMilli: 3000n, min_qty_milli: "3000", price_minor: "100" }), undefined, NOW), ["low"]);
+  assert.deepEqual(alertsOf(item("d", { qtyMilli: 4000n, min_qty_milli: "3000", price_minor: "100" }), undefined, NOW), []);
+  assert.deepEqual(alertsOf(item("e", { qtyMilli: 4000n, price_minor: "90", cost_minor: "100" }), undefined, NOW), ["loss"]);
+  assert.deepEqual(alertsOf(item("f", { qtyMilli: 4000n, price_minor: "100", cost_minor: "100" }), undefined, NOW), [], "selling at cost is not a loss");
+  assert.deepEqual(alertsOf(item("g", { qtyMilli: 4000n, price_minor: "0", cost_minor: "100" }), undefined, NOW), ["noPrice"]);
+  assert.deepEqual(alertsOf(item("h", { track_stock: false, qtyMilli: 0n, price_minor: "100" }), undefined, NOW), [], "a service is never out of stock");
+  // The average of recorded purchases decides the loss, not the card price.
+  assert.deepEqual(alertsOf(item("i", { qtyMilli: 2000n, price_minor: "120", cost_minor: "100", ownQtyMilli: 2000n, ownValueMinor: 300n }), undefined, NOW), ["loss"]);
+});
+
+test("alerts: stagnant = no restock and no sale in 30 days; unknown history never alerts", () => {
+  const s = item("s", { qtyMilli: 5000n, price_minor: "100" });
+  assert.deepEqual(alertsOf(s, { lastSoldAt: null, lastInAt: NOW - 40 * DAY }, NOW), ["stale"]);
+  assert.deepEqual(alertsOf(s, { lastSoldAt: NOW - 31 * DAY, lastInAt: NOW - 90 * DAY }, NOW), ["stale"]);
+  assert.deepEqual(alertsOf(s, { lastSoldAt: NOW - 5 * DAY, lastInAt: NOW - 90 * DAY }, NOW), [], "sold recently");
+  assert.deepEqual(alertsOf(s, { lastSoldAt: null, lastInAt: NOW - 10 * DAY }, NOW), [], "received recently");
+  assert.deepEqual(alertsOf(s, { lastSoldAt: NOW - 60 * DAY, lastInAt: NOW - 1 * DAY }, NOW), [], "restocked yesterday after a long gap: not stagnant yet");
+  assert.deepEqual(alertsOf(s, { lastSoldAt: null, lastInAt: null }, NOW), [], "no movement known");
+  assert.deepEqual(alertsOf(s, undefined, NOW), [], "history not loaded");
+  assert.deepEqual(alertsOf(item("z", { qtyMilli: 0n, price_minor: "100" }), { lastSoldAt: null, lastInAt: NOW - 90 * DAY }, NOW), ["out"], "nothing on the shelf is not stagnant");
+});
+
+test("alerts: counted per kind; days since", () => {
+  const xs = [item("1", { qtyMilli: 0n, price_minor: "0" }), item("2", { qtyMilli: 9000n, price_minor: "100" }), item("3", { qtyMilli: 9000n, price_minor: "50", cost_minor: "60" })];
+  const acts = new Map([["2", { lastSoldAt: null, lastInAt: NOW - 60 * DAY }]]);
+  assert.deepEqual(countAlerts(xs, acts, NOW), { out: 1, low: 0, loss: 1, noPrice: 1, stale: 1 });
+  assert.deepEqual(countAlerts(xs, null, NOW), { out: 1, low: 0, loss: 1, noPrice: 1, stale: 0 });
+  assert.equal(daysSince(NOW - 45 * DAY - 5, NOW), 45);
+  assert.equal(daysSince(NOW + 1000, NOW), 0);
+});

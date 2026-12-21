@@ -7,14 +7,14 @@ import { qtyText } from "@/lib/share";
 import { useBarcodeScan } from "./BarcodeCamera";
 import { ItemPhotos } from "./ImageMatch";
 import {
-  averageCost, categoriesOf, listInventory, recordOpeningStock, recordStockCount, saveProduct, UNITS,
+  averageCost, categoriesOf, listInventory, listSalesActivity, recordOpeningStock, recordStockCount, saveProduct, UNITS,
   type ShopContext, type StockItem,
 } from "@/lib/shop";
 import { Sheet, type Notify } from "./ShopScreens";
 import { CategoryChips, matchCategory, packText, unitText } from "./ShopBits";
 import { ReceiveSheet, canReceive } from "./ReceiveSheet";
 import { parsePackSize } from "@/lib/pack";
-import { groupByCategory, INV_SORTS, shelfValue, sortItems, unitProfit, type InvSort } from "@/lib/inventory-view";
+import { alertsOf, countAlerts, daysSince, groupByCategory, INV_ALERTS, INV_SORTS, shelfValue, sortItems, unitProfit, type InvAlert, type InvSort, type SalesActivity } from "@/lib/inventory-view";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { DualPrice, FxBadge, FxCurToggle, FxHint, useDual, type FxCur } from "@/components/premium/fx";
 
@@ -32,7 +32,9 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<StockItem | "new" | null>(null);
   const [newBarcode, setNewBarcode] = useState("");
-  const [show, setShow] = useState<"all" | "low">("all");
+  const [show, setShow] = useState<"all" | "short" | InvAlert>("all");
+  // When each item last sold (0085), for «راكد»; null = unknown, then nothing is called stagnant.
+  const [acts, setActs] = useState<Map<string, SalesActivity> | null>(null);
   const [receiving, setReceiving] = useState<StockItem | null>(null);
   // How the list is arranged; remembered on this device.
   const [sort, setSortState] = useState<InvSort>(() => {
@@ -43,7 +45,10 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
   const setGrouped = (v: boolean) => { setGroupedState(v); try { localStorage.setItem("sama-inv-group", v ? "1" : "0"); } catch { /* storage blocked */ } };
 
   const load = useCallback(async () => {
-    try { setItems(await listInventory(supabase, ctx)); } catch (e) { notify("err", errText(e, tr)); }
+    try {
+      const [list, activity] = await Promise.all([listInventory(supabase, ctx), listSalesActivity(supabase, ctx)]);
+      setItems(list); setActs(activity);
+    } catch (e) { notify("err", errText(e, tr)); }
     setLoaded(true);
   }, [ctx, notify, tr]);
   useEffect(() => { void load(); }, [load]);
@@ -53,7 +58,18 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
   const low = (i: StockItem) => i.track_stock && i.qtyMilli <= BigInt(i.min_qty_milli ?? "0") && (i.min_qty_milli !== null || i.qtyMilli <= 0n);
   const cats = useMemo(() => categoriesOf(items), [items]);
   const q = query.trim().toLowerCase();
-  const shown = sortItems(items.filter((i) => matchCategory(i.category, cat) && (show === "all" || low(i))
+  const now = Date.now();
+  const alertOf = (i: StockItem) => alertsOf(i, acts ? acts.get(i.id) ?? { lastSoldAt: null, lastInAt: null } : undefined, now);
+  const alertCounts = countAlerts(items, acts, now);
+  const alertLabel: Record<InvAlert, string> = {
+    out: tr("نفد", "Out"), low: tr("ينقص", "Low"), loss: tr("يُباع بخسارة", "Sold at a loss"), noPrice: tr("بلا سعر", "No price"),
+    stale: tr(`راكد ${30}+ يوماً`, `No sale 30+ days`),
+  };
+  const alertColor: Record<InvAlert, string> = {
+    out: "#B91C1C", low: "#C2410C", loss: "#B91C1C", noPrice: "#9a6b0b", stale: "#6D28D9",
+  };
+  const shown = sortItems(items.filter((i) => matchCategory(i.category, cat)
+    && (show === "all" || (show === "short" ? low(i) : alertOf(i).includes(show)))
     && (!q || i.name.toLowerCase().includes(q) || i.sku === query.trim())), sort);
   // Groups only when the list spans more than one category (a picked chip already is one).
   const groups = grouped && !cat ? groupByCategory(shown) : null;
@@ -82,6 +98,18 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
         <button onClick={() => setEditing(i)} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start">
           <span className="min-w-0 flex-1">
             <span className="block truncate font-semibold">{i.name}</span>
+            {alertOf(i).length > 0 && (
+              <span className="mb-0.5 mt-0.5 flex flex-wrap gap-1" data-alerts={alertOf(i).join(" ")}>
+                {alertOf(i).map((a) => {
+                  const act = acts?.get(i.id);
+                  const text = a === "stale"
+                    ? (act?.lastSoldAt != null ? tr(`لم يُبع منذ ${daysSince(act.lastSoldAt, now)} يوماً`, `No sale for ${daysSince(act.lastSoldAt, now)} days`) : tr("لم يُبع بعد", "Never sold"))
+                    : alertLabel[a];
+                  // Inline colours: readable on light and dark themes alike (white text on a solid colour).
+                  return <span key={a} className="rounded-md px-1.5 py-px text-[10.5px] font-bold" style={{ background: alertColor[a], color: "#FFFFFF" }}>{text}</span>;
+                })}
+              </span>
+            )}
             <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-[var(--muted)]">
               <span>{i.category ?? tr("بلا قسم", "Uncategorised")}</span>
               <span>{tr("بيع", "Sale")} <DualPrice ctx={ctx} minor={BigInt(i.price_minor)} code={false} inline className="font-semibold text-[var(--ink)]" subClassName="!text-[11px]" /></span>
@@ -140,9 +168,9 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
       <div className="grid grid-cols-3 gap-2">
         <div className="tile min-w-0 px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("أصناف متوفرة", "In stock")}</div><div className="num text-lg font-bold">{inStock.length}</div></div>
         <div className="tile min-w-0 px-3 py-2.5"><div className="text-xs text-[var(--muted)]">{tr("قيمة البضاعة", "Stock value")}</div><DualPrice ctx={ctx} minor={value} code={false} className="block text-lg font-bold" subClassName="truncate !text-[11px]" /></div>
-        <button type="button" aria-pressed={show === "low"} onClick={() => setShow(show === "low" ? "all" : "low")}
-          className={`tile min-w-0 px-3 py-2.5 text-start ${show === "low" ? "!border-[var(--pome)]" : ""}`}>
-          <div className="text-xs text-[var(--muted)]">{show === "low" ? tr("تنقص · عرض الكل", "Low · show all") : tr("تنقص", "Low stock")}</div>
+        <button type="button" aria-pressed={show === "short"} onClick={() => setShow(show === "short" ? "all" : "short")}
+          className={`tile min-w-0 px-3 py-2.5 text-start ${show === "short" ? "!border-[var(--pome)]" : ""}`}>
+          <div className="text-xs text-[var(--muted)]">{show === "short" ? tr("تنقص · عرض الكل", "Low · show all") : tr("تنقص", "Low stock")}</div>
           <div className={`num text-lg font-bold ${lowCount ? "text-[var(--pome)]" : ""}`}>{lowCount}</div>
         </button>
       </div>
@@ -151,6 +179,20 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
         <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("ابحث عن صنف أو باركود", "Search items or barcode")} />
         <button onClick={() => void scan()} className="btn btn-soft !px-3" aria-label={tr("البحث بالباركود", "Find by barcode")}><Camera className="h-5 w-5" /></button>
       </div>
+
+      {INV_ALERTS.some((a) => alertCounts[a] > 0) && (
+        <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label={tr("تنبيهات المخزون", "Stock alerts")}>
+          <span className="text-xs font-semibold text-[var(--muted)]">{tr("تنبيهات:", "Alerts:")}</span>
+          {INV_ALERTS.filter((a) => alertCounts[a] > 0).map((a) => (
+            <button key={a} type="button" aria-pressed={show === a} onClick={() => setShow(show === a ? "all" : a)}
+              // Solid colour with white text in both themes; the picked one gets a ring and a tick.
+              className={`chip shrink-0 px-3 py-1.5 text-[13px] font-semibold ${show === a ? "ring-2 ring-[var(--ink)] ring-offset-2 ring-offset-[var(--bg,#fff)]" : ""}`}
+              style={{ background: alertColor[a], color: "#FFFFFF" }}>
+              {show === a && "✓ "}{alertLabel[a]} <span className="num mx-1" dir="ltr">{alertCounts[a]}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       <CategoryChips cats={cats} value={cat} onChange={setCat} withNone={items.some((i) => !i.category)} />
 
@@ -191,7 +233,7 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
       ) : loaded ? (
         <div className="tile p-6 text-center">
           <p className="text-[15px] leading-7 text-[var(--muted)]">{items.length
-            ? (show === "low" ? tr("لا أصناف ناقصة.", "Nothing is low.") : tr("لا أصناف بهذا البحث.", "No items match this search."))
+            ? (show === "short" ? tr("لا أصناف ناقصة.", "Nothing is low.") : show !== "all" ? tr("لا أصناف بهذا التنبيه.", "No items with this alert.") : tr("لا أصناف بهذا البحث.", "No items match this search."))
             : tr("لا أصناف بعد. اضغط «صنف جديد» وأدخل الكمية الموجودة.", "No items yet. Tap “New item” and enter the quantity you have.")}</p>
         </div>
       ) : <p className="py-6 text-center text-[var(--muted)]">{tr("جارِ التحميل…", "Loading…")}</p>}

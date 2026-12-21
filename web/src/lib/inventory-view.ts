@@ -68,3 +68,45 @@ export function groupByCategory(items: readonly StockItem[]): InvGroup[] {
     };
   });
 }
+
+// ---------------------------------------------------------------------------------------------
+// Smart alerts: what needs the owner's attention in the stock. Each item may carry several.
+export type InvAlert = "out" | "low" | "loss" | "noPrice" | "stale";
+export const INV_ALERTS: readonly InvAlert[] = ["out", "low", "loss", "noPrice", "stale"];
+/** Days without a sale and without a restock (with stock on the shelf) that make an item stagnant. */
+export const STALE_DAYS = 30;
+
+export type SalesActivity = { lastSoldAt: number | null; lastInAt: number | null };
+
+export function alertsOf(i: StockItem, act: SalesActivity | undefined, now: number): InvAlert[] {
+  const out: InvAlert[] = [];
+  const counted = i.track_stock;
+  if (counted && i.qtyMilli <= 0n) out.push("out");
+  else if (counted && i.min_qty_milli !== null && i.qtyMilli <= BigInt(i.min_qty_milli)) out.push("low");
+  const price = BigInt(i.price_minor);
+  if (price <= 0n) out.push("noPrice");
+  else {
+    const c = unitCost(i);
+    if (c !== null && price < c) out.push("loss");
+  }
+  // Stagnant only when the sales history is known (act given) and the stock is not new.
+  if (act && counted && i.qtyMilli > 0n) {
+    const limit = now - STALE_DAYS * 86_400_000;
+    const oldStock = act.lastInAt !== null && act.lastInAt <= limit;
+    const noRecentSale = act.lastSoldAt === null || act.lastSoldAt <= limit;
+    if (oldStock && noRecentSale) out.push("stale");
+  }
+  return out;
+}
+
+/** How many items carry each alert. */
+export function countAlerts(items: readonly StockItem[], acts: ReadonlyMap<string, SalesActivity> | null, now: number): Record<InvAlert, number> {
+  const n: Record<InvAlert, number> = { out: 0, low: 0, loss: 0, noPrice: 0, stale: 0 };
+  for (const i of items) for (const a of alertsOf(i, acts ? acts.get(i.id) ?? { lastSoldAt: null, lastInAt: null } : undefined, now)) n[a]++;
+  return n;
+}
+
+/** Whole days since a moment, for «لم يُبع منذ N يوماً». */
+export function daysSince(at: number, now: number): number {
+  return Math.max(0, Math.floor((now - at) / 86_400_000));
+}

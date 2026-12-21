@@ -1404,6 +1404,21 @@ export async function listInventory(sb: SupabaseClient, ctx: ShopContext): Promi
   });
 }
 
+/** When each item last sold and was last restocked (0085), for the «راكد» alert. Null when the server
+ *  cannot tell (older database or offline): then no item is called stagnant. */
+export async function listSalesActivity(sb: SupabaseClient, ctx: ShopContext): Promise<Map<string, { lastSoldAt: number | null; lastInAt: number | null }> | null> {
+  try {
+    const { data, error } = await sb.rpc("get_product_sales_activity", { p_org: ctx.orgId });
+    if (error || !Array.isArray(data)) return null;
+    const at = (v: unknown) => { const t = typeof v === "string" ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null; };
+    const m = new Map<string, { lastSoldAt: number | null; lastInAt: number | null }>();
+    for (const r of data as Array<{ product_id: string; last_sold_at: unknown; last_in_at: unknown }>) {
+      m.set(r.product_id, { lastSoldAt: at(r.last_sold_at), lastInAt: at(r.last_in_at) });
+    }
+    return m;
+  } catch { return null; }
+}
+
 export function categoriesOf(items: Array<{ category: string | null }>): string[] {
   return [...new Set(items.map((i) => i.category?.trim()).filter((c): c is string => !!c))].sort((a, b) => a.localeCompare(b, "ar"));
 }
