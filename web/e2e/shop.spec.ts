@@ -690,3 +690,36 @@ test("boxes: a very large amount is shown whole inside its small square, never c
   const cut = await card.locator("[data-box]").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.getAttribute("data-box")));
   expect(cut).toEqual([]);
 });
+
+test("inventory alerts: out of stock and stagnant are flagged, counted, and filter the list", async ({ page }) => {
+  await mockBackend(page);
+  const day = 86_400_000;
+  await page.route("https://mock.supabase.co/rest/v1/rpc/get_product_sales_activity", (r) => r.fulfill({ json: [
+    { product_id: "p1", last_sold_at: new Date(Date.now() - 45 * day).toISOString(), last_in_at: new Date(Date.now() - 90 * day).toISOString() },
+  ] }));
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  const alerts = page.getByRole("group", { name: "تنبيهات المخزون" });
+  await expect(alerts.getByRole("button", { name: /نفد/ })).toContainText("1");
+  await expect(alerts.getByRole("button", { name: /راكد/ })).toContainText("1");
+  await expect(alerts.getByRole("button", { name: /بخسارة/ })).toHaveCount(0);
+  await expect(page.locator("[data-alerts]").filter({ hasText: "لم يُبع منذ 45 يوماً" })).toHaveCount(1);
+  // Only what is out of stock.
+  await alerts.getByRole("button", { name: /نفد/ }).click();
+  await expect(page.locator("li span.truncate.font-semibold")).toHaveText(["صابون غار حلبي"]);
+  await alerts.getByRole("button", { name: /نفد/ }).click();
+  await expect(page.locator("li span.truncate.font-semibold")).toHaveCount(2);
+});
+
+test("inventory alerts: without the sales history (older server) nothing is called stagnant", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  const alerts = page.getByRole("group", { name: "تنبيهات المخزون" });
+  await expect(alerts.getByRole("button", { name: /نفد/ })).toBeVisible();
+  await expect(alerts.getByRole("button", { name: /راكد/ })).toHaveCount(0);
+});
