@@ -19,6 +19,8 @@ type Common = {
   status: "pending" | "failed";
   error?: string;
   attempts: number;
+  /** Took over a lost online attempt: a copy saved since then may already include it. */
+  copiesUnsure?: true;
 };
 
 export type OutboxTrade = Common & {
@@ -85,6 +87,7 @@ export function normalizeItem(raw: unknown): OutboxItem | null {
     status: s.status === "failed" ? "failed" : "pending",
     error: typeof s.error === "string" ? s.error : undefined,
     attempts: typeof s.attempts === "number" ? s.attempts : 0,
+    ...(s.copiesUnsure === true ? { copiesUnsure: true as const } : {}),
   };
   const op = s.op ?? "trade";
   if (op === "trade") {

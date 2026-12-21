@@ -216,3 +216,102 @@ test("nothing in doubt: no extra requests", async () => {
   await loadDebtsOnline(sb, ctx);
   assert.equal(s.reads.some((r) => ["operation_requests", "contact_transactions", "journal_entries", "contacts"].includes(r)), false);
 });
+
+/* ---------- من المراجعة المستقلة ---------- */
+const stockCopy = (branch = "b1") => (JSON.parse(ls.getItem(`sama-cache:stock:o1:${branch}`) ?? "null") as { qty: Record<string, string> } | null)?.qty[P1];
+const wrapRpc = (sb: never, f: (fn: string, a: Record<string, string>, run: () => Promise<unknown>) => Promise<unknown>) => {
+  const o = sb as { rpc: (fn: string, a: never) => Promise<unknown> };
+  return { ...o, rpc: (fn: string, a: never) => f(fn, a, () => o.rpc(fn, a)) } as never;
+};
+
+test("names confirmed by a read while the queue is being sent keep their ids", async () => {
+  const { s, sb } = server();
+  const a = queueOfflineContact(ctx, "أ", "customer", "");
+  const b = queueOfflineContact(ctx, "ب", "customer", "");
+  queueOfflineTrade(ctx, "sales", [{ productId: P1, name: "A", qtyMilli: 1000n, unitMinor: 300n } as never], 0n, b);
+  await syncOutbox(sb, ctx); // «أ» reached the server, no reply
+  await syncOutbox(wrapRpc(sb, async (fn, args, run) => {
+    if (args.p_name === "ب") { s.keys.set(args.p_key, "real-b"); throw new TypeError("Failed to fetch"); }
+    s.lose = false;
+    try { return await run(); } finally { s.lose = true; }
+  }), ctx); // «ب» in doubt too
+  // Put «أ» back in doubt and let a read confirm «ب» while «أ» is on its way.
+  const { makeOfflineContact, writeOutbox } = await import("../src/lib/outbox.ts");
+  const again = { ...makeOfflineContact({ orgId: "o1", branchId: "b1", currency: "SYP", name: "ج", kind: "customer", phone: "", date: "2026-12-22" } as never), createdAt: 1 };
+  writeOutbox(box, [again, ...readOutbox(box)]);
+  s.lose = false;
+  await syncOutbox(wrapRpc(sb, async (fn, args, run) => {
+    if (args.p_name === "ج") { const r = await run(); await loadDebtsOnline(sb, ctx); return r; }
+    throw new TypeError("Failed to fetch");
+  }), ctx);
+  assert.ok(a);
+  const trade = queuedNow(ctx).find((x) => x.op === "trade");
+  assert.equal(trade?.op === "trade" && trade.contactId, "real-b");
+  assert.equal((await syncOutbox(sb, ctx)).failed, 0);
+});
+
+test("an operation that leaves the queue during a read is in the figures of that read", async () => {
+  const { s, sb } = server();
+  s.down = (w) => w === "record_shop_trade";
+  credit();
+  await syncOutbox(sb, ctx);
+  s.down = () => false; s.lose = false;
+  let once = true;
+  const real = sb as unknown as { from: (t: string) => Record<string, unknown> };
+  // The balances are read, then the queue is sent and answered before that read returns.
+  const slow = { ...real, from: (t: string) => {
+    const q = real.from(t);
+    if (!t.startsWith("v_contact_balances") || !once) return q;
+    once = false;
+    const then = q.then as (a: (v: unknown) => void, b: (e: unknown) => void) => void;
+    q.then = (ok: (v: unknown) => void, no: (e: unknown) => void) => then(async (v) => { await syncOutbox(sb, ctx); ok(v); }, no);
+    return q;
+  } } as never;
+  assert.equal(await debtShown(slow), 1300n);
+});
+
+test("a lost online sale whose effect is already in the saved copies is not moved again when replayed", async () => {
+  const { s, sb } = server();
+  const lines = [{ productId: P1, name: "A", qtyMilli: 1000n, unitMinor: 300n, pack: null } as never];
+  await assert.rejects(shop.recordTrade(sb, ctx, "sales", lines, 0n, C1 as never));
+  assert.equal(s.stock, 4000n);
+  await listProducts(sb, ctx);
+  await listBalances(sb, ctx);
+  queueOfflineTrade(ctx, "sales", lines, 0n, C1);
+  s.lose = false;
+  await syncOutbox(sb, ctx);
+  assert.equal(s.keys.size, 1);
+  assert.equal(stockCopy(), "4000");
+  assert.equal(offlineBalances(ctx, loadBalancesCopy(ctx)!)[0].amount, 1300n);
+});
+
+test("a sale of one branch confirmed while reading another branch's stock still moves its own copy", async () => {
+  const { sb } = server();
+  await listProducts(sb, ctx);
+  credit(3000n);
+  await syncOutbox(sb, ctx);
+  await listProducts(sb, { ...ctx, branchId: "b2" });
+  assert.equal(readOutbox(box).length, 0);
+  assert.equal(stockCopy("b1"), "2000");
+});
+
+test("a first credit sale to a saved customer shows as a debt, waiting and after it is sent", async () => {
+  const { s, sb } = server();
+  const { saveCache, cacheKey } = await import("../src/lib/outbox.ts");
+  saveCache(cacheKey("customers", "o1", "SYP"), [{ id: "c9", name: "جديد", kind: "customer", phone: null, currency: "SYP" }]);
+  saveBalancesCopy(ctx, []);
+  queueOfflineTrade(ctx, "sales", [{ productId: P1, name: "A", qtyMilli: 1000n, unitMinor: 300n } as never], 0n, "c9");
+  assert.equal(offlineBalances(ctx, loadBalancesCopy(ctx)!)[0]?.amount, 300n);
+  s.lose = false;
+  await syncOutbox(sb, ctx);
+  assert.equal(offlineBalances(ctx, loadBalancesCopy(ctx)!)[0]?.amount, 300n);
+});
+
+test("a payment the server took through the dollar-linked call is found by its own key", async () => {
+  const { s, sb } = server();
+  s.down = (w) => w === "post_contact_payment";
+  const p = queueOfflinePayment(ctx, { contactId: C1, name: "ع", phone: null, side: "receivable", amount: 1000n }, 400n);
+  await syncOutbox(sb, ctx);
+  s.keys.set(`${p.key}:pay`, "pay"); s.debt = 600n;
+  assert.equal(await debtShown(sb), 600n);
+});
