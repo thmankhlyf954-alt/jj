@@ -72,14 +72,13 @@ export function netProfit(b: Pick<ShopBoxes, "profit" | "expenses">): bigint {
 
 /**
  * The boxes with dollar-linked debts at today's rate instead of their last booked value.
- * A gain is profit still in the debts, as the server counts it once booked. A loss is taken from the
- * profit still in the debts first, then from the rest; the server, once it is booked, may split the
- * same total differently between "in debts" and "collected". Total profit and worth always agree.
+ * The difference is profit (or loss) still in the debts: nobody has paid, so what was collected does
+ * not move. The server counts it the same way once it is booked (0088).
  */
 export function revalueBoxes(b: ShopBoxes, difference: bigint): ShopBoxes {
   if (difference === 0n) return b;
-  const floor = b.pending < 0n ? b.pending : 0n;
-  const pending = b.pending + difference < floor ? floor : b.pending + difference;
-  const profit = b.profit + difference;
-  return { ...b, receivable: b.receivable + difference, worth: b.worth + difference, profit, pending, collected: profit - pending };
+  return {
+    ...b, receivable: b.receivable + difference, worth: b.worth + difference,
+    profit: b.profit + difference, pending: b.pending + difference,
+  };
 }

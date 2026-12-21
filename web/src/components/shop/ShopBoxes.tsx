@@ -139,7 +139,7 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
                 </div>
                 <span className="num text-[9px] font-bold leading-none" dir="ltr">{pct}%</span>
               </div>)}
-            {tile("pending", tr("ربح في الديون", "Profit in debts"), <HandCoins className="h-3.5 w-3.5" />, boxes.pending, boxes.currency, "linear-gradient(135deg,#FB923C,#C2410C)", () => go("debts"))}
+            {tile("pending", boxes.pending < 0n ? tr("خسارة في الديون", "Loss in debts") : tr("ربح في الديون", "Profit in debts"), <HandCoins className="h-3.5 w-3.5" />, boxes.pending, boxes.currency, "linear-gradient(135deg,#FB923C,#C2410C)", () => go("debts"))}
             {/* العام: what the shop is worth; tap for what it is made of. Wider when it would stand alone. */}
             {tile("general", <span className="flex items-center gap-1">{tr("العام", "Overall")}<ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden /></span>,
               <Landmark className="h-3.5 w-3.5" />, boxes.worth, boxes.currency, "linear-gradient(135deg,#6366F1,#4338CA 55%,#312E81)", () => setOpen((o) => !o),

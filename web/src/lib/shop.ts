@@ -951,8 +951,10 @@ export async function receiveLinkedPayment(
   if (amountMinor <= 0n) fail("اكتب المبلغ");
   if (amountMinor > dueMinor) fail("المبلغ أكبر من الدين بسعر اليوم");
   if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
-  const payload = { contact: contactId, branch: ctx.branchId, cashbox: ctx.cashboxId, amount: amountMinor, linked: true };
-  const { data, reused } = await keyed(ctx, `pay:${ctx.orgId}:${contactId}`, payload, "shop-pay-usd", (key, date) => sb.rpc("receive_linked_payment", {
+  // The same payload and key as a plain payment: if the customer was linked (or unlinked) after a
+  // payment whose reply was lost, the retry carries the first key and the server (0088) finds it.
+  const payload = paymentPayload(ctx, { contactId, side: "receivable" }, amountMinor);
+  const { data, reused } = await keyed(ctx, `pay:${ctx.orgId}:${contactId}`, payload, "shop-pay", (key, date) => sb.rpc("receive_linked_payment", {
     p_org: ctx.orgId, p_contact: contactId, p_branch: ctx.branchId, p_cashbox: ctx.cashboxId,
     p_amount_minor: amountMinor.toString(), p_date: date, p_key: key,
   }), "لم تُسجَّل الدفعة");

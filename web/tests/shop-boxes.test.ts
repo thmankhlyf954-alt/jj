@@ -62,9 +62,9 @@ test("dollar-linked debts at today's rate: the boxes still add up, cash and coll
   assert.equal(up.collected, b.collected);
   const down = revalueBoxes(b, -50000n); sums(down);
   assert.equal(down.pending, b.pending - 50000n);
-  // A loss larger than the profit still in debts eats into the rest; pending never goes below zero.
+  // A loss larger than the profit in the debts is a loss in the debts, never a negative collection.
   const deep = revalueBoxes(b, -266668n); sums(deep);
-  assert.equal(deep.pending, 0n);
-  assert.equal(deep.collected, b.collected - 1n);
+  assert.equal(deep.pending, -1n);
+  assert.equal(deep.collected, b.collected);
   assert.equal(revalueBoxes(b, 0n), b);
 });
