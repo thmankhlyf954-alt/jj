@@ -4,13 +4,13 @@
 -- 1. The shop's day is Syria's day. The app sends the phone's date with a new rate, but the server
 --    compared it with the UTC day: a rate saved between midnight and 03:00 was ignored until 03:00.
 -- 2. switch_shop_to_lira(org, rate): the owner of a dollar shop moves it to the lira in one step.
---    Old invoices and entries stay exactly as they were. What the shop holds today (cash and goods)
+--    Old invoices and entries stay exactly as they were. What the shop holds today (cash, goods, debts)
 --    leaves the dollar books and enters the lira books at the rate the owner confirms, through the
 --    same posting functions as every other operation, so each currency's ledger stays balanced.
 -- 3. A price that follows the rate remembers the lira price the owner typed and that day's rate, not
 --    a dollar figure in cents: 1,000 stays 1,000 (it used to become 1,000.62), and moves exactly
 --    in proportion when the rate changes.
--- Additive only: two nullable columns, nothing deleted.
+-- Additive only: three nullable columns, nothing deleted.
 
 create function public.shop_today() returns date
 language sql stable set search_path = pg_catalog as $$
@@ -52,7 +52,8 @@ end $$;
 
 alter table public.products
   add column if not exists follow_price_minor bigint check (follow_price_minor is null or follow_price_minor > 0),
-  add column if not exists follow_rate numeric(30,10) check (follow_rate is null or follow_rate > 0);
+  add column if not exists follow_rate numeric(30,10) check (follow_rate is null or follow_rate > 0),
+  add constraint products_follow_pair check ((follow_price_minor is null) = (follow_rate is null));
 comment on column public.products.follow_price_minor is 'Shop price typed by the owner for an item that follows the exchange rate';
 comment on column public.products.follow_rate is 'Exchange rate (1 list_currency = R shop currency) on the day that price was typed';
 
@@ -78,6 +79,14 @@ revoke all on function public.products_follow_rate() from public, anon, authenti
 create trigger products_follow_rate before update of price_minor, list_currency, list_price_minor, follow_price_minor, follow_rate on public.products
   for each row execute function public.products_follow_rate();
 
+-- A price below the rounding step is not rounded: 20 pounds with "nearest 50" would become 0.
+create or replace function public.derive_list_price(p_list_minor bigint, p_rate numeric, p_list_dec integer, p_shop_dec integer, p_step bigint)
+returns bigint
+language sql immutable set search_path = public as $$
+  select case when r.raw < greatest(p_step, 1) then round(r.raw) else round(r.raw / greatest(p_step, 1)) * greatest(p_step, 1) end::bigint
+  from (select p_list_minor::numeric * p_rate * power(10::numeric, p_shop_dec - p_list_dec) as raw) r;
+$$;
+
 create or replace function public.reprice_list_products(p_org uuid, p_list text)
 returns integer
 language plpgsql security definer set search_path = public, extensions, pg_temp as $$
@@ -98,7 +107,8 @@ begin
       select x.id, case
         when x.follow_price_minor is null then public.derive_list_price(x.list_price_minor, v_rate, v_ld, v_sd, v_step)
         when x.follow_rate = v_rate and v_step = 1 then x.follow_price_minor
-        else greatest(round(x.follow_price_minor::numeric * v_rate / x.follow_rate / v_step) * v_step, 1)::bigint end as price
+        when x.follow_price_minor::numeric * v_rate / x.follow_rate < v_step then greatest(round(x.follow_price_minor::numeric * v_rate / x.follow_rate), 1)::bigint
+        else (round(x.follow_price_minor::numeric * v_rate / x.follow_rate / v_step) * v_step)::bigint end as price
       from public.products x where x.org_id = p_org and x.list_currency = p_list and x.currency = r.currency
     ) q
     where p.id = q.id and p.price_minor is distinct from q.price;
@@ -160,6 +170,21 @@ end $$;
 revoke all on function public.follow_rate_for_all(uuid) from public, anon;
 grant execute on function public.follow_rate_for_all(uuid) to authenticated;
 
+-- From the switch on, no dollar entry can be booked: not by an older app, not by an operation still
+-- waiting on another phone. It is refused with a clear message instead of landing in a dead box.
+alter table public.organizations add column if not exists lira_since timestamptz;
+create function public.refuse_dollar_after_lira() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if exists (select 1 from public.organizations where id = new.org_id and lira_since is not null) then
+    raise exception 'this shop works in lira only since it was switched' using errcode = '22023';
+  end if;
+  return new;
+end $$;
+revoke all on function public.refuse_dollar_after_lira() from public, anon, authenticated;
+create trigger journal_lines_lira_only before insert on public.journal_lines
+  for each row when (new.currency = 'USD') execute function public.refuse_dollar_after_lira();
+
 create function public.switch_shop_to_lira(p_org uuid, p_rate text)
 returns jsonb
 language plpgsql security definer set search_path = public, extensions, pg_temp as $$
@@ -175,6 +200,9 @@ declare
   v_box uuid; v_box_account uuid;
   v_new uuid;
   v_res jsonb;
+  v_set public.org_settings%rowtype;
+  v_branch uuid; v_account uuid; v_entry uuid; v_sign int;
+  v_debts int := 0;
   v_key text := 'lira:' || p_org::text;
   r record; s record;
 begin
@@ -190,14 +218,6 @@ begin
   select upper(coalesce(default_currency, base_currency)) into v_from from public.organizations where id = p_org for update;
   if v_from = 'SYP' then return jsonb_build_object('switched', false, 'currency', 'SYP'); end if;
   if v_from <> 'USD' then raise exception 'only a dollar shop can be switched to the lira' using errcode = '22023'; end if;
-
-  -- An open dollar debt is a promise to a person: it is settled or cancelled first, never guessed.
-  if exists (
-    select 1 from public.contact_transactions where org_id = p_org and currency = v_from
-    group by contact_id, account_side having sum(amount_minor * direction) <> 0
-  ) then
-    raise exception 'open dollar debts must be settled before switching to the lira' using errcode = '22023';
-  end if;
 
   -- Goods kept outside any branch (very old data) cannot be posted to a branch: say so, never drop them.
   if exists (
@@ -217,6 +237,8 @@ begin
   select opening_balance_account_id, coalesce(list_price_step_minor, 1) into v_contra, v_step from public.org_settings where org_id = p_org;
   v_contra := coalesce(v_contra, public.owner_equity_account(p_org));
   v_step := coalesce(v_step, 1);
+  select * into v_set from public.org_settings where org_id = p_org;
+  select id into v_branch from public.branches where org_id = p_org order by name, id limit 1;
 
   -- Cash: each dollar box is emptied into the lira box of its branch, at the confirmed rate.
   for r in
@@ -246,7 +268,11 @@ begin
 
   -- Items. One that never moved changes its currency in place. One with history keeps that history
   -- and hands its code, photos and stock to a lira item of the same name.
-  for r in select * from public.products where org_id = p_org and currency = v_from and is_active order by id for update loop
+  for r in select * from public.products where org_id = p_org and currency = v_from
+             and (is_active or exists (select 1 from public.stock_movements m where m.org_id = p_org and m.product_id = products.id group by m.branch_id having sum(m.qty_milli) <> 0))
+           order by id for update loop
+    -- An archived item that still holds goods is converted too, and stays archived.
+    if not r.is_active then update public.products set is_active = true where id = r.id; end if;
     v_items := v_items + 1;
     v_lira := public.derive_list_price(r.price_minor, v_rate, 2, 2, v_step);
     if not exists (select 1 from public.stock_movements where org_id = p_org and product_id = r.id)
@@ -282,28 +308,56 @@ begin
       perform public.record_opening_stock(p_org, s.branch_id, v_new, s.qty::text, round(s.worth / s.qty * v_rate)::bigint::text, v_day, v_key || ':in:' || v_n);
     end loop;
     update public.product_image_prints set product_id = v_new where org_id = p_org and product_id = r.id;
-    update public.products set is_active = false where id = r.id;
+    update public.products set is_active = false where id = r.id or (id = v_new and not r.is_active);
   end loop;
 
-  -- Names without any movement simply change currency; the others are kept with their history and
-  -- appear again in lira.
-  for r in select * from public.contacts where org_id = p_org and currency = v_from and is_active for update loop
+  -- Names. One without any movement simply changes currency; the others keep their history and appear
+  -- again in lira, with what they owe (or are owed) today at the confirmed rate.
+  for r in select * from public.contacts c where c.org_id = p_org and c.currency = v_from
+             and (c.is_active or exists (select 1 from public.contact_transactions t where t.org_id = p_org and t.contact_id = c.id group by t.account_side having sum(t.amount_minor * t.direction) <> 0))
+           order by c.id for update loop
     v_names := v_names + 1;
     if not exists (select 1 from public.contact_transactions where org_id = p_org and contact_id = r.id)
        and not exists (select 1 from public.invoices where org_id = p_org and contact_id = r.id) then
       update public.contacts set currency = 'SYP', credit_limit_minor = round(r.credit_limit_minor * v_rate)::bigint where id = r.id;
-    else
-      insert into public.contacts(org_id, name, kind, phone, email, tax_number, currency, credit_limit_minor, notes, created_by, creation_key, request_hash)
-        values (p_org, r.name, r.kind, r.phone, r.email, r.tax_number, 'SYP', round(r.credit_limit_minor * v_rate)::bigint, r.notes, auth.uid(),
-                left(v_key || ':name:' || r.id::text, 120), extensions.digest(v_key || r.id::text, 'sha256'));
-      update public.contacts set is_active = false where id = r.id;
+      continue;
     end if;
+    insert into public.contacts(org_id, name, kind, phone, email, tax_number, currency, credit_limit_minor, notes, created_by, creation_key, request_hash)
+      values (p_org, r.name, r.kind, r.phone, r.email, r.tax_number, 'SYP', round(r.credit_limit_minor * v_rate)::bigint, r.notes, auth.uid(),
+              v_key || ':name:' || r.id::text, extensions.digest(v_key || r.id::text, 'sha256'))
+      returning id into v_new;
+    for s in
+      select t.account_side as side, sum(t.amount_minor * t.direction)::bigint as bal
+      from public.contact_transactions t where t.org_id = p_org and t.contact_id = r.id and t.currency = v_from
+      group by t.account_side having sum(t.amount_minor * t.direction) <> 0 order by 1
+    loop
+      v_debts := v_debts + 1;
+      v_account := case s.side when 'receivable' then v_set.receivable_account_id else v_set.payable_account_id end;
+      if v_account is null then raise exception 'configure receivable/payable and opening equity accounts first' using errcode = '22023'; end if;
+      v_sign := sign(s.bal)::int * case s.side when 'receivable' then 1 else -1 end; -- 1: the control account holds a debit
+      v_entry := public.post_journal_entry(p_org, v_branch, v_day, 'تحويل المحل إلى الليرة: الديون', v_key || ':debt-out:' || v_debts,
+        jsonb_build_array(
+          jsonb_build_object('account_id', v_account, 'currency', v_from, 'debit', case when v_sign < 0 then abs(s.bal) else 0 end::text, 'credit', case when v_sign > 0 then abs(s.bal) else 0 end::text),
+          jsonb_build_object('account_id', v_contra, 'currency', v_from, 'debit', case when v_sign > 0 then abs(s.bal) else 0 end::text, 'credit', case when v_sign < 0 then abs(s.bal) else 0 end::text)));
+      insert into public.contact_transactions(org_id, contact_id, branch_id, account_side, kind, currency, amount_minor, direction, source_type, source_id, journal_entry_id, idempotency_key, request_hash, created_by)
+        values (p_org, r.id, v_branch, s.side, 'adjustment', v_from, abs(s.bal), -sign(s.bal)::int, 'lira_switch', v_new, v_entry, v_key || ':debt-out:' || v_debts, extensions.digest(v_key || v_debts, 'sha256'), auth.uid());
+      v_lira := round(abs(s.bal)::numeric * v_rate)::bigint;
+      if v_lira = 0 then continue; end if;
+      v_entry := public.post_journal_entry(p_org, v_branch, v_day, 'تحويل المحل إلى الليرة: الديون', v_key || ':debt-in:' || v_debts,
+        jsonb_build_array(
+          jsonb_build_object('account_id', v_account, 'currency', 'SYP', 'debit', case when v_sign > 0 then v_lira else 0 end::text, 'credit', case when v_sign < 0 then v_lira else 0 end::text),
+          jsonb_build_object('account_id', v_contra, 'currency', 'SYP', 'debit', case when v_sign < 0 then v_lira else 0 end::text, 'credit', case when v_sign > 0 then v_lira else 0 end::text)));
+      insert into public.contact_transactions(org_id, contact_id, branch_id, account_side, kind, currency, amount_minor, direction, source_type, source_id, journal_entry_id, idempotency_key, request_hash, created_by)
+        values (p_org, v_new, v_branch, s.side, case when s.bal > 0 then 'opening_balance' else 'adjustment' end, 'SYP', v_lira, sign(s.bal)::int, 'lira_switch', r.id, v_entry, v_key || ':debt-in:' || v_debts, extensions.digest(v_key || ':in' || v_debts, 'sha256'), auth.uid());
+    end loop;
+    update public.contacts set is_active = false where id = r.id;
   end loop;
 
+  update public.organizations set lira_since = now() where id = p_org;
   insert into public.audit_logs(org_id, actor, action, entity, entity_id, data)
     values (p_org, auth.uid(), 'switch_to_lira', 'organization', p_org,
-            jsonb_build_object('from', v_from, 'rate', v_rate::text, 'items', v_items, 'boxes', v_boxes, 'names', v_names));
-  return jsonb_build_object('switched', true, 'currency', 'SYP', 'rate', trim_scale(v_rate)::text, 'items', v_items, 'boxes', v_boxes, 'names', v_names);
+            jsonb_build_object('from', v_from, 'rate', v_rate::text, 'items', v_items, 'boxes', v_boxes, 'names', v_names, 'debts', v_debts));
+  return jsonb_build_object('switched', true, 'currency', 'SYP', 'rate', trim_scale(v_rate)::text, 'items', v_items, 'boxes', v_boxes, 'names', v_names, 'debts', v_debts);
 end $$;
 revoke all on function public.switch_shop_to_lira(uuid, text) from public, anon;
 grant execute on function public.switch_shop_to_lira(uuid, text) to authenticated;

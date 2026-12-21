@@ -54,6 +54,23 @@ reset role;
 insert into auth.sessions(id, user_id) values ('54800000-0000-0000-0000-000000000001', 'c4800000-0000-0000-0000-000000000004');
 select lives_ok($$select public.finish_staff_reset(current_setting('t.org')::uuid, 'c4800000-0000-0000-0000-000000000001', 'c4800000-0000-0000-0000-000000000004')$$, 'a reset');
 select is((select count(*)::int from auth.sessions where user_id = 'c4800000-0000-0000-0000-000000000004'), 0, 'signs the old phone out');
+-- The old phone still holds an access token for a while: it reads nothing and cannot take the account back.
+create function public.with_session(u uuid, sid text) returns void language plpgsql as $$ begin
+  reset role;
+  perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated', 'session_id', sid)::text, true);
+  perform set_config('request.jwt.claim.sub', u::text, true);
+  set local role authenticated; end $$;
+select public.with_session('c4800000-0000-0000-0000-000000000004', '54800000-0000-0000-0000-000000000001');
+select is(public.has_role(current_setting('t.org')::uuid, array['cashier']::member_role[]), false, 'the old token has no role');
+select throws_ok($$select public.claim_session('old phone')$$, '42501', null, 'and cannot claim the account');
+reset role;
+insert into auth.sessions(id, user_id) values ('54800000-0000-0000-0000-000000000002', 'c4800000-0000-0000-0000-000000000004');
+select public.with_session('c4800000-0000-0000-0000-000000000004', '54800000-0000-0000-0000-000000000002');
+select lives_ok($$select public.claim_session('new phone')$$, 'the new sign-in claims it');
+select ok(public.has_role(current_setting('t.org')::uuid, array['cashier']::member_role[]), 'and works');
+select public.with_session('c4800000-0000-0000-0000-000000000004', '54800000-0000-0000-0000-000000000001');
+select is(public.has_role(current_setting('t.org')::uuid, array['cashier']::member_role[]), false, 'the old one still does not');
+reset role;
 insert into memberships(org_id, user_id, role) values (current_setting('t.other')::uuid, 'c4800000-0000-0000-0000-000000000004', 'cashier');
 select public.test_as('c4800000-0000-0000-0000-000000000001');
 select throws_ok($$select public.staff_reset_check(current_setting('t.org')::uuid, 'c4800000-0000-0000-0000-000000000004')$$, '42501', null, 'not while the person also works in another shop');

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { mockBackend, ORG } from "./mock";
+import { mockBackend, ORG, USER } from "./mock";
 
 test.beforeEach(async ({ page }) => {
   // A lira shop with today's rate: every amount also shows its dollar value under it.
@@ -96,4 +96,18 @@ test("a shop opened in dollars moves to the lira once, at the owner's rate; an o
   await go.click();
   await page.locator(".p-fab").waitFor();
   expect(calls.filter((c) => c.fn === "switch_shop_to_lira").map((c) => c.args)).toEqual([{ p_org: ORG, p_rate: "153" }]);
+});
+
+test("moving to the lira: a refused waiting operation can be dealt with there, so it never blocks the shop", async ({ page }) => {
+  await mockBackend(page);
+  await page.route(/rest\/v1\/memberships/, (r) => r.fulfill({ json: [{ org_id: ORG, role: "owner", organizations: { name: "بقالة سما", base_currency: "USD", default_currency: "USD" } }] }));
+  const failed = { op: "expense", key: "offline-exp-1", orgId: ORG, branchId: "b1", currency: "USD", amountMinor: "500", memo: "كهرباء", date: "2026-12-08", createdAt: 1, status: "failed", attempts: 1, error: "refused" };
+  await page.addInitScript(([k, v]) => { if (!localStorage.getItem("once")) { localStorage.setItem("once", "1"); localStorage.setItem(k, v); } }, [`sama-outbox:${ORG}:${USER}`, JSON.stringify([failed])]);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "المحل يعمل الآن بالليرة السورية" })).toBeVisible();
+  await expect(page.getByLabel("سعر الصرف")).toHaveCount(0);
+  await page.getByRole("button", { name: /مرفوض/ }).click();
+  await page.getByRole("button", { name: "حذف", exact: true }).click();
+  await page.getByRole("button", { name: "احذف", exact: true }).click();
+  await expect(page.getByLabel("سعر الصرف")).toBeVisible();
 });

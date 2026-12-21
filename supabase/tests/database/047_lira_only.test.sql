@@ -49,9 +49,13 @@ select public.test_as('c4700000-0000-0000-0000-000000000003');
 select throws_ok($$select public.switch_shop_to_lira(current_setting('t.org')::uuid, '153')$$, '42501', null, 'nor another shop''s owner');
 select public.test_as('c4700000-0000-0000-0000-000000000001');
 select throws_ok($$select public.switch_shop_to_lira(current_setting('t.org')::uuid, '0')$$, '22023', null, 'a zero rate is refused');
-select throws_ok($$select public.switch_shop_to_lira(current_setting('t.org')::uuid, '153')$$, '22023', 'open dollar debts must be settled before switching to the lira', 'an open dollar debt stops the switch');
-select is((select default_currency from organizations where id = current_setting('t.org')::uuid), 'USD', 'and nothing changed');
-select lives_ok($$select public.post_contact_payment('d4700000-0000-0000-0000-000000000001', 'receivable', current_setting('t.br')::uuid, current_setting('t.cb')::uuid, 'USD', '1000', public.shop_today(), 'pay-47')$$, 'the customer pays it');
+select lives_ok($$select public.post_contact_payment('d4700000-0000-0000-0000-000000000001', 'receivable', current_setting('t.br')::uuid, current_setting('t.cb')::uuid, 'USD', '400', public.shop_today(), 'pay-47')$$, 'the customer pays 4.00 of 10.00');
+reset role;
+-- A manager archived an item that still holds goods.
+insert into products(id, org_id, sku, name, currency, price_minor, cost_minor) values ('f4700000-0000-0000-0000-000000000003', current_setting('t.org')::uuid, 'A-3', 'Archived', 'USD', 500, 300);
+select public.test_as('c4700000-0000-0000-0000-000000000001');
+select public.record_opening_stock(current_setting('t.org')::uuid, current_setting('t.br')::uuid, 'f4700000-0000-0000-0000-000000000003', '2000', '300', public.shop_today(), 'op3');
+update public.products set is_active = false where id = 'f4700000-0000-0000-0000-000000000003';
 reset role;
 insert into lines47 select l.* from journal_lines l where org_id = current_setting('t.org')::uuid and not exists (select 1 from lines47 x where x.id = l.id);
 select public.test_as('c4700000-0000-0000-0000-000000000001');
@@ -64,12 +68,16 @@ select is((public.get_exchange_rates(current_setting('t.org')::uuid))->0->>'rate
 select is(public.switch_shop_to_lira(current_setting('t.org')::uuid, '999')->>'switched', 'false', 'a second press changes nothing');
 select is((public.get_exchange_rates(current_setting('t.org')::uuid))->0->>'rate', '153', 'not even the rate');
 
--- 20.00 in the box = 3,060.00; one piece at 6.67 = 1,020.51.
+-- 14.00 in the box = 2,142.00; one piece at 6.67 and two at 3.00 = 1,938.51; 6.00 owed = 918.00.
 create temp table boxes47 as select public.get_shop_boxes(current_setting('t.org')::uuid, 'SYP') as b;
-select is((select b->>'cash_minor' from boxes47), '306000', 'the cash is the same money in lira');
-select is((select b->>'stock_minor' from boxes47), '102051', 'the goods keep their cost');
+select is((select b->>'cash_minor' from boxes47), '214200', 'the cash is the same money in lira');
+select is((select b->>'stock_minor' from boxes47), '193851', 'the goods keep their cost');
+select is((select b->>'receivable_minor' from boxes47), '91800', 'the customer owes the same debt in lira');
+select is((select sum(t.amount_minor * t.direction)::bigint from contact_transactions t join contacts c on c.id = t.contact_id where c.org_id = current_setting('t.org')::uuid and c.name = 'Abu Ali' and c.is_active and t.currency = 'SYP'), 91800::bigint, 'on his own name');
+select is((select coalesce(sum(t.amount_minor * t.direction), 0)::bigint from contact_transactions t where t.org_id = current_setting('t.org')::uuid and t.currency = 'USD'), 0::bigint, 'and nothing in dollars');
+select is((select is_active::text || '/' || currency from products where org_id = current_setting('t.org')::uuid and sku = 'A-3'), 'false/SYP', 'an archived item''s goods are converted and it stays archived');
 select is((select b->>'profit_minor' from boxes47), '0', 'the switch is no profit and no loss');
-select is((select b->>'worth_minor' from boxes47), '408051', 'the shop is worth its cash and goods');
+select is((select b->>'worth_minor' from boxes47), '499851', 'the shop is worth its cash, goods and debts');
 select is((select (b->'other_cash'->0->>'minor')::bigint from boxes47), 0::bigint, 'no dollar is left in any box');
 
 select is((select count(*)::int from products where org_id = current_setting('t.org')::uuid and is_active and currency <> 'SYP'), 0, 'every item is in lira');
@@ -95,6 +103,21 @@ select is(public.get_shop_boxes(current_setting('t.org')::uuid, 'SYP')->>'profit
 select is((select price_minor from public.products where org_id = current_setting('t.org')::uuid and sku = 'A-1'), 153000::bigint, 'price before the new rate');
 select public.set_exchange_rate(current_setting('t.org')::uuid, 'USD', 'SYP', '160', public.shop_today(), 'manual');
 select is((select price_minor from public.products where org_id = current_setting('t.org')::uuid and sku = 'A-1'), 160000::bigint, 'the lira price follows a new rate at once');
+
+-- No dollar entry can be booked any more (an older app, or a sale still waiting on another phone).
+select throws_ok($$select public.record_shop_trade(current_setting('t.org')::uuid, current_setting('t.br')::uuid, 'sales', null, 'USD',
+  jsonb_build_array(jsonb_build_object('product_id', 'f4700000-0000-0000-0000-000000000002', 'qty_milli','1000','unit_minor','200')), '200', current_setting('t.cb')::uuid, 'late-usd', public.shop_today())$$, '22023', null, 'a late dollar sale is refused');
+select throws_ok($$select public.post_smart_expense(current_setting('t.org')::uuid, current_setting('t.br')::uuid, public.shop_today(), 'USD', '500', 'rent', 'late-exp')$$, '22023', 'this shop works in lira only since it was switched', 'and a late dollar expense');
+select is((public.get_shop_boxes(current_setting('t.org')::uuid, 'SYP')->'other_cash'->0->>'minor')::bigint, 0::bigint, 'the dollar box stays empty');
+
+-- A cheap item is never rounded down to nothing.
+create temp table cheap47 as select public.save_product(current_setting('t.org')::uuid, null, 'Cheap', 'C-1', null, 'unit', 'SYP', '2000', '1000', true, null) as id;
+select public.set_price_follows_rate(current_setting('t.org')::uuid, (select id from cheap47), true);
+select public.set_list_price_step(current_setting('t.org')::uuid, '5000');
+select is((select price_minor from public.products where id = (select id from cheap47)), 2000::bigint, '20 pounds with "nearest 50" stays 20');
+select is(public.derive_list_price(10, 153, 2, 2, 5000), 1530::bigint, 'also for an older dollar price');
+select public.set_list_price_step(current_setting('t.org')::uuid, '1');
+select throws_ok($$update public.products set follow_rate = null where id = (select id from cheap47)$$, '23514', null, 'a remembered price always has its rate');
 
 -- Prices that follow the rate keep what the owner typed.
 create temp table one47 as select public.save_product(current_setting('t.org')::uuid, null, 'Typed', 'T-1', null, 'unit', 'SYP', '100000', '50000', true, null) as id;

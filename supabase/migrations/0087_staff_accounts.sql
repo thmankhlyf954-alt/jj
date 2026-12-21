@@ -108,9 +108,41 @@ begin
     raise exception 'forbidden' using errcode = '42501';
   end if;
   delete from auth.sessions where user_id = p_user;
-  delete from public.device_sessions where user_id = p_user;
+  -- The old phone's access token lives up to an hour more. The account is held by a device that does
+  -- not exist (never "no device", which lets any token in) until the new sign-in claims it.
+  insert into public.device_sessions(user_id, session_id, device_label, claimed_at)
+    values (p_user, 'reset:' || gen_random_uuid()::text, null, now())
+    on conflict (user_id) do update set session_id = excluded.session_id, device_label = null, claimed_at = now();
   insert into public.audit_logs(org_id, actor, action, entity, data)
     values (p_org, p_actor, 'reset_staff_password', 'membership', jsonb_build_object('user', p_user));
 end $$;
 revoke all on function public.finish_staff_reset(uuid, uuid, uuid) from public, anon, authenticated;
 grant execute on function public.finish_staff_reset(uuid, uuid, uuid) to service_role;
+
+-- After a reset only a sign-in that still exists may claim the account: the old phone's token does not.
+create or replace function public.claim_session(p_label text)
+returns jsonb
+language plpgsql security definer set search_path = pg_catalog, public, auth, pg_temp as $$
+declare
+  v_user uuid := auth.uid();
+  v_sid text := public.jwt_session_id();
+  v_old public.device_sessions%rowtype;
+begin
+  if v_user is null then raise exception 'not authenticated' using errcode = '42501'; end if;
+  if v_sid is null then raise exception 'no session in the access token' using errcode = '22023'; end if;
+  select * into v_old from public.device_sessions where user_id = v_user for update;
+  if v_old.session_id like 'reset:%' and public.session_started(v_sid) is null then
+    raise exception 'signed in on another device: sign in again here' using errcode = '42501';
+  end if;
+  if v_old.user_id is not null and v_old.session_id <> v_sid
+     and public.session_started(v_sid) is not null and public.session_started(v_old.session_id) is not null
+     and public.session_started(v_sid) < public.session_started(v_old.session_id) then
+    raise exception 'signed in on another device: sign in again here' using errcode = '42501';
+  end if;
+  insert into public.device_sessions(user_id, session_id, device_label, claimed_at)
+  values (v_user, v_sid, left(nullif(btrim(coalesce(p_label, '')), ''), 120), now())
+  on conflict (user_id) do update set session_id = excluded.session_id, device_label = excluded.device_label, claimed_at = now();
+  return jsonb_build_object(
+    'replaced', v_old.user_id is not null and v_old.session_id <> v_sid,
+    'previous_label', case when v_old.user_id is not null and v_old.session_id <> v_sid then v_old.device_label end);
+end $$;

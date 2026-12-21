@@ -17,7 +17,7 @@ import { installErrorReporting } from "@/lib/error-report";
 import { checkDevice, deviceLabel, rememberKicked, takeKicked } from "@/lib/device-session";
 import { isNative, openExternal } from "@/lib/native-share";
 import { nativeGoogleSignIn } from "@/lib/native-oauth";
-import { createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, subscriptionState, switchToLira, SHOP_CURRENCY, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
+import { createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, subscriptionState, switchToLira, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { accountName, signInEmail } from "@/lib/staff-login";
 import { needsTodayRate } from "@/lib/cash-book";
 import { canManage, StaffSheet, subscriptionLine } from "./ShopAdmin";
@@ -550,13 +550,25 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     );
   }
 
+  const outboxBar = outbox.length > 0 && (
+    <OutboxBar ctx={ctx} items={outbox} open={outboxOpen} onToggle={() => setOutboxOpen((v) => !v)} onSync={() => void sync()}
+      onChange={(change) => {
+        // Applied to the stored queue as it is now (another tab or a sync may have changed it).
+        const box = outboxKey(ctx.orgId, ctx.userId);
+        const next = change(readOutbox(box));
+        writeOutbox(box, next); refreshOutbox(); if (next.some((x) => x.status === "pending")) void sync();
+      }} />
+  );
+
   // Every shop works in lira. A shop opened in dollars moves over once, at the rate its owner confirms.
-  if (ctx.currency !== SHOP_CURRENCY) {
+  // (A shop in any other currency keeps working as it is: the server converts dollars only.)
+  if (ctx.currency === "USD") {
     return (
       <Shell>
         {toast}
         <AuthFrame lang={lang} setLang={setLang}>
-          <LiraSwitch ctx={ctx} pending={outbox.length} online={!isOffline()} onSync={() => void sync()} notify={notify} onDone={() => { setPhase("loading"); void refresh(); }} onSignOut={() => void signOutClean()} />
+          {outboxBar}
+          <LiraSwitch ctx={ctx} pending={outbox.length} online={!isOffline()} notify={notify} onDone={() => { setPhase("loading"); void refresh(); }} onSignOut={() => void signOutClean()} />
         </AuthFrame>
       </Shell>
     );
@@ -657,15 +669,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                 <button className="btn btn-primary shrink-0" onClick={() => openExternal(update.url)}>{tr("تحديث", "Update")}</button>
               </div>
             )}
-            {outbox.length > 0 && (
-              <OutboxBar ctx={ctx} items={outbox} open={outboxOpen} onToggle={() => setOutboxOpen((v) => !v)} onSync={() => void sync()}
-                onChange={(change) => {
-                  // Applied to the stored queue as it is now (another tab or a sync may have changed it).
-                  const box = outboxKey(ctx.orgId, ctx.userId);
-                  const next = change(readOutbox(box));
-                  writeOutbox(box, next); refreshOutbox(); if (next.some((x) => x.status === "pending")) void sync();
-                }} />
-            )}
+            {outboxBar}
             {sub?.kind === "expired" && (
               <div className="mb-4 rounded-2xl border border-[var(--p-red)] bg-[var(--p-red-soft)] p-3 text-[14px] leading-6">
                 <b>{tr("انتهى الاشتراك.", "Subscription expired.")}</b> {tr("بياناتك محفوظة وتستطيع رؤيتها، ولتسجيل عمليات جديدة", "Your data is safe and visible. To record new transactions")} {manager ? tr("أدخل كود التفعيل.", "enter an activation code.") : tr("اطلب من صاحب المحل تفعيل الاشتراك.", "ask the shop owner to activate.")}
@@ -1016,8 +1020,8 @@ function NewPassword({ notify, onDone }: { notify: Notify; onDone: () => void })
 }
 
 /** Shown instead of the app in a dollar shop: one question (the rate), then the shop is in lira. */
-function LiraSwitch({ ctx, pending, online, onSync, notify, onDone, onSignOut }: {
-  ctx: ShopContext; pending: number; online: boolean; onSync: () => void; notify: Notify; onDone: () => void; onSignOut: () => void;
+function LiraSwitch({ ctx, pending, online, notify, onDone, onSignOut }: {
+  ctx: ShopContext; pending: number; online: boolean; notify: Notify; onDone: () => void; onSignOut: () => void;
 }) {
   const tr = useTr();
   const [rate, setRate] = useState("");
@@ -1038,16 +1042,13 @@ function LiraSwitch({ ctx, pending, online, onSync, notify, onDone, onSignOut }:
     <div className="p-card space-y-4 p-6">
       <h2 className="text-2xl font-bold">{tr("المحل يعمل الآن بالليرة السورية", "The shop now works in Syrian pounds")}</h2>
       <p className="text-sm leading-6 text-[var(--p-muted)]">
-        {tr(`«${ctx.orgName}» مفتوح بعملة ${ctx.currency}. تتحوّل الأسعار والصندوق والبضاعة إلى الليرة بسعر الصرف الذي تكتبه، وتبقى فواتيرك القديمة كما هي.`,
-          `“${ctx.orgName}” was opened in ${ctx.currency}. Prices, cash and goods move to pounds at the rate you enter; your old invoices stay as they are.`)}
+        {tr(`«${ctx.orgName}» مفتوح بعملة ${ctx.currency}. تتحوّل الأسعار والصندوق والبضاعة والديون إلى الليرة بسعر الصرف الذي تكتبه، وتبقى فواتيرك القديمة كما هي.`,
+          `“${ctx.orgName}” was opened in ${ctx.currency}. Prices, cash, goods and debts move to pounds at the rate you enter; your old invoices stay as they are.`)}
       </p>
       {ctx.role !== "owner" ? (
         <p className="rounded-xl bg-[var(--warn-soft,#FFF4DC)] px-3 py-2 text-sm leading-6 text-[#6b4a00]">{tr("اطلب من صاحب المحل أن يفتح التطبيق مرة ويكتب سعر الصرف.", "Ask the shop owner to open the app once and enter the rate.")}</p>
       ) : pending > 0 ? (
-        <div className="space-y-2 rounded-xl bg-[var(--warn-soft,#FFF4DC)] px-3 py-2 text-sm leading-6 text-[#6b4a00]">
-          <p>{tr(`على هذا الجهاز ${pending} عملية لم تُرسل بعد. أرسلها أولاً حتى لا تضيع.`, `${pending} operations on this device are not sent yet. Send them first so nothing is lost.`)}</p>
-          <button type="button" onClick={onSync} className="btn btn-soft w-full">{tr("إرسال الآن", "Send now")}</button>
-        </div>
+        <p className="rounded-xl bg-[var(--warn-soft,#FFF4DC)] px-3 py-2 text-sm leading-6 text-[#6b4a00]">{tr(`على هذا الجهاز ${pending} عملية لم تُسجَّل بعد. أرسلها أو احذفها من الشريط أعلاه، ثم حوّل المحل.`, `${pending} operations on this device are not recorded yet. Send or delete them from the bar above, then move the shop.`)}</p>
       ) : (
         <>
           <label className="block">
@@ -1055,6 +1056,7 @@ function LiraSwitch({ ctx, pending, online, onSync, notify, onDone, onSignOut }:
             <input className="field num" dir="ltr" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} placeholder="153" aria-label={tr("سعر الصرف", "Exchange rate")} />
           </label>
           {old && <OldLiraNote />}
+          <p className="text-[13px] leading-6 text-[var(--p-muted)]">{tr("إن كان موظفوك يبيعون على هواتف أخرى، فليفتحوا التطبيق مع الإنترنت أولاً حتى تُرسل عملياتهم. بعد التحويل لا تُقبل عملية بالدولار.", "If your staff sell on other phones, have them open the app online first so their operations are sent. After the move no dollar operation is accepted.")}</p>
           {!online && <p className="text-sm text-[var(--pome)]">{tr("يلزم اتصال بالإنترنت لهذه الخطوة.", "This step needs an internet connection.")}</p>}
           <button type="button" onClick={() => void go()} disabled={busy || !valid || old || !online} className="btn btn-primary w-full !min-h-12 text-base">{busy ? "…" : tr("حوّل المحل إلى الليرة", "Move the shop to pounds")}</button>
         </>

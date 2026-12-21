@@ -54,7 +54,7 @@ const MESSAGES: Array<[RegExp, string]> = [
   [/too many staff accounts today/i, "أُنشئت حسابات كثيرة اليوم. أعد المحاولة غداً."],
   [/staff accounts are not available yet/i, "إنشاء حسابات الموظفين غير مفعّل على الخادم بعد."],
   [/password changed but the old phone/i, "تغيّرت كلمة المرور، لكن الهاتف القديم ما زال داخلاً. أعد المحاولة."],
-  [/open dollar debts must be settled/i, "يوجد دَين مفتوح بالدولار. سدّده أو ألغِه أولاً، ثم حوّل المحل إلى الليرة."],
+  [/this shop works in lira only since it was switched/i, "هذه العملية بالدولار، من قبل تحويل المحل إلى الليرة، فلا تُسجَّل ولا تُلغى الآن. سجّلها من جديد بالليرة."],
   [/stock without a branch must be assigned/i, "توجد بضاعة قديمة بلا فرع. تواصل مع الدعم قبل التحويل."],
   [/only a dollar shop can be switched/i, "هذا المحل ليس بالدولار، فلا يلزم تحويله."],
   [/PGRST202.*(switch_shop_to_lira|set_price_follows_rate|follow_rate_for_all)|(switch_shop_to_lira|set_price_follows_rate|follow_rate_for_all).*(could not find|schema cache)/i, "قاعدة البيانات تحتاج تحديث 0086 قبل هذه الخطوة."],
