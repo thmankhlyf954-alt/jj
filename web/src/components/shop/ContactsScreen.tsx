@@ -206,7 +206,7 @@ export function ContactsScreen({ ctx, notify, onDone }: { ctx: ShopContext; noti
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-semibold">{sideLabel} <span className="num" dir="ltr">{loading ? "…" : rows.length}</span></span>
           <span className="block text-xs text-[var(--muted)]">
-            {side === "customers" ? tr("لك عندهم", "They owe you") : tr("عليك لهم", "You owe them")}
+            {side === "customers" ? tr("الديون", "Debts") : tr("عليك لهم", "You owe them")}
             {!loading && owing > 0 && <> · <span className="num" dir="ltr">{owing}</span> {tr("برصيد مفتوح", "with open balance")}</>}
           </span>
         </span>

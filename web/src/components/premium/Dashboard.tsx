@@ -128,7 +128,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
       tone: data.profit.net < 0n ? "text-[var(--p-red)]" : "" });
     list.push({ id: "cash", ar: "رصيد الصندوق", en: "Cash balance", icon: "wallet", tile: "orange", soft: "var(--p-orange-soft)", value: data.cash,
       sub: <span>{tr("الرصيد الحالي", "Current balance")}</span>, go: openPro ? () => openPro("cash") : undefined });
-    list.push({ id: "receivables", ar: "الديون المستحقة لك", en: "Receivables due", icon: "debts", tile: "gold", soft: "var(--p-gold-soft)", value: data.receivables, go: () => go("debts"),
+    list.push({ id: "receivables", ar: "الديون", en: "Debts", icon: "debts", tile: "gold", soft: "var(--p-gold-soft)", value: data.receivables, go: () => go("debts"),
       sub: <span>{tr("عليك للموردين:", "You owe:")} <Amount ctx={ctx} value={data.payables} className="font-semibold text-[var(--p-red)]" /></span> });
     if (fullAccess) list.push({ id: "stock", ar: "قيمة المخزون", en: "Inventory value", icon: "inventory", tile: "sky", soft: "var(--p-royal-soft)", value: data.inventoryValue, go: () => go("stock"),
       sub: <span>{tr("بسعر التكلفة", "At cost")}</span> });

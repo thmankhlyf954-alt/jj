@@ -5,6 +5,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { AlertTriangle, Clock, FileText, MessageCircle, Plus, RefreshCw, Users, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
+import { agingToday, parseLinkedDebts, type LinkedDebt } from "@/lib/linked-debt";
 import { resolveBranchSelection } from "@/lib/branch-selection";
 
 type Branch = { id: string; name: string };
@@ -52,6 +53,7 @@ export function DebtsProPanel({ orgId, role, branches, currencies, notify, askCo
   const [selectedBranchId, setSelectedBranchId] = useState("");
   const [summary, setSummary] = useState<AgingSum[]>([]);
   const [contacts, setContacts] = useState<DebtContact[]>([]);
+  const [linked, setLinked] = useState<Map<string, LinkedDebt>>(new Map());
   const [cashboxes, setCashboxes] = useState<Cashbox[]>([]);
   const [filterOnlyDebt, setFilterOnlyDebt] = useState(false);
   const [name, setName] = useState("");
@@ -80,14 +82,16 @@ export function DebtsProPanel({ orgId, role, branches, currencies, notify, askCo
     }
     setLoadError(null);
     setBusy(true);
-    const [reportRes, contactRes, boxRes] = await Promise.all([
+    const [reportRes, contactRes, boxRes, linkedRes] = await Promise.all([
       supabase.rpc("get_debts_aging_report", { p_org: orgId }),
       supabase.from("v_contacts_safe").select("id,name,phone,kind,currency,credit_limit_minor,notes").eq("org_id", orgId).eq("is_active", true).order("name"),
       supabase.from("cashboxes").select("id,org_id,branch_id,name,currency").eq("org_id", orgId).order("name"),
+      supabase.rpc("list_linked_debts", { p_org: orgId }),
     ]);
     if (requestId !== loadRequestRef.current) return;
     const failures = [
       ["دفتر الأطراف", reportRes.error], ["العملاء والموردون", contactRes.error], ["الصناديق", boxRes.error],
+      ["الديون المربوطة بالدولار", linkedRes.error],
     ].filter((item) => item[1] !== null);
     if (failures.length) {
       const message = `تعذر تحميل بيانات الديون كاملة: ${failures.map(([name, error]) => `${name}: ${(error as { message?: string } | null)?.message ?? "خطأ غير معروف"}`).join("؛ ")}`;
@@ -117,8 +121,12 @@ export function DebtsProPanel({ orgId, role, branches, currencies, notify, askCo
         });
       }
     }
-    setSummary(report?.summary ?? []);
-    setContacts(entries);
+    // The report holds booked values; dollar-linked customers are shown (and collected) at today's rate.
+    const links = parseLinkedDebts(linkedRes.data);
+    const today = agingToday(report?.summary ?? [], entries, links);
+    setLinked(links);
+    setSummary(today.summary);
+    setContacts(today.contacts);
     setCashboxes(boxRes.data ?? []);
   }, [orgId]);
 
@@ -196,7 +204,12 @@ export function DebtsProPanel({ orgId, role, branches, currencies, notify, askCo
         setBusy(true);
         const scope = `pro-pay:${orgId}:${contact.id}:${contact.account_side}`;
         const op = operationKey(scope, { contact: contact.id, side: contact.account_side, branchId, cashbox: cashbox.id, currency: contact.currency, amount }, "pro-pay", todayISO());
-        const { error } = await supabase.rpc("post_contact_payment", {
+        // A dollar-linked debt is revalued at today's rate, then received, in one server call.
+        const link = contact.account_side === "receivable" ? linked.get(contact.id) : undefined;
+        const { error } = link && link.due !== null && link.currency === contact.currency ? await supabase.rpc("receive_linked_payment", {
+          p_org: orgId, p_contact: contact.id, p_branch: branchId, p_cashbox: cashbox.id,
+          p_amount_minor: amount.toString(), p_date: op.date, p_key: op.key,
+        }) : await supabase.rpc("post_contact_payment", {
           p_contact: contact.id,
           p_side: contact.account_side,
           p_branch: branchId,
@@ -269,7 +282,7 @@ export function DebtsProPanel({ orgId, role, branches, currencies, notify, askCo
 
       {summary.map((row) => {
         const decimals = decOf(row.currency);
-        const label = row.account_side === "receivable" ? "ذمم العملاء المدينة" : "ذمم الموردين الدائنة";
+        const label = row.account_side === "receivable" ? "الديون" : "دين خاص بي";
         return (
           <section key={row.account_side + ":" + row.currency} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2">
             <div className="flex items-center justify-between gap-2 text-sm font-bold">
@@ -322,7 +335,7 @@ export function DebtsProPanel({ orgId, role, branches, currencies, notify, askCo
                 </div>
                 <div className="text-end shrink-0">
                   <div className="font-bold" dir="ltr">{formatMinor(contact.balance_minor, decimals)} {contact.currency}</div>
-                  <div className="text-xs text-slate-500">{isReceivable ? "مستحق لنا" : "مستحق علينا"}</div>
+                  <div className="text-xs text-slate-500">{isReceivable ? "الدين" : "دين خاص بي"}</div>
                   {contact.overdue_days > 0 && <span className="text-xs text-amber-700 inline-flex items-center gap-1"><AlertTriangle className="w-3.5 h-3.5" /> متأخر {contact.overdue_days} يوماً</span>}
                 </div>
               </div>

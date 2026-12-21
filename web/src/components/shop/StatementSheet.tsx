@@ -92,11 +92,14 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
   const canLink = sales && ctx.currency !== "USD";
   const mayLink = canLink && ["owner", "admin", "accountant"].includes(ctx.role);
   const [linked, setLinked] = useState<LinkedDebt | null>(null);
+  const [linkFailed, setLinkFailed] = useState(false);
   const [linkBusy, setLinkBusy] = useState(false);
   useEffect(() => {
     if (!canLink) return;
     let live = true;
-    getLinkedDebt(supabase, ctx, contact.id).then((d) => { if (live) setLinked(d); }).catch(() => { if (live) setLinked(null); });
+    getLinkedDebt(supabase, ctx, contact.id)
+      .then((d) => { if (live) { setLinked(d); setLinkFailed(false); } })
+      .catch(() => { if (live) { setLinked(null); setLinkFailed(true); } });
     return () => { live = false; };
   }, [canLink, ctx, contact.id, reload, version]);
   const toggleLink = async () => {
@@ -133,13 +136,17 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
   const phone = normalizePhone(contact.phone, dialCodeFor(ctx.currency));
   const now = new Date();
 
+  // A dollar-linked customer owes today's value, not the last booked balance.
+  const balance = data ? linked?.due ?? data.totals.balance : 0n;
+  const rateDiff = data ? balance - data.totals.balance : 0n;
+
   const text = () => data ? statementText({
     shop: ctx.orgName, contactName: contact.name, side: contact.side, currency: ctx.currency, decimals: ctx.decimals,
-    invoices: shown, totals: data.totals, movements: filtered ? undefined : data.movements,
+    invoices: shown, totals: data.totals, dueToday: linked?.due, movements: filtered ? undefined : data.movements,
     periodLabel: period !== "all" ? periodLabels[period][0] : query.trim() ? `بحث: ${query.trim()}` : undefined,
   }) : "";
 
-  const balanceColor = data && data.totals.balance === 0n ? MUTED : sales ? GOLD_TEXT : RED;
+  const balanceColor = data && balance === 0n ? MUTED : sales ? GOLD_TEXT : RED;
   const title = tr(`كشف حساب ${contact.name}`, `Statement — ${contact.name}`);
 
   return (
@@ -197,7 +204,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
               </div>
               <div className="stmt-card rounded-xl border-2 px-2 py-2.5" style={{ borderColor: sales ? GOLD : RED, background: SURFACE }}>
                 <div className="text-[11px]" style={{ color: MUTED }}>{sales ? tr("الباقي عليه", "Still owes") : tr("الباقي له", "Still owed")}</div>
-                <Money ctx={ctx} value={data.totals.balance} className="mt-0.5 block text-[15px] font-bold" style={{ color: balanceColor }} />
+                <Money ctx={ctx} value={balance} className="mt-0.5 block text-[15px] font-bold" style={{ color: balanceColor }} />
               </div>
             </div>
             {canLink && (linked || mayLink) && (
@@ -224,6 +231,16 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
                   </button>
                 )}
               </div>
+            )}
+            {rateDiff !== 0n && (
+              <p className="mt-2 text-center text-xs" style={{ color: MUTED }}>
+                {tr("فرق سعر الصرف", "Exchange-rate difference")} <Money ctx={ctx} value={rateDiff} className="font-semibold" />
+              </p>
+            )}
+            {linkFailed && (
+              <p className="stmt-noprint mt-2 rounded-lg px-3 py-2 text-xs leading-5" style={{ background: "var(--p-gold-soft, var(--warn-soft))", color: GOLD_TEXT }}>
+                {tr("تعذر التحقق من ربط الدَّين بالدولار؛ قد لا يكون الباقي بسعر اليوم.", "Couldn't check the dollar link; the balance may not be at today's rate.")}
+              </p>
             )}
             {data.totals.opening !== 0n && (
               <p className="mt-2 text-center text-xs" style={{ color: MUTED }}>

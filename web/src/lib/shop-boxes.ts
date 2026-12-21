@@ -69,3 +69,17 @@ export function collectedPercent(b: Pick<ShopBoxes, "profit" | "collected">): nu
 export function netProfit(b: Pick<ShopBoxes, "profit" | "expenses">): bigint {
   return b.profit - b.expenses;
 }
+
+/**
+ * The boxes with dollar-linked debts at today's rate instead of their last booked value.
+ * A gain is profit still in the debts, as the server counts it once booked. A loss is taken from the
+ * profit still in the debts first, then from the rest; the server, once it is booked, may split the
+ * same total differently between "in debts" and "collected". Total profit and worth always agree.
+ */
+export function revalueBoxes(b: ShopBoxes, difference: bigint): ShopBoxes {
+  if (difference === 0n) return b;
+  const floor = b.pending < 0n ? b.pending : 0n;
+  const pending = b.pending + difference < floor ? floor : b.pending + difference;
+  const profit = b.profit + difference;
+  return { ...b, receivable: b.receivable + difference, worth: b.worth + difference, profit, pending, collected: profit - pending };
+}

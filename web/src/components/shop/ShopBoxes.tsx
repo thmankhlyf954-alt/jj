@@ -8,8 +8,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, HandCoins, Landmark, Package, PiggyBank, RefreshCw, Wallet } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import type { ShopContext } from "@/lib/shop";
-import { collectedPercent, netProfit, parseShopBoxes, type ShopBoxes } from "@/lib/shop-boxes";
+import { listLinkedDebts, type ShopContext } from "@/lib/shop";
+import { unbookedDifference } from "@/lib/linked-debt";
+import { collectedPercent, netProfit, parseShopBoxes, revalueBoxes, type ShopBoxes } from "@/lib/shop-boxes";
 import { Money, otherOf, symbolOf, useDual } from "@/components/premium/fx";
 import { formatMinor } from "@/lib/money";
 import { decimalsOf } from "@/lib/fx";
@@ -23,8 +24,8 @@ function readSaved(org: string, cur: string): { boxes: ShopBoxes; at: number } |
   try {
     const raw = localStorage.getItem(KEY(org, cur));
     if (!raw) return null;
-    const o = JSON.parse(raw) as { data: unknown; at: number };
-    return { boxes: parseShopBoxes(o.data), at: Number(o.at) || 0 };
+    const o = JSON.parse(raw) as { data: unknown; at: number; fx?: string };
+    return { boxes: revalueBoxes(parseShopBoxes(o.data), BigInt(o.fx ?? "0")), at: Number(o.at) || 0 };
   } catch { return null; }
 }
 
@@ -55,21 +56,27 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
     try {
       // The boxes in the shop's own currency (0084). A server without it yet answers in the
       // company's currency, and the amounts are then shown in that currency (never relabelled).
-      let { data, error } = await supabase.rpc("get_shop_boxes", { p_org: ctx.orgId, p_currency: ctx.currency });
+      const [first, linked] = await Promise.all([
+        supabase.rpc("get_shop_boxes", { p_org: ctx.orgId, p_currency: ctx.currency }),
+        listLinkedDebts(supabase, ctx),
+      ]);
+      let { data, error } = first;
       if (error && (error.code === "PGRST202" || /could not find the function/i.test(error.message))) {
         ({ data, error } = await supabase.rpc("get_shop_boxes", { p_org: ctx.orgId }));
       }
       if (error) throw new Error(error.message);
       let b: ShopBoxes;
-      try { b = parseShopBoxes(data); } catch { setFailed("bad"); setBusy(false); return; } // figures that do not add up
+      let fx = 0n;
+      // The ledger holds linked debts at their last booked value; the boxes show them at today's rate.
+      try { b = parseShopBoxes(data); fx = unbookedDifference(linked, b.currency); b = revalueBoxes(b, fx); } catch { setFailed("bad"); setBusy(false); return; } // figures that do not add up
       setBoxes(b); setFresh(true); setFailed(""); setSavedAt(Date.now());
-      try { localStorage.setItem(KEY(ctx.orgId, ctx.currency), JSON.stringify({ data, at: Date.now() })); } catch { /* storage full or blocked */ }
+      try { localStorage.setItem(KEY(ctx.orgId, ctx.currency), JSON.stringify({ data, at: Date.now(), fx: fx.toString() })); } catch { /* storage full or blocked */ }
     } catch {
       // Keep the last good figures on screen (marked as not fresh); never show zeros instead.
       setFailed(typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "error");
     }
     setBusy(false);
-  }, [ctx.orgId, ctx.currency]);
+  }, [ctx]);
   useEffect(() => { void load(); }, [load, reloadKey]);
 
   const pct = boxes ? collectedPercent(boxes) : 0;
@@ -143,7 +150,7 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
               <dl className="space-y-1 px-3.5 py-3 text-[12.5px]">
                 <Line label={tr("الصندوق", "Cash")} sign="+" v={boxes.cash} ctx={ctx} cur={boxes.currency} />
                 <Line label={tr("البضاعة", "Goods")} sign="+" v={boxes.stock} ctx={ctx} cur={boxes.currency} />
-                <Line label={tr("لك على الزبائن", "Customers owe you")} sign="+" v={boxes.receivable} ctx={ctx} cur={boxes.currency} />
+                <Line label={tr("الديون", "Debts")} sign="+" v={boxes.receivable} ctx={ctx} cur={boxes.currency} />
                 <Line label={tr("عليك للموردين", "You owe suppliers")} sign="−" v={boxes.payable} ctx={ctx} cur={boxes.currency} />
                 {boxes.other !== 0n && <Line label={tr("أخرى", "Other")} sign="+" v={boxes.other} ctx={ctx} cur={boxes.currency} />}
                 <Line label={tr("الربح بعد المصروفات", "Profit after expenses")} sign="" v={netProfit(boxes)} ctx={ctx} cur={boxes.currency} />

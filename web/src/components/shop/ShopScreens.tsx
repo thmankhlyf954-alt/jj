@@ -15,7 +15,7 @@ import { useBarcodeScan } from "./BarcodeCamera";
 import { useImageMatch } from "./ImageMatch";
 import { CategoryChips, LoadFailed, dateText, matchCategory, opSig, useSoftConfirm } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
-import { amountDueToday, type LinkedDebt } from "@/lib/linked-debt";
+import type { LinkedDebt } from "@/lib/linked-debt";
 import { cacheKey, isLocalId, loadCache, mayQueue, saveCache } from "@/lib/outbox";
 import { isOffline } from "@/lib/offline-read";
 import { isNetworkError } from "@/lib/op-key";
@@ -27,9 +27,9 @@ import {
   type Receipt,
 } from "@/lib/share";
 import {
-  cartTotal, categoriesOf, listContacts, listLinkedDebts, receiveLinkedPayment, LOST_CONNECTION, listProducts, recordExpense, recordTrade, settleBalance, syncOutbox,
+  cartTotal, categoriesOf, listContacts, receiveLinkedPayment, LOST_CONNECTION, listProducts, recordExpense, recordTrade, settleBalance, syncOutbox,
   queueOfflineTrade, queueOfflineExpense, queueOfflinePayment, applyQueued, saveBalancesCopy, loadBalancesCopy,
-  offlineProducts, offlineContacts, queueOfflineContact, addContactAnyway, canKeepOffline, resolvedTrade, queuedNow, listBalancesOnline,
+  offlineProducts, offlineContacts, queueOfflineContact, addContactAnyway, canKeepOffline, resolvedTrade, queuedNow, loadDebtsOnline,
   type Balance, type CartLine, type ShopContact, type ShopContext, type ShopProduct, 
 } from "@/lib/shop";
 
@@ -667,15 +667,12 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
     try {
       // Send what is queued first, so an operation the server already has is not counted twice.
       await syncOutbox(supabase, ctx).catch(() => undefined);
-      const [b, got] = await Promise.all([listBalancesOnline(supabase, ctx), listLinkedDebts(supabase, ctx).catch(() => null)]);
-      const l = got ?? new Map<string, LinkedDebt>();
-      // The offline copy is kept only when the dollar-linked list is known too.
-      if (got) {
-        saveBalancesCopy(ctx, b);
-        saveCache(linkedIdsKey, [...got.keys()]);
-        setSavedLinked(new Set(got.keys()));
-        setLinkedKnown(true);
-      }
+      // Dollar-linked customers come at today's value; the offline copy keeps that value too.
+      const { rows: b, linked: l } = await loadDebtsOnline(supabase, ctx);
+      saveBalancesCopy(ctx, b);
+      saveCache(linkedIdsKey, [...l.keys()]);
+      setSavedLinked(new Set(l.keys()));
+      setLinkedKnown(true);
       setRows(applyQueued(b, queuedNow(ctx))); setLinked(l); setState("ready");
     } catch (e) {
       if (isNetworkError(e instanceof Error ? e.message : String(e))) offlineCopy();
@@ -684,10 +681,8 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   }, [ctx, notify, tr, linkedIdsKey]);
   useEffect(() => { void load(); }, [load]);
 
-  // A dollar-linked customer owes today's value of the dollar balance, not the last booked lira amount.
-  const dueOf = (b: Balance) => (b.side === "receivable" ? amountDueToday(b.amount, linked.get(b.contactId)) : b.amount);
   const shown = rows.filter((r) => r.side === side);
-  const sum = shown.reduce((t, r) => t + dueOf(r), 0n);
+  const sum = shown.reduce((t, r) => t + r.amount, 0n);
   const dial = dialCodeFor(ctx.currency);
 
   async function settle(b: Balance) {
@@ -726,7 +721,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
     setBusy(false);
   }
   function remind(b: Balance) {
-    const text = debtReminderText({ name: b.name, shop: ctx.orgName, amount: dueOf(b), currency: ctx.currency, decimals: ctx.decimals });
+    const text = debtReminderText({ name: b.name, shop: ctx.orgName, amount: b.amount, currency: ctx.currency, decimals: ctx.decimals });
     openExternal(whatsappLink(normalizePhone(b.phone, dial), text));
   }
   // The reminder as a picture: drawn off screen, turned into a PNG and shared (WhatsApp shows a photo).
@@ -736,9 +731,9 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
     const ld = linked.get(b.contactId);
     const d = new Date();
     setCard({
-      shop: ctx.orgName, name: b.name, amount: dueOf(b), currency: ctx.currency, decimals: ctx.decimals,
+      shop: ctx.orgName, name: b.name, amount: b.amount, currency: ctx.currency, decimals: ctx.decimals,
       usdCents: ld ? ld.linked : null,
-      equiv: (() => { const o = otherOf(ctx, dual, dueOf(b)); return o ? `${formatMinor(o.minor, o.decimals)} ${o.currency}` : null; })(),
+      equiv: (() => { const o = otherOf(ctx, dual, b.amount); return o ? `${formatMinor(o.minor, o.decimals)} ${o.currency}` : null; })(),
       date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
     });
   }
@@ -769,14 +764,14 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
         return (
           <div key={`${b.side}-${b.contactId}`} className="tile">
             <button className="flex w-full items-center gap-3 p-3 text-start" aria-expanded={isOpen}
-              onClick={() => { setOpen(isOpen ? null : b.contactId); setAmount(fmt(ctx, dueOf(b)).replace(/,/g, "")); }}>
+              onClick={() => { setOpen(isOpen ? null : b.contactId); setAmount(fmt(ctx, b.amount).replace(/,/g, "")); }}>
               <Initial name={b.name} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">{b.name}</span>
                 {b.phone && <span className="num text-xs text-[var(--muted)]">{b.phone}</span>}
               </span>
               <span className="text-end">
-                <DualPrice ctx={ctx} minor={dueOf(b)} className="text-end font-bold" />
+                <DualPrice ctx={ctx} minor={b.amount} className="text-end font-bold" />
                 {b.side === "receivable" && linked.get(b.contactId) && (
                   <span className="mt-0.5 block text-[11px] font-semibold text-[var(--p-green,#18B879)]">
                     {tr("يتبع سعر الصرف", "Follows the rate")} · $<span className="num" dir="ltr">{formatMinor(linked.get(b.contactId)!.linked, 2)}</span>

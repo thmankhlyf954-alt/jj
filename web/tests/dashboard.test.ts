@@ -295,6 +295,7 @@ const DASH = {
   stagnant_draft_invoices: 0,
 };
 
+let LINKED: unknown[] = [];
 function ownerRpc(name: string, args: Record<string, unknown>): Result {
   if (name === "get_executive_dashboard") return { data: DASH, error: null };
   // Databases without migration 0052: the dashboard falls back to paging invoices.
@@ -306,6 +307,7 @@ function ownerRpc(name: string, args: Record<string, unknown>): Result {
       ? { data: { accounts: [{ code: "4000", type: "revenue", currency: "USD", debit: "0", credit: "1000" }] }, error: null }
       : { data: SUMMARY, error: null };
   }
+  if (name === "list_linked_debts") return { data: LINKED, error: null };
   return { data: null, error: { message: `unexpected rpc ${name}` } };
 }
 
@@ -372,7 +374,7 @@ test("loadDashboard aggregates everything for an owner and stops paging on a sho
     { p_org: "org-1", p_from: r.prevFrom, p_to: r.prevTo },
   ]);
   assert.deepEqual(rpcCalls.find((c) => c.name === "get_executive_dashboard")?.args, { p_org: "org-1", p_stagnant_days: 30 });
-  assert.equal(rpcCalls.length, 4);
+  assert.equal(rpcCalls.length, 5);
 });
 
 test("loadDashboard uses the server aggregate and loads no invoice rows", async () => {
@@ -481,4 +483,14 @@ test("loadDashboard throws Arabic errors when invoices or the dashboard fail", a
     rpc: (name, args) => name === "get_executive_dashboard" ? { data: null, error: { message: "forbidden" } } : ownerRpc(name, args),
   });
   await assert.rejects(loadDashboard(badDash.sb, CTX, "7d"), /^Error: تعذر تحميل الأرقام: forbidden$/);
+});
+
+test("the debts figure uses today's value of dollar-linked customers", async () => {
+  LINKED = [{ contact_id: "c1", link_currency: "TRY", currency: "USD", linked_minor: "10", rate: "1", book_minor: "300", due_minor: "450" }];
+  try {
+    const { sb } = fakeClient({ invoicePage: () => ({ data: [], error: null }), rpc: ownerRpc, balances: BALANCES });
+    const d = await loadDashboard(sb, { ...CTX, orgId: "org-linked" }, "7d", "en");
+    assert.equal(d.receivables, 650n);
+    assert.equal(d.payables, 150n);
+  } finally { LINKED = []; }
 });

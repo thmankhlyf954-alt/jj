@@ -132,7 +132,7 @@ Deno.serve(async (req) => {
     // picture (costs, invoices, accounts) goes only to the advisor (cfo).
     const none = Promise.resolve({ data: [] as Record<string, unknown>[], error: null });
     const cfo = mode === "cfo", command = mode === "command";
-    const [orgR, curR, prR, ctR, invR, balR, accR] = await Promise.all([
+    const [orgR, curR, prR, ctR, invR, balR, accR, lnR] = await Promise.all([
       sb.from("organizations").select("id,name,base_currency").eq("id", orgId).maybeSingle(),
       sb.from("currencies").select("code,decimals"),
       cfo ? sb.from("products").select("id,name,currency,price_minor,cost_minor,track_stock").eq("org_id", orgId).limit(60)
@@ -141,18 +141,26 @@ Deno.serve(async (req) => {
       cfo ? sb.from("invoices").select("kind,status,currency,total_minor,paid_minor,issue_date,party_name").eq("org_id", orgId).order("created_at", { ascending: false }).limit(40) : none,
       cfo ? sb.from("v_account_balances").select("account_id,currency,debit,credit").eq("org_id", orgId).limit(200) : none,
       cfo ? sb.from("accounts").select("id,code,name,type").eq("org_id", orgId).limit(200) : none,
+      cfo || command ? sb.rpc("list_linked_debts", { p_org: orgId }) : none,
     ]);
     if (orgR.error || !orgR.data) {
       return done({ error: `Org access denied: ${orgR.error?.message ?? "forbidden"}` }, 403);
     }
-    const failed = [curR, prR, ctR, invR, balR, accR].find((r) => r.error);
+    const failed = [curR, prR, ctR, invR, balR, accR, lnR].find((r) => r.error);
     if (failed?.error) return done({ error: `Could not read shop data: ${failed.error.message}` }, 503);
+    // Dollar-linked customers owe today's value, not the last booked balance.
+    const dueToday = new Map(((lnR.data ?? []) as Array<{ contact_id: string; currency: string; due_minor: string | null }>)
+      .filter((d) => d.due_minor !== null).map((d) => [`${d.contact_id}:${d.currency}`, d.due_minor]));
+    const balances = ((ctR.data ?? []) as Record<string, unknown>[]).map((b) => {
+      const due = b.account_side === "receivable" ? dueToday.get(`${b.contact_id}:${b.currency}`) : undefined;
+      return due === undefined ? b : { ...b, balance_minor: due };
+    });
     const ctx: Record<string, unknown> = {
       org_name: orgR.data.name,
       base_currency: orgR.data.base_currency,
       today: new Date().toISOString().slice(0, 10),
       currencies: curR.data ?? [],
-      ...(cfo || command ? { products: prR.data ?? [], contact_balances: ctR.data ?? [] } : {}),
+      ...(cfo || command ? { products: prR.data ?? [], contact_balances: balances } : {}),
       ...(cfo ? {
         recent_invoices: invR.data ?? [],
         account_balances: (balR.data ?? []).map((b) => {
