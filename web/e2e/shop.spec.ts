@@ -78,7 +78,7 @@ test("offline: a debt payment uses the saved debts and is sent when the internet
   let offline = false;
   let paid = false;
   await page.route("https://mock.supabase.co/rest/v1/v_contact_balances*", (r) => (offline ? r.abort("internetdisconnected") : r.fulfill({ json: paid ? [] : [
-    { contact_id: "c1", name: "أبو خالد", phone: null, account_side: "receivable", currency: "USD", balance_minor: "1250" },
+    { contact_id: "c1", name: "أبو خالد", phone: null, account_side: "receivable", currency: "SYP", balance_minor: "1250" },
   ] })));
   await page.route("https://mock.supabase.co/rest/v1/rpc/post_contact_payment", async (r) => {
     if (offline) return r.abort("internetdisconnected");
@@ -187,7 +187,7 @@ test("selling: Enter on a partial search adds nothing; on an exact name it adds 
 test("a new cash box starts at zero; cash counted in it is the owner's money, not profit", async ({ page }) => {
   const calls = await mockBackend(page);
   await page.route("https://mock.supabase.co/rest/v1/rpc/get_cash_shift", (r) => r.fulfill({ json: {
-    cashbox_id: "cb1", cashbox_name: "صندوق الفرع 2 USD", currency: "USD", since: null, opening_minor: "0", expected_minor: "0",
+    cashbox_id: "cb1", cashbox_name: "صندوق الفرع 2 USD", currency: "SYP", since: null, opening_minor: "0", expected_minor: "0",
     groups: {}, sales_count: 0, last_count: null } }));
   await page.route("https://mock.supabase.co/rest/v1/rpc/record_cash_count", async (r) => {
     calls.push({ fn: "record_cash_count", args: JSON.parse(r.request().postData() || "{}") });
@@ -207,17 +207,15 @@ test("a new cash box starts at zero; cash counted in it is the owner's money, no
   await expect(page.getByText(/من مالك الخاص، وليس ربحاً/).first()).toBeVisible();
 });
 
-test("the four boxes on the home screen add up, in both currencies, and open their screens", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("sama-fx:11111111-1111-1111-1111-111111111111", JSON.stringify({ local: "SYP", rate: "13000" })));
+test("the four boxes on the home screen add up, with their dollar value, and open their screens", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("sama-fx:11111111-1111-1111-1111-111111111111", JSON.stringify({ local: "SYP", rate: "153" })));
   await mockBackend(page);
   await page.goto("/");
   const card = page.getByTestId("shop-boxes");
   await expect(card.locator("[data-box=cash]")).toContainText("150.00");
-  await expect(card.locator("[data-box=cash-SYP]")).toContainText("صندوق SYP"); // the lira box: its own square
-  await expect(card.locator("[data-box=cash-SYP]")).toContainText("2,500,000.00");
-  await expect(card.locator("[data-box=cash-SYP]")).toContainText("192.31"); // ≈ in dollars at 13,000
+  await expect(card.locator("[data-box=cash]")).toContainText("0.98"); // its dollar value at 153
   await expect(card.locator("[data-box=stock]")).toContainText("3,200.00");
-  await expect(card.locator("[data-box=stock]")).toContainText("41,600,000.00"); // ≈ in lira at 13,000
+  await expect(card.locator("[data-box=stock]")).toContainText("20.92"); // ≈ in dollars at 153
   await expect(card.locator("[data-box=collected]")).toContainText("610.00");
   await expect(card.locator("[data-box=collected]")).toContainText("95%");
   await expect(card.locator("[data-box=pending]")).toContainText("30.00");
@@ -235,7 +233,7 @@ test("the four boxes on the home screen add up, in both currencies, and open the
 
 test("figures that do not add up are never shown as boxes", async ({ page }) => {
   await mockBackend(page);
-  await page.route("https://mock.supabase.co/rest/v1/rpc/get_shop_boxes", (r) => r.fulfill({ json: { currency: "USD", cash_minor: "1", other_cash: [], stock_minor: "0",
+  await page.route("https://mock.supabase.co/rest/v1/rpc/get_shop_boxes", (r) => r.fulfill({ json: { currency: "SYP", cash_minor: "1", other_cash: [], stock_minor: "0",
     receivable_minor: "0", payable_minor: "0", profit_minor: "5", collected_profit_minor: "1", pending_profit_minor: "1", expenses_minor: "0", worth_minor: "1", other_minor: "0" } }));
   await page.goto("/");
   const card = page.getByTestId("shop-boxes");
@@ -405,30 +403,28 @@ test("today's net profit shows in the blue header for the owner", async ({ page 
   await expect(page.locator(".p-welcome").getByText("مبيعات اليوم")).toBeVisible();
 });
 
-test("two currencies: pay part in dollars and part in pounds; the change and the debt are worked out", async ({ page }) => {
+test("paying in pounds: what is short, the change, and the debt are worked out with their dollar value", async ({ page }) => {
   const calls = await mockBackend(page);
-  await page.addInitScript((org) => localStorage.setItem(`sama-fx:${org}`, JSON.stringify({ local: "SYP", rate: "13000" })), ORG);
+  await page.addInitScript((org) => localStorage.setItem(`sama-fx:${org}`, JSON.stringify({ local: "SYP", rate: "153" })), ORG);
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
   await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
   await page.getByRole("button", { name: "فاتورة مورد" }).click();
   await page.getByText("مياه معدنية 500 مل").first().click();
-  await page.getByPlaceholder("سعر الشراء").fill("10");
-  // $10.00 total: $5 + 52,000 SYP (= $4) is $1 short; adding 26,000 SYP more leaves $1 change.
-  await page.getByLabel("دفعت للمورد (USD)").fill("5");
-  await page.getByLabel("دفعت للمورد (SYP)").fill("52000");
-  await expect(page.getByText(/ناقص/)).toBeVisible();
-  await page.getByLabel("دفعت للمورد (SYP)").fill("78000");
-  await expect(page.getByText(/الباقي لك/)).toBeVisible();
-  // On credit, 13,000 SYP paid now is recorded as exactly $1.00.
+  await page.getByPlaceholder("سعر الشراء").fill("1530");
+  const paid = page.getByLabel("دفعت للمورد (لحساب الباقي)");
+  await paid.fill("1377");
+  await expect(page.getByText(/ناقص/)).toContainText("153.00 SYP (≈ 1.00 $)");
+  await paid.fill("2000");
+  await expect(page.getByText(/الباقي لك/)).toContainText("470.00 SYP");
   await page.getByRole("button", { name: "دَين" }).click();
   await page.getByLabel("المورد").selectOption("s1");
-  await page.getByLabel("دفعت له الآن (اختياري) (SYP)").fill("13000");
-  await expect(page.getByText(/يبقى ديناً/)).toBeVisible();
+  await page.getByLabel("دفعت له الآن (اختياري)").fill("530");
+  await expect(page.getByText(/يبقى ديناً/)).toContainText("1,000.00 SYP");
   await page.getByRole("button", { name: "شراء", exact: true }).click();
   await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
-  expect(calls.find((c) => c.fn === "record_shop_trade")!.args.p_paid_minor).toBe("100");
+  expect(calls.find((c) => c.fn === "record_shop_trade")!.args).toMatchObject({ p_currency: "SYP", p_paid_minor: "53000", p_lines: [{ qty_milli: "24000", unit_minor: "6375" }] }); // a carton of 24
 });
 
 test("repair the app: checks every part, fixes a damaged saved copy, keeps offline sales", async ({ page }) => {
@@ -507,33 +503,11 @@ test("inventory is one screen: every item, a new item, and receiving goods from 
   });
 });
 
-test("receiving: the cost can be typed in the other currency and is converted exactly at the shop rate", async ({ page }) => {
-  // The shop works in USD; the rate is 13,000 SYP a dollar.
-  const calls = await mockBackend(page);
-  await page.addInitScript(() => localStorage.setItem("sama-fx:11111111-1111-1111-1111-111111111111", JSON.stringify({ local: "SYP", rate: "13000" })));
-  await page.goto("/");
-  await page.locator(".p-fab").waitFor();
-  await page.getByRole("button", { name: "المزيد" }).click();
-  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
-  await page.getByRole("button", { name: "استلام بضاعة: صابون غار حلبي" }).click();
-  const sheet = page.getByRole("dialog", { name: /استلام بضاعة/ });
-  await sheet.getByRole("textbox").first().fill("2");
-  await sheet.getByRole("group", { name: "عملة السعر" }).getByRole("button", { name: "SYP" }).click();
-  await sheet.getByRole("textbox").nth(1).fill("19500");
-  await expect(sheet.getByText("3.00").first()).toBeVisible(); // the total in dollars
-  await sheet.getByRole("button", { name: "استلام وتحديث المخزون" }).click();
-  await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
-  // 19,500 SYP ÷ 13,000 = 1.50 USD a piece; 2 pieces = 3.00 USD.
-  expect(calls.find((c) => c.fn === "record_shop_trade")!.args).toMatchObject({
-    p_lines: [{ product_id: "p2", qty_milli: "2000", unit_minor: "150" }], p_paid_minor: "300",
-  });
-});
-
 test("history: the owner cancels an expense in two taps", async ({ page }) => {
   const calls = await mockBackend(page);
   await page.route("https://mock.supabase.co/rest/v1/rpc/get_activity_feed", (r) => r.fulfill({ json: [
-    { id: "1d3c9599-2e19-484e-abe0-4009e7fb06fd", kind: "expense", ref: null, party: "كهرباء", amount_minor: "1200", paid_minor: null, currency: "USD", at: "2026-12-07T10:00:00Z", voided: false },
-    { id: "2d3c9599-2e19-484e-abe0-4009e7fb06fd", kind: "purchase", ref: "P2026-000003", party: "مستودع الشام", amount_minor: "4200", paid_minor: "4200", currency: "USD", at: "2026-12-06T10:00:00Z", voided: false },
+    { id: "1d3c9599-2e19-484e-abe0-4009e7fb06fd", kind: "expense", ref: null, party: "كهرباء", amount_minor: "1200", paid_minor: null, currency: "SYP", at: "2026-12-07T10:00:00Z", voided: false },
+    { id: "2d3c9599-2e19-484e-abe0-4009e7fb06fd", kind: "purchase", ref: "P2026-000003", party: "مستودع الشام", amount_minor: "4200", paid_minor: "4200", currency: "SYP", at: "2026-12-06T10:00:00Z", voided: false },
   ] }));
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
@@ -550,8 +524,8 @@ test("history: the owner cancels an expense in two taps", async ({ page }) => {
 test("history: a purchase and a payment are cancelled, each by its own server operation", async ({ page }) => {
   const calls = await mockBackend(page);
   await page.route("https://mock.supabase.co/rest/v1/rpc/get_activity_feed", (r) => r.fulfill({ json: [
-    { id: "2d3c9599-2e19-484e-abe0-4009e7fb06fd", kind: "purchase", ref: "P2026-000003", party: "مستودع الشام", amount_minor: "4200", paid_minor: "4200", currency: "USD", at: "2026-12-07T10:00:00Z", voided: false, fx_rate: null },
-    { id: "3d3c9599-2e19-484e-abe0-4009e7fb06fd", kind: "received", ref: null, party: "أبو سمير", amount_minor: "900", paid_minor: null, currency: "USD", at: "2026-12-06T10:00:00Z", voided: false, fx_rate: null },
+    { id: "2d3c9599-2e19-484e-abe0-4009e7fb06fd", kind: "purchase", ref: "P2026-000003", party: "مستودع الشام", amount_minor: "4200", paid_minor: "4200", currency: "SYP", at: "2026-12-07T10:00:00Z", voided: false, fx_rate: null },
+    { id: "3d3c9599-2e19-484e-abe0-4009e7fb06fd", kind: "received", ref: null, party: "أبو سمير", amount_minor: "900", paid_minor: null, currency: "SYP", at: "2026-12-06T10:00:00Z", voided: false, fx_rate: null },
   ] }));
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
@@ -649,8 +623,8 @@ test("inventory: items grouped under each category, sorted by profit, remembered
   await expect(page.getByRole("button", { name: "حسب القسم" })).toHaveAttribute("aria-pressed", "false");
 });
 
-test("boxes: asked in the shop's currency, every box a square with its dollar value; an older server's currency is never relabelled", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("sama-fx:11111111-1111-1111-1111-111111111111", JSON.stringify({ local: "SYP", rate: "13000" })));
+test("boxes: asked in the shop's currency, small boxes with their dollar value", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("sama-fx:11111111-1111-1111-1111-111111111111", JSON.stringify({ local: "SYP", rate: "153" })));
   await page.setViewportSize({ width: 360, height: 800 });
   await mockBackend(page);
   const asked: unknown[] = [];
@@ -665,28 +639,28 @@ test("boxes: asked in the shop's currency, every box a square with its dollar va
   await page.goto("/");
   const card = page.getByTestId("shop-boxes");
   await expect(card.locator("[data-box=cash]")).toContainText("13,000.00");
-  await expect(card.locator("[data-box=cash]")).toContainText("SYP"); // labelled with the currency it came in
-  await expect(card.locator("[data-box=cash]")).toContainText("1.00"); // ≈ one dollar
-  expect(asked[0]).toMatchObject({ p_org: "11111111-1111-1111-1111-111111111111", p_currency: "USD" });
+  await expect(card.locator("[data-box=cash]")).toContainText("84.97"); // its dollar value at 153
+  expect(asked[0]).toMatchObject({ p_org: "11111111-1111-1111-1111-111111111111", p_currency: "SYP" });
   expect(asked[1]).toEqual({ p_org: "11111111-1111-1111-1111-111111111111" });
-  // Square tiles that fit a small phone, nothing wider than the screen.
+  // Small tiles, three to a row; the whole card stays short and nothing is wider than the screen.
   const b = (await card.locator("[data-box=stock]").boundingBox())!;
-  expect(Math.abs(b.width - b.height)).toBeLessThan(2);
+  expect(b.height).toBeLessThan(84);
+  expect((await card.boundingBox())!.height).toBeLessThan(230);
   expect(b.width).toBeLessThan(120); // small: three to a row
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 
-test("boxes: a very large amount is shown whole inside its small square, never cut", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("sama-fx:11111111-1111-1111-1111-111111111111", JSON.stringify({ local: "SYP", rate: "13000" })));
+test("boxes: a very large amount is shown whole inside its small box, never cut", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("sama-fx:11111111-1111-1111-1111-111111111111", JSON.stringify({ local: "SYP", rate: "153" })));
   await page.setViewportSize({ width: 360, height: 800 });
   await mockBackend(page);
-  await page.route("https://mock.supabase.co/rest/v1/rpc/get_shop_boxes", (r) => r.fulfill({ json: { currency: "USD", cash_minor: "98765432112", other_cash: [{ currency: "SYP", minor: "12500000000000" }],
+  await page.route("https://mock.supabase.co/rest/v1/rpc/get_shop_boxes", (r) => r.fulfill({ json: { currency: "SYP", cash_minor: "98765432112", other_cash: [{ currency: "USD", minor: "12500000000000" }],
     stock_minor: "1000000000", receivable_minor: "0", payable_minor: "0", profit_minor: "0", collected_profit_minor: "0", pending_profit_minor: "0", expenses_minor: "0",
     worth_minor: "99765432112", other_minor: "0" } }));
   await page.goto("/");
   const card = page.getByTestId("shop-boxes");
   await expect(card.locator("[data-box=cash]")).toContainText("987,654,321.12");
-  await expect(card.locator("[data-box=cash-SYP]")).toContainText("125,000,000,000.00");
+  await expect(card.locator("[data-box=cash-USD]")).toContainText("125,000,000,000.00");
   const cut = await card.locator("[data-box]").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.getAttribute("data-box")));
   expect(cut).toEqual([]);
 });

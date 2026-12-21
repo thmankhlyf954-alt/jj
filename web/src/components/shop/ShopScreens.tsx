@@ -19,7 +19,7 @@ import { cacheKey, isLocalId, loadCache, mayQueue, saveCache } from "@/lib/outbo
 import { isOffline } from "@/lib/offline-read";
 import { isNetworkError } from "@/lib/op-key";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
-import { DualPrice, dualText, Money as FxMoney, otherOf, EMPTY_PAY, FxBadge, FxCurToggle, FxHint, payDust, payReceived, TwoCurrencyPay, useDual, type FxCur, type PayText } from "@/components/premium/fx";
+import { DualPrice, dualText, Money as FxMoney, otherOf, FxBadge, FxHint, PayField, useDual } from "@/components/premium/fx";
 import { cashOutcome } from "@/lib/fx";
 import {
   clock, debtReminderText, dialCodeFor, lineTotal, normalizePhone, qtyText, receiptText, whatsappLink,
@@ -83,11 +83,11 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
 
 /* ================= بيع / شراء ================= */
 type DraftLine = {
-  key: number; productId: string | null; name: string; qty: string; price: string; barcode?: string; cur?: FxCur;
+  key: number; productId: string | null; name: string; qty: string; price: string; barcode?: string;
   /** Pieces per carton of the item (purchases), and whether this line is bought by the carton. */
   pack?: number | null; byPack?: boolean;
   /** Quantity and price last typed in the other mode, restored exactly when switching back. */
-  alt?: { qty: string; price: string; cur?: FxCur };
+  alt?: { qty: string; price: string };
 };
 
 export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, onAutoScanned, initialCode, onInitialCode }: Base & {
@@ -113,7 +113,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const [personId, setPersonId] = useState("");
   const [newPerson, setNewPerson] = useState("");
   const [newPhone, setNewPhone] = useState("");
-  const [pay, setPay] = useState<PayText>(EMPTY_PAY);
+  const [pay, setPay] = useState("");
   const [busy, setBusy] = useState(false);
   // The invoice sheet opens with the first item; one press of «بيع» records it once (inFlight).
   const [sheetOpen, setSheetOpen] = useState(true);
@@ -141,7 +141,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       if (saved.length) setLines((ls) => ls.map((l) => {
         const was = l.productId ? saved.find((x) => x.id === l.productId) : undefined;
         const now = l.productId ? p.find((x) => x.id === l.productId) : undefined;
-        if (!was || !now || (l.cur ?? "shop") !== "shop" || l.byPack || l.price !== priceTextRef.current(was)) return l;
+        if (!was || !now || l.byPack || l.price !== priceTextRef.current(was)) return l;
         return { ...l, price: priceTextRef.current(now) };
       }));
       if (isOffline()) notify("ok", tr("لا يوجد اتصال: تعمل الآن من آخر نسخة محفوظة، والعمليات تُرسل عند عودة الإنترنت.", "Offline: working from the last saved copy; operations are sent when the internet is back."));
@@ -269,21 +269,21 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   // converts the count; the price is converted only to a carton (× size, exact), never divided.
   const togglePack = (l: DraftLine, toPack: boolean) => {
     if (!l.pack || !!l.byPack === toPack) return;
-    const saved = { qty: l.qty, price: l.price, cur: l.cur };
-    if (l.alt) { edit(l.key, { byPack: toPack, qty: l.alt.qty, price: l.alt.price, cur: l.alt.cur, alt: saved }); return; }
-    const p = toPack ? convertToCarton(l.qty, l.price, l.cur, l.pack) : convertToPieces(l.qty, l.pack);
+    const saved = { qty: l.qty, price: l.price };
+    if (l.alt) { edit(l.key, { byPack: toPack, qty: l.alt.qty, price: l.alt.price, alt: saved }); return; }
+    const p = toPack ? convertToCarton(l.qty, l.price, l.pack) : convertToPieces(l.qty, l.pack);
     edit(l.key, { byPack: toPack, qty: p.qty, price: p.price, alt: saved });
   };
   const convertToPieces = (qty: string, pack: number) => {
     try { const q = parseMinor(qty || "0", 3); return { qty: q > 0n ? qtyText(q * BigInt(pack)) : "1", price: "" }; }
     catch { return { qty: "1", price: "" }; }
   };
-  const convertToCarton = (qty: string, price: string, cur: FxCur | undefined, pack: number) => {
+  const convertToCarton = (qty: string, price: string, pack: number) => {
     const per = BigInt(pack) * 1000n;
     let q = "1", pr = "";
     try { const v = parseMinor(qty || "0", 3); if (v > 0n && v % per === 0n) q = qtyText(v / BigInt(pack)); } catch { /* default 1 */ }
     try {
-      const d = cur === "other" ? dual.otherDecimals : ctx.decimals;
+      const d = ctx.decimals;
       const v = parseMinor(price || "0", d);
       if (v > 0n) pr = formatMinor(v * BigInt(pack), d).replace(/,/g, "");
     } catch { /* leave empty */ }
@@ -307,10 +307,9 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   let cart: CartLine[] = [];
   let parseError = "";
   try {
-    // Prices typed in the other currency are converted exactly into shop-currency minor units.
     cart = lines.map((l) => ({
       productId: l.productId, name: l.name, barcode: l.barcode ?? null, qtyMilli: parseMinor(l.qty || "0", 3),
-      unitMinor: dual.toShopMinor(l.price || "0", l.cur ?? "shop"), pack: l.byPack && l.pack ? l.pack : null,
+      unitMinor: parseMinor(l.price || "0", ctx.decimals), pack: l.byPack && l.pack ? l.pack : null,
     }));
     // A name typed by hand that is already a saved item is that item: its stock moves and its
     // selling price is never touched by a purchase.
@@ -337,13 +336,12 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     const sig = opSig(kind, cart, pay, credit, own, personId, newPerson);
     setBusy(true);
     try {
-      // Cash may come in either currency or both; the books get its exact shop-currency value.
-      const received = payReceived(dual, pay);
+      const received = parseMinor(pay || "0", ctx.decimals);
       let paid = total;
       if (credit) {
         if (received > total) throw new Error(tr("المدفوع أكبر من مجموع الفاتورة", "The amount paid is more than the total"));
         paid = received;
-      } else if (!own && received > 0n && !cashOutcome(total, received, payDust(dual)).covered) {
+      } else if (!own && received > 0n && !cashOutcome(total, received).covered) {
         throw new Error(tr("المقبوض أقل من المجموع: أكمل المبلغ أو اختر «دَين».", "Less than the total: complete it or choose «On credit»."));
       }
       const offlineOk = mayQueue(ctx.role, kind);
@@ -361,7 +359,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         notify("ok", sales
           ? tr("حُفظ البيع على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Sale saved on this device; it will be sent when the internet is back.")
           : tr("حُفظ الشراء على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Purchase saved on this device; it will be sent when the internet is back."));
-        setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay(EMPTY_PAY);
+        setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay("");
         onDone();
       };
       if (own) {
@@ -371,7 +369,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         notify("ok", done.replayed
           ? tr(`هذه العملية سُجّلت من المحاولة السابقة برقم ${done.number} ولم تتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
           : tr("تم الشراء من مالك الخاص، والصندوق كما هو", "Bought with your own money; the cash box is unchanged"));
-        setLines([]); setOwnMoney(false); setPay(EMPTY_PAY);
+        setLines([]); setOwnMoney(false); setPay("");
         void load(); onDone(); openReceipt(done.invoiceId, true);
         setBusy(false);
         return;
@@ -395,7 +393,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       notify("ok", done.replayed
         ? tr(`هذه العملية سُجّلت من المحاولة السابقة برقم ${done.number} ولم تتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
         : sales ? tr("تم البيع", "Sale recorded") : tr("تم الشراء", "Purchase recorded"));
-      setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay(EMPTY_PAY);
+      setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay("");
       void load();
       onDone();
       openReceipt(done.invoiceId, true);
@@ -474,7 +472,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                 <span className="min-w-0 flex-1 truncate text-[16px] font-bold">{sales ? tr("فاتورة البيع", "Sale invoice") : tr("فاتورة الشراء", "Purchase invoice")}</span>
                 {sheetOpen ? <ChevronDown className="h-5 w-5 shrink-0 text-[var(--muted)]" /> : <ChevronUp className="h-5 w-5 shrink-0 text-[var(--muted)]" />}
               </button>
-              <button type="button" className="shrink-0 px-1 text-[13px] font-semibold text-[var(--muted)]" onClick={() => { setLines([]); setCredit(false); setPay(EMPTY_PAY); }}>{tr("تفريغ", "Clear")}</button>
+              <button type="button" className="shrink-0 px-1 text-[13px] font-semibold text-[var(--muted)]" onClick={() => { setLines([]); setCredit(false); setPay(""); }}>{tr("تفريغ", "Clear")}</button>
             </div>
             {sheetOpen && (
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 pt-1">
@@ -494,15 +492,9 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                   </div>
                   <span className="text-[var(--muted)]">×</span>
                   <input className={`field num min-w-0 flex-1 !min-h-12 !text-lg font-bold ${l.price ? "" : "!border-[var(--primary)]"}`} inputMode="decimal" value={l.price} placeholder={sales ? tr("سعر البيع", "Selling price") : tr("سعر الشراء", "Cost price")} onChange={(e) => edit(l.key, { price: e.target.value })}
-                    aria-label={`${tr("السعر", "Price")} (${l.cur === "other" && dual.other ? dual.other : ctx.currency})`} />
+                    aria-label={`${tr("السعر", "Price")} (${ctx.currency})`} />
                 </div>
-                {/* Its own row: the larger currency switch would squeeze the price on a 360px phone. */}
-                {dual.other && (
-                  <div className="mt-2 flex items-center gap-2">
-                    <FxCurToggle large ctx={ctx} dual={dual} cur={l.cur ?? "shop"} onCur={(c) => edit(l.key, { cur: c, price: dual.convertText(l.price, l.cur ?? "shop", c) })} />
-                    <FxHint ctx={ctx} dual={dual} text={l.price} cur={l.cur ?? "shop"} className="!mt-0 min-w-0 flex-1 text-end" />
-                  </div>
-                )}
+                <FxHint ctx={ctx} dual={dual} text={l.price} className="text-end" />
                 {!sales && l.pack && (
                   <div className="mt-2 flex items-center gap-2">
                     <div className="seg flex-1" role="group" aria-label={tr("الشراء بـ", "Buy by")}>
@@ -522,9 +514,9 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
           </div>
 
           <div className="seg">
-            <button aria-pressed={!credit && !(ownMoney && !sales)} onClick={() => { if (credit) setPay(EMPTY_PAY); setCredit(false); setOwnMoney(false); }}>{sales ? tr("قبضت المبلغ كاملاً", "Paid in full") : tr("من الصندوق", "From the box")}</button>
-            {!sales && <button aria-pressed={ownMoney && !credit} onClick={() => { setPay(EMPTY_PAY); setCredit(false); setOwnMoney(true); }}>{tr("من مالي", "My own money")}</button>}
-            <button aria-pressed={credit} onClick={() => { if (!credit) setPay(EMPTY_PAY); setCredit(true); setOwnMoney(false); }}>{sales ? tr("دَين", "On credit") : tr("دَين للمورد", "Supplier credit")}</button>
+            <button aria-pressed={!credit && !(ownMoney && !sales)} onClick={() => { if (credit) setPay(""); setCredit(false); setOwnMoney(false); }}>{sales ? tr("قبضت المبلغ كاملاً", "Paid in full") : tr("من الصندوق", "From the box")}</button>
+            {!sales && <button aria-pressed={ownMoney && !credit} onClick={() => { setPay(""); setCredit(false); setOwnMoney(true); }}>{tr("من مالي", "My own money")}</button>}
+            <button aria-pressed={credit} onClick={() => { if (!credit) setPay(""); setCredit(true); setOwnMoney(false); }}>{sales ? tr("دَين", "On credit") : tr("دَين للمورد", "Supplier credit")}</button>
           </div>
           {credit && (
             <div className="mt-3 space-y-2">
@@ -538,7 +530,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                   <input className="field num" inputMode="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder={tr("الهاتف (للتذكير)", "Phone (for reminders)")} />
                 </div>
               )}
-              <TwoCurrencyPay ctx={ctx} dual={dual} total={total} value={pay} onChange={setPay} mode="credit" sales={sales} />
+              <PayField ctx={ctx} total={total} value={pay} onChange={setPay} mode="credit" sales={sales} />
             </div>
           )}
           {!sales && ownMoney && !credit && (
@@ -546,7 +538,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
               {tr("تدخل البضاعة المحل بقيمتها، ويُسجَّل المبلغ من مالك الخاص؛ لا يُخصم من الصندوق.", "The goods enter the shop at their value and the amount is recorded as your own money; nothing comes out of the cash box.")}
             </p>
           )}
-          {!credit && !(ownMoney && !sales) && <div className="mt-3 empty:hidden"><TwoCurrencyPay ctx={ctx} dual={dual} total={total} value={pay} onChange={setPay} mode="full" sales={sales} /></div>}
+          {!credit && !(ownMoney && !sales) && <div className="mt-3 empty:hidden"><PayField ctx={ctx} total={total} value={pay} onChange={setPay} mode="full" sales={sales} /></div>}
               </div>
             )}
             <div className="border-t border-[var(--line)] p-2.5">
@@ -577,14 +569,13 @@ export function ExpenseScreen({ ctx, notify, onDone }: Base & { onDone: () => vo
   const dual = useDual(ctx);
   const [what, setWhat] = useState(EXPENSES[0].label);
   const [amount, setAmount] = useState("");
-  const [cur, setCur] = useState<FxCur>("shop");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   async function finish() {
-    const sig = opSig("exp", amount, cur, what, note);
+    const sig = opSig("exp", amount, what, note);
     setBusy(true);
     try {
-      const v = dual.toShopMinor(amount || "0", cur);
+      const v = parseMinor(amount || "0", ctx.decimals);
       const whatEn = EXPENSES.find((x) => x.label === what)?.en ?? what;
       const offlineOk = mayQueue(ctx.role, "expense");
       const queue = () => {
@@ -620,11 +611,10 @@ export function ExpenseScreen({ ctx, notify, onDone }: Base & { onDone: () => vo
       </div>
       <div className="tile p-4">
         <div className="mb-1 flex items-center justify-between gap-2">
-          <label className="block text-sm text-[var(--muted)]" htmlFor="exp-amount">{tr("المبلغ", "Amount")} ({cur === "other" && dual.other ? dual.other : ctx.currency})</label>
-          <FxCurToggle ctx={ctx} dual={dual} cur={cur} onCur={(c) => { setAmount(dual.convertText(amount, cur, c)); setCur(c); }} />
+          <label className="block text-sm text-[var(--muted)]" htmlFor="exp-amount">{tr("المبلغ", "Amount")} ({ctx.currency})</label>
         </div>
         <input id="exp-amount" className="field num !min-h-14 !text-2xl font-bold" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" />
-        <FxHint ctx={ctx} dual={dual} text={amount} cur={cur} />
+        <FxHint ctx={ctx} dual={dual} text={amount} />
         <input className="field mt-2" value={note} onChange={(e) => setNote(e.target.value)} placeholder={tr("ملاحظة (اختياري)", "Note (optional)")} />
         <button onClick={() => void finish()} disabled={busy || !amount.trim()} className="btn btn-primary mt-3 w-full !min-h-12 text-base">{busy ? tr("جارِ الحفظ…", "Saving…") : tr("تسجيل المصروف", "Record expense")}</button>
       </div>
@@ -646,7 +636,6 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   const [linked, setLinked] = useState<Map<string, LinkedDebt>>(new Map());
   const [open, setOpen] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
-  const [amountCur, setAmountCur] = useState<FxCur>("shop");
   const [busy, setBusy] = useState(false);
   // Debts open at once from the last saved copy (corrected by what is still queued on this
   // device), then the fresh list replaces it; without a connection the copy stays in use.
@@ -696,10 +685,10 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   const dial = dialCodeFor(ctx.currency);
 
   async function settle(b: Balance) {
-    const sig = opSig("pay", b.contactId, b.side, amount, amountCur);
+    const sig = opSig("pay", b.contactId, b.side, amount);
     setBusy(true);
     try {
-      const v = dual.toShopMinor(amount || "0", amountCur);
+      const v = parseMinor(amount || "0", ctx.decimals);
       const ld = b.side === "receivable" ? linked.get(b.contactId) : undefined;
       // A dollar-linked debt is revalued at the server's rate, so it is never queued offline.
       // A name added offline is never dollar-linked, so it can be paid offline at once.
@@ -774,7 +763,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
         return (
           <div key={`${b.side}-${b.contactId}`} className="tile">
             <button className="flex w-full items-center gap-3 p-3 text-start" aria-expanded={isOpen}
-              onClick={() => { setOpen(isOpen ? null : b.contactId); setAmountCur("shop"); setAmount(fmt(ctx, dueOf(b)).replace(/,/g, "")); }}>
+              onClick={() => { setOpen(isOpen ? null : b.contactId); setAmount(fmt(ctx, dueOf(b)).replace(/,/g, "")); }}>
               <Initial name={b.name} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">{b.name}</span>
@@ -784,7 +773,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
                 <DualPrice ctx={ctx} minor={dueOf(b)} className="text-end font-bold" />
                 {b.side === "receivable" && linked.get(b.contactId) && (
                   <span className="mt-0.5 block text-[11px] font-semibold text-[var(--p-green,#18B879)]">
-                    {tr("مربوط بالدولار", "Dollar-linked")} · $<span className="num" dir="ltr">{formatMinor(linked.get(b.contactId)!.linked, 2)}</span>
+                    {tr("يتبع سعر الصرف", "Follows the rate")} · $<span className="num" dir="ltr">{formatMinor(linked.get(b.contactId)!.linked, 2)}</span>
                   </span>
                 )}
               </span>
@@ -792,13 +781,12 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
             {isOpen && (
               <div className="space-y-2 border-t border-[var(--line)] p-3">
                 <div className="flex gap-2">
-                  <input className="field num min-w-0 flex-1" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label={`${tr("المبلغ", "Amount")} (${amountCur === "other" && dual.other ? dual.other : ctx.currency})`} />
-                  <FxCurToggle ctx={ctx} dual={dual} cur={amountCur} onCur={(c) => { setAmount(dual.convertText(amount, amountCur, c)); setAmountCur(c); }} className="self-center" />
+                  <input className="field num min-w-0 flex-1" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label={`${tr("المبلغ", "Amount")} (${ctx.currency})`} />
                   <button onClick={() => void settle(b)} disabled={busy} className={`btn ${b.side === "receivable" ? "btn-mint" : "btn-pome"}`}>
                     {busy ? "…" : b.side === "receivable" ? tr("قبضت", "Received") : tr("دفعت", "Paid")}
                   </button>
                 </div>
-                <FxHint ctx={ctx} dual={dual} text={amount} cur={amountCur} className="!mt-0 px-1" />
+                <FxHint ctx={ctx} dual={dual} text={amount} className="!mt-0 px-1" />
                 {b.side === "receivable" && linked.get(b.contactId) && (() => {
                   const ld = linked.get(b.contactId)!;
                   const delta = ld.due !== null ? ld.due - ld.book : 0n;

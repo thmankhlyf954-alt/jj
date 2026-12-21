@@ -4,7 +4,7 @@ import { mockBackend } from "./mock";
 test("debt reminder as a picture: a PNG card with the shop, the customer and the amount", async ({ page }) => {
   await mockBackend(page);
   await page.route("https://mock.supabase.co/rest/v1/v_contact_balances*", (r) => r.fulfill({ json: [
-    { contact_id: "c1", name: "أبو خالد", phone: "0944000000", account_side: "receivable", currency: "USD", balance_minor: "1250" },
+    { contact_id: "c1", name: "أبو خالد", phone: "0944000000", account_side: "receivable", currency: "SYP", balance_minor: "1250" },
   ] }));
   // No share sheet in the test browser: the picture is downloaded instead.
   await page.addInitScript(() => { Object.defineProperty(navigator, "canShare", { value: undefined }); });

@@ -61,9 +61,9 @@ export function SettingsScreen({ appearance, setAppearance, lang, setLang, planL
 
       {onFx && (
         <section className="p-card p-rise p-rise-2 p-2">
-          <div className="px-3 pb-1 pt-2 text-[12px] font-bold text-[var(--p-muted)]">{tr("العملات", "Currencies")}</div>
-          <Row icon="revenue" tile="green" title={tr("البيع بعملتين", "Two currencies")}
-            hint={fxLine ? `${tr("مفعّل", "On")} · ${fxLine}` : tr(`غير مفعّل · ${currency} فقط. اضغط لإضافة الدولار أو الليرة`, `Off · ${currency} only. Tap to add a second currency`)}
+          <div className="px-3 pb-1 pt-2 text-[12px] font-bold text-[var(--p-muted)]">{tr("العملة: ليرة سورية", "Currency: Syrian pound")}</div>
+          <Row icon="revenue" tile="green" title={tr("سعر صرف الدولار", "Dollar rate")}
+            hint={fxLine || tr("اكتب سعر اليوم لتظهر قيمة المبالغ بالدولار", "Enter today's rate to see dollar values")}
             onClick={onFx} end={<span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${fxLine ? "bg-[var(--p-green-soft,#E3F7EF)] text-[var(--p-green,#18B879)]" : "bg-[var(--p-surface)] text-[var(--p-muted)]"}`}>{fxLine ? tr("مفعّل", "On") : tr("مغلق", "Off")}</span>} />
         </section>
       )}

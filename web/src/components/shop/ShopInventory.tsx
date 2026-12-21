@@ -16,7 +16,7 @@ import { ReceiveSheet, canReceive } from "./ReceiveSheet";
 import { parsePackSize } from "@/lib/pack";
 import { alertsOf, countAlerts, daysSince, groupByCategory, INV_ALERTS, INV_SORTS, shelfValue, sortItems, unitProfit, type InvAlert, type InvSort, type SalesActivity } from "@/lib/inventory-view";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
-import { DualPrice, FxBadge, FxCurToggle, FxHint, useDual, type FxCur } from "@/components/premium/fx";
+import { DualPrice, FxBadge, FxHint, useDual } from "@/components/premium/fx";
 
 const errText = (e: unknown, tr?: Tr) => (e instanceof Error ? e.message : tr ? tr("حدث خطأ", "Something went wrong") : "حدث خطأ");
 export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }: {
@@ -114,10 +114,8 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
             <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-[var(--muted)]">
               <span>{i.category ?? tr("بلا قسم", "Uncategorised")}</span>
               <span>{tr("بيع", "Sale")} <DualPrice ctx={ctx} minor={BigInt(i.price_minor)} code={false} inline className="font-semibold text-[var(--ink)]" subClassName="!text-[11px]" /></span>
-              {i.list_currency === "USD" && i.list_price_minor != null && (
-                <span className="chip bg-[var(--p-green-soft,#E3F7EF)] px-1.5 text-[11px] font-bold text-[var(--p-green,#18B879)]" title={tr("مثبّت بالدولار", "Pinned to the dollar")}>
-                  $<span className="num" dir="ltr">{formatMinor(BigInt(i.list_price_minor), 2)}</span>
-                </span>
+              {i.list_currency === "USD" && (
+                <span className="chip bg-[var(--p-green-soft,#E3F7EF)] px-1.5 text-[11px] font-bold text-[var(--p-green,#18B879)]">{tr("يتبع الصرف", "Follows rate")}</span>
               )}
               {averageCost(i) !== null && averageCost(i)! > 0n ? (
                 <span title={tr("متوسط تكلفة القطعة من فواتير الشراء المسجّلة", "Average cost per unit from the recorded purchases")}>
@@ -271,13 +269,11 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
   const [packSize, setPackSize] = useState(item?.pack_size ? String(item.pack_size) : "");
   const [busy, setBusy] = useState(false);
   const dual = useDual(ctx);
-  const [priceCur, setPriceCur] = useState<FxCur>("shop");
-  const [costCur, setCostCur] = useState<FxCur>("shop");
-  // Dollar-pinned price: only for a shop that sells in another currency with a USD rate set.
-  const canPinUsd = ctx.currency !== "USD" && dual.other === "USD";
-  const wasPinned = item?.list_currency === "USD" && item.list_price_minor != null;
-  const [pinUsd, setPinUsd] = useState(wasPinned);
-  const [usdPrice, setUsdPrice] = useState(wasPinned ? formatMinor(BigInt(item!.list_price_minor!), 2).replace(/,/g, "") : "");
+  // The lira price can move by itself when the owner saves a new exchange rate: on for a new item.
+  const canFollow = ctx.currency !== "USD" && dual.other === "USD";
+  const wasFollowing = item?.list_currency === "USD";
+  const [follows, setFollows] = useState<boolean | null>(null); // null: not touched
+  const followsNow = follows ?? (item ? wasFollowing : canFollow);
 
   const skuScan = useBarcodeScan((m) => notify("err", m));
   async function scanSku() {
@@ -287,11 +283,8 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
   async function save() {
     setBusy(true);
     try {
-      // A price typed in the other currency is converted exactly into shop-currency minor units.
-      const listUsdMinor = pinUsd && canPinUsd ? parseMinor(usdPrice || "0", dual.otherDecimals) : wasPinned ? null : undefined;
-      if (listUsdMinor !== undefined && listUsdMinor !== null && listUsdMinor <= 0n) throw new Error(tr("اكتب سعر البيع بالدولار.", "Enter the price in dollars."));
-      const priceMinor = listUsdMinor ? dual.toShopMinor(usdPrice, "other") : dual.toShopMinor(price || "0", priceCur);
-      const costMinor = dual.toShopMinor(cost || "0", costCur);
+      const priceMinor = parseMinor(price || "0", ctx.decimals);
+      const costMinor = parseMinor(cost || "0", ctx.decimals);
       const qtyMilli = track && qty.trim() ? parseMinor(qty, 3) : null;
       if (qtyMilli !== null && qtyMilli > 0n && costMinor <= 0n && (!item || qtyMilli > item.qtyMilli) && !(item && averageCost(item))) {
         throw new Error(tr("اكتب سعر الشراء حتى تُحسب قيمة البضاعة وربحك بدقة.", "Enter the cost price so your stock value and profit are calculated accurately."));
@@ -300,7 +293,8 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
       const pack = unit === "carton" ? null : parsePackSize(packSize);
       const id = await saveProduct(supabase, ctx, {
         id: item?.id ?? null, name, sku, category, unit, priceMinor, costMinor, trackStock: track,
-        minQtyMilli: track && minQty.trim() ? parseMinor(minQty, 3) : null, listUsdMinor,
+        minQtyMilli: track && minQty.trim() ? parseMinor(minQty, 3) : null,
+        followsRate: followsNow && canFollow && priceMinor > 0n ? true : wasFollowing ? false : undefined,
         packSize: pack === (item?.pack_size ?? null) ? undefined : pack,
       });
       if (track && qtyMilli !== null) {
@@ -347,36 +341,16 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
           {packSize.trim() && <span className="mt-1 block text-xs text-[var(--muted)]">{tr("تشتري بالكرتونة ويُعدّ المخزون ويُباع بالقطعة. الأسعار هنا للقطعة الواحدة.", "Buy by the carton; stock is counted and sold by the piece. Prices here are per piece.")}</span>}
         </label>}
         <div className="grid grid-cols-2 gap-2">
-          {pinUsd && canPinUsd ? (
-            <div>
-              <div className="mb-1 flex min-h-6 items-center justify-between gap-1 text-sm text-[var(--muted)]">
-                <span>{tr("سعر البيع بالدولار", "Selling price in USD")}</span>
-                <span className="chip bg-[var(--p-green-soft,#E3F7EF)] px-2 py-0.5 text-[11px] font-bold text-[var(--p-green,#18B879)]">USD</span>
-              </div>
-              <input className="field num" inputMode="decimal" dir="ltr" value={usdPrice} onChange={(e) => setUsdPrice(e.target.value)} placeholder="0.00"
-                aria-label={tr("سعر البيع بالدولار", "Selling price in USD")} />
-              <FxHint ctx={ctx} dual={dual} text={usdPrice} cur="other" />
-            </div>
-          ) : (
-            <div>
-              <div className="mb-1 flex min-h-6 items-center justify-between gap-1 text-sm text-[var(--muted)]">
-                <span>{tr("سعر البيع", "Selling price")}</span>
-                <FxCurToggle ctx={ctx} dual={dual} cur={priceCur} onCur={(c) => { setPrice(dual.convertText(price, priceCur, c)); setPriceCur(c); }} />
-              </div>
-              <input className="field num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0"
-                aria-label={`${tr("سعر البيع", "Selling price")} (${priceCur === "other" && dual.other ? dual.other : ctx.currency})`} />
-              <FxHint ctx={ctx} dual={dual} text={price} cur={priceCur} />
-            </div>
-          )}
-          <div>
-            <div className="mb-1 flex min-h-6 items-center justify-between gap-1 text-sm text-[var(--muted)]">
-              <span>{tr("سعر الشراء", "Cost price")}</span>
-              <FxCurToggle ctx={ctx} dual={dual} cur={costCur} onCur={(c) => { setCost(dual.convertText(cost, costCur, c)); setCostCur(c); }} />
-            </div>
-            <input className="field num" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} placeholder="0"
-              aria-label={`${tr("سعر الشراء", "Cost price")} (${costCur === "other" && dual.other ? dual.other : ctx.currency})`} />
-            <FxHint ctx={ctx} dual={dual} text={cost} cur={costCur} />
-          </div>
+          <label className="block">
+            <span className="mb-1 block text-sm text-[var(--muted)]">{tr("سعر البيع", "Selling price")}</span>
+            <input className="field num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0" aria-label={`${tr("سعر البيع", "Selling price")} (${ctx.currency})`} />
+            <FxHint ctx={ctx} dual={dual} text={price} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-sm text-[var(--muted)]">{tr("سعر الشراء", "Cost price")}</span>
+            <input className="field num" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} placeholder="0" aria-label={`${tr("سعر الشراء", "Cost price")} (${ctx.currency})`} />
+            <FxHint ctx={ctx} dual={dual} text={cost} />
+          </label>
         </div>
         {item && averageCost(item) !== null && averageCost(item)! > 0n && (
           <p className="-mt-1 text-xs leading-5 text-[var(--muted)]">
@@ -385,19 +359,13 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
             {tr(". سعر الشراء أعلاه يُقترح عند الشراء القادم ولا يغيّر قيمة المخزون.", ". The cost price above is suggested for the next purchase and does not change the stock value.")}
           </p>
         )}
-        {(canPinUsd || wasPinned) && (
+        {(canFollow || wasFollowing) && (
           <label className="tile flex items-center justify-between gap-3 p-3">
             <span>
-              <span className="block font-semibold">{tr("ثبّت سعر البيع بالدولار", "Pin the selling price to the dollar")}</span>
-              <span className="text-xs text-[var(--muted)]">{tr(`يتغيّر سعره بالـ${ctx.currency} وحده عند تغيير سعر الصرف.`, `Its ${ctx.currency} price follows the exchange rate automatically.`)}</span>
+              <span className="block font-semibold">{tr("السعر يتبع سعر الصرف", "Price follows the exchange rate")}</span>
+              <span className="text-xs text-[var(--muted)]">{tr("عند حفظ سعر صرف جديد يتغيّر سعر البيع بالليرة بالنسبة نفسها.", "When a new rate is saved, the pound price moves in the same proportion.")}</span>
             </span>
-            <input type="checkbox" className="h-6 w-6 accent-[var(--primary)]" checked={pinUsd} disabled={!canPinUsd && !pinUsd}
-              onChange={(e) => {
-                const on = e.target.checked;
-                if (on && !usdPrice) setUsdPrice(dual.convertText(price, priceCur, "other"));
-                if (!on && usdPrice) { setPrice(dual.convertText(usdPrice, "other", "shop")); setPriceCur("shop"); }
-                setPinUsd(on);
-              }} />
+            <input type="checkbox" className="h-6 w-6 accent-[var(--primary)]" checked={followsNow} onChange={(e) => setFollows(e.target.checked)} />
           </label>
         )}
         <div className="tile p-3">
