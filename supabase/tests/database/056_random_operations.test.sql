@@ -61,6 +61,9 @@ create function pg_temp.b() returns uuid language sql as $$ select 'e7400000-000
 create function pg_temp.box() returns uuid language sql as $$ select 'f7410000-0000-0000-0000-000000000001'::uuid $$;
 create function pg_temp.n(lo int, hi int) returns int language sql volatile as $$ select lo + floor(random() * (hi - lo + 1))::int $$;
 
+create temp table spent(entry uuid, amount bigint, undone boolean default false);
+grant all on spent to authenticated;
+
 -- Everything that must hold after any operation; null when it does.
 create function pg_temp.wrong() returns text language sql as $$
   with gl as (select l.account_id a, sum(l.debit - l.credit) v from public.journal_lines l where l.org_id = pg_temp.o() group by 1),
@@ -76,15 +79,29 @@ create function pg_temp.wrong() returns text language sql as $$
     when exists (select 1 from public.stock_cost_layers where org_id = pg_temp.o() and (remaining_milli < 0 or remaining_value < 0 or (remaining_milli = 0 and remaining_value <> 0))) then 'a layer is wrong'
     when exists (select 1 from public.contact_allocations a join public.contact_transactions t on t.id = a.open_transaction_id group by t.id, t.amount_minor having sum(a.amount_minor) > t.amount_minor) then 'a debt is paid more than once'
     when exists (select 1 from public.contact_allocations a join public.contact_transactions t on t.id = a.payment_transaction_id group by t.id, t.amount_minor having sum(a.amount_minor) > t.amount_minor) then 'a payment is used more than once'
+    -- The till and the sales, added up again from the documents instead of the ledger.
+    when (select v from gl where a = 'd7400000-0000-0000-0000-000000000007') <> 50000000
+      + (select coalesce(sum(case kind::text when 'sales' then paid_minor else -paid_minor end), 0) from public.invoices where org_id = pg_temp.o() and status = 'posted')
+      + (select coalesce(sum(case account_side when 'receivable' then amount_minor else -amount_minor end), 0) from public.contact_transactions t where org_id = pg_temp.o() and source_type = 'payment'
+           and not exists (select 1 from public.operation_cancellations x where x.source_kind = 'payment' and x.source_id = t.id))
+      - (select coalesce(sum(refund_minor), 0) from public.sales_returns where org_id = pg_temp.o())
+      + (select coalesce(sum(refund_minor), 0) from public.purchase_returns where org_id = pg_temp.o())
+      - (select coalesce(sum(amount), 0) from pg_temp.spent where not undone)
+      + (select coalesce(sum(difference_minor), 0) from public.cash_counts where org_id = pg_temp.o()) then 'the till differs from the documents'
+    when coalesce((select -v from gl where a = 'd7400000-0000-0000-0000-000000000002'), 0) <>
+      (select coalesce(sum(total_minor), 0) from public.invoices where org_id = pg_temp.o() and status = 'posted' and kind = 'sales')
+      - (select coalesce(sum(total_minor), 0) from public.sales_returns where org_id = pg_temp.o()) then 'the sales differ from the documents'
   end $$;
 
+create temp table broken(step int, what text);
+grant all on broken to authenticated;
 create temp table done(op text, ok boolean, code text, msg text);
 grant all on done to authenticated;
 
 create function pg_temp.one(i int) returns void language plpgsql as $$
 declare op text; k text := 'rnd-op-' || lpad(i::text, 5, '0'); d date := public.shop_today(); r record; c jsonb; v_total bigint; v_part bigint; v_room bigint; v_lines jsonb; v_who uuid; v_kind text;
 begin
-  op := (array['buy','buy','buy','sell','sell','sell','sell','sell','pay','pay','paysup','unpay','back','back','cancelsale','backsup','cancelbuy','expense','unexpense','count','till'])[pg_temp.n(1, 21)];
+  op := (array['buy','buy','buy','unpay','sell','sell','sell','sell','sell','pay','pay','paysup','unpay','back','back','cancelsale','backsup','cancelbuy','expense','unexpense','count','till'])[pg_temp.n(1, 22)];
   if op in ('buy', 'sell') then
     v_kind := case op when 'buy' then 'purchase' else 'sales' end;
     select jsonb_agg(jsonb_build_object('product_id', x.id, 'qty_milli', x.q::text, 'unit_minor', x.u::text)), sum(round(x.q::numeric * x.u / 1000)) into v_lines, v_total
@@ -119,6 +136,16 @@ begin
         from jsonb_array_elements(c->'lines') l where (l->>'qty_left')::bigint > 0;
       if v_lines is null then return; end if;
       v_total := v_total - least(v_total, v_room);
+      -- Whoever never got money back yet: the cash is part of what he (or the shop) really paid.
+      select i.contact_id into v_who from public.invoices i where i.id = r.id;
+      if v_who is not null and v_total > 0
+         and not exists (select 1 from public.sales_returns s join public.invoices i on i.id = s.invoice_id where i.contact_id = v_who and s.refund_minor > 0)
+         and not exists (select 1 from public.purchase_returns s join public.invoices i on i.id = s.invoice_id where i.contact_id = v_who and s.refund_minor > 0)
+         and not exists (select 1 from public.invoices i where i.contact_id = v_who and i.status = 'cancelled')
+         and v_total > (select coalesce(sum(t.amount_minor), 0) from public.contact_transactions t where t.contact_id = v_who and t.source_type in ('payment', 'invoice_payment')
+           and not exists (select 1 from public.operation_cancellations x where x.source_kind = 'payment' and x.source_id = t.id)) then
+        insert into broken values (i, op || ': cash for money never paid');
+      end if;
       if op = 'backsup' then perform public.record_purchase_return(pg_temp.o(), r.id, v_lines, v_total::text, pg_temp.box(), k, d);
       else perform public.record_sales_return(pg_temp.o(), r.id, v_lines, v_total::text, pg_temp.box(), k, d); end if;
     end if;
@@ -127,11 +154,13 @@ begin
     if not found then return; end if;
     perform public.cancel_purchase(pg_temp.o(), r.id, k, d);
   elsif op = 'expense' then
-    perform public.post_smart_expense(pg_temp.o(), pg_temp.b(), d, 'SYP', pg_temp.n(1, 5000)::text, 'rnd expense', k);
+    v_part := pg_temp.n(1, 5000);
+    insert into spent(entry, amount) values (public.post_smart_expense(pg_temp.o(), pg_temp.b(), d, 'SYP', v_part::text, 'rnd expense', k), v_part);
   elsif op = 'unexpense' then
     select id into r from public.journal_entries where org_id = pg_temp.o() and memo like '%rnd expense%' and reverses_entry_id is null order by random() limit 1;
     if not found then return; end if;
     perform public.reverse_journal_entry(r.id, k);
+    update spent set undone = true where entry = r.id;
   elsif op = 'count' then
     v_part := pg_temp.n(-900, 900); if v_part = 0 then return; end if;
     perform public.record_inventory_adjustment(pg_temp.o(), pg_temp.b(), (select id from public.products where org_id = pg_temp.o() and sku in ('R-1', 'R-2', 'R-3') order by random() limit 1), v_part::text,
@@ -149,8 +178,7 @@ select public.test_as('c7400000-0000-0000-0000-000000000001');
 select public.post_journal_entry_safe(pg_temp.o(), pg_temp.b(), public.shop_today(), 'capital', 'capital-56',
   '[{"account_id":"d7400000-0000-0000-0000-000000000007","currency":"SYP","debit":"50000000","credit":"0"},{"account_id":"d7400000-0000-0000-0000-000000000009","currency":"SYP","debit":"0","credit":"50000000"}]');
 select public.create_contact(pg_temp.o(), 'rnd ' || k || g, k, 'SYP', null, null, '0', null, '0', case k when 'supplier' then 'payable' else 'receivable' end, null, pg_temp.b(), 'rnd-person-' || k || g)
-  from generate_series(1, 3) g, unnest(array['customer', 'supplier']) k;
-create temp table broken(step int, what text);
+  from generate_series(1, 12) g, unnest(array['customer', 'supplier']) k;
 do $$ declare w text; begin
   for i in 1..coalesce(nullif(current_setting('sama.steps', true), ''), '600')::int loop
     perform pg_temp.one(i);

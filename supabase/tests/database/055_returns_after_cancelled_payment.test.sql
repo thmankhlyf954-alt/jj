@@ -137,6 +137,35 @@ select throws_ok($$select pg_temp.back(current_setting('t.d')::uuid, '10000', '1
 select lives_ok($$select pg_temp.back(current_setting('t.d')::uuid, '10000', '200', 'cp-back-d1')$$, 'the 200 paid at the till go back');
 select is(pg_temp.owes(pg_temp.p('D')), 0::numeric, 'D is even');
 
+-- E: two sales, the common payment cancelled twice over, 600 received in the end: 600 go back, not 1200.
+insert into p select 'E', pg_temp.person('E', 'customer');
+select set_config('t.e1', pg_temp.trade('sales', pg_temp.p('E'), '600', '0', 'cp-sale-e1')::text, true);
+select set_config('t.e2', pg_temp.trade('sales', pg_temp.p('E'), '600', '0', 'cp-sale-e2')::text, true);
+select pg_temp.pay(pg_temp.p('E'), 'receivable', '1200', 'cp-pay-e01');
+select pg_temp.unpay(pg_temp.p('E'), 1200, 'cp-unpay-e1');
+select pg_temp.pay(pg_temp.p('E'), 'receivable', '600', 'cp-pay-e02');
+select pg_temp.unpay(pg_temp.p('E'), 600, 'cp-unpay-e2');
+select pg_temp.pay(pg_temp.p('E'), 'receivable', '600', 'cp-pay-e03');
+create temp table before_e as select pg_temp.till() as till;
+select public.test_as('c7400000-0000-0000-0000-000000000003');
+create function pg_temp.try_back(i uuid, k text) returns void language plpgsql as $$ begin perform pg_temp.back(i, '10000', '600', k); exception when others then null; end $$;
+select pg_temp.try_back(current_setting('t.e1')::uuid, 'cp-back-e1');
+select pg_temp.try_back(current_setting('t.e2')::uuid, 'cp-back-e2');
+select public.test_as('c7400000-0000-0000-0000-000000000001');
+select ok((select till from before_e) - pg_temp.till() <= 600, 'a cashier never gives back more than was received');
+
+-- Many payments and cancels on overlapping sales: still answered at once.
+insert into p select 'F', pg_temp.person('F', 'customer');
+select set_config('t.f', pg_temp.trade('sales', pg_temp.p('F'), '600', '0', 'cp-sale-f1')::text, true);
+select pg_temp.trade('sales', pg_temp.p('F'), '600', '0', 'cp-sale-f2');
+do $$ begin for g in 1..40 loop
+  perform pg_temp.pay(pg_temp.p('F'), 'receivable', (700 + g)::text, 'cp-pay-f-' || g);
+  perform pg_temp.unpay(pg_temp.p('F'), 700 + g, 'cp-unpay-f-' || g);
+end loop; end $$;
+set local statement_timeout = '3s';
+select is(pg_temp.room(current_setting('t.f')::uuid), '600', 'forty cancelled payments later the sale is still owed in full, no more');
+set local statement_timeout = 0;
+
 -- S: the same for a supplier.
 select set_config('t.s', pg_temp.trade('purchase', pg_temp.p('S'), '3000', '0', 'cp-buy-s01')::text, true);
 select pg_temp.pay(pg_temp.p('S'), 'payable', '3000', 'cp-pay-s01');
@@ -153,6 +182,16 @@ select public.cancel_purchase('a7400000-0000-0000-0000-000000000001', current_se
 select is(pg_temp.owes(pg_temp.p('S')), -2000::numeric, 'the supplier owes the shop');
 select lives_ok($$select pg_temp.trade('purchase', pg_temp.p('S'), '1000', '1000', 'cp-buy-s04')$$, 'a purchase paid at once');
 select is(pg_temp.owes(pg_temp.p('S')), -2000::numeric, 'and what the supplier owes stays');
+
+-- Q: a purchase whose payment was cancelled is cancelled itself: its own debt goes, not the next purchase's.
+insert into p select 'Q', pg_temp.person('Q', 'supplier');
+select set_config('t.q1', pg_temp.trade('purchase', pg_temp.p('Q'), '2000', '0', 'cp-buy-q01')::text, true);
+select pg_temp.pay(pg_temp.p('Q'), 'payable', '2000', 'cp-pay-q01');
+select set_config('t.q2', pg_temp.trade('purchase', pg_temp.p('Q'), '3000', '0', 'cp-buy-q02')::text, true);
+select pg_temp.unpay(pg_temp.p('Q'), 2000, 'cp-unpay-q1');
+select public.cancel_purchase('a7400000-0000-0000-0000-000000000001', current_setting('t.q1')::uuid, 'cp-cancel-q1', public.shop_today());
+select is(public.purchase_return_context(current_setting('t.q2')::uuid)->>'credit_room_minor', '3000', 'the other purchase is still owed in full');
+select is(pg_temp.owes(pg_temp.p('Q')), 3000::numeric, 'and it is all that is owed');
 
 reset role;
 select is((select sum(amount_minor * direction) from contact_transactions where org_id = 'a7400000-0000-0000-0000-000000000001' and account_side = 'receivable'),
