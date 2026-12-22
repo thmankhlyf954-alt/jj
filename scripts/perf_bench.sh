@@ -116,6 +116,9 @@ add "invoices: latest 50"         "select id from v_invoices_safe where org_id='
 add "history: activity feed"      "select public.get_activity_feed('$ORG', null, 40)"
 add "cash box: 30 days"           "select public.get_cash_book('$ORG', 'USD', null, 30, date '$TODAY')"
 add "home: the four boxes"        "select public.get_shop_boxes('$ORG')"
+add "reports: cash flow, year"    "select public.get_cash_flow('$ORG', 'USD', date '2026-01-01', date '$TODAY')"
+add "reports: dollar profit, year" "select public.get_profit_loss_usd('$ORG', 'USD', date '2026-01-01', date '$TODAY')"
+add "reports: cash statement"     "select public.get_account_statement('$ORG', (select account_id from cashboxes where org_id='$ORG' limit 1), 'USD', date '2026-01-01', date '$TODAY')"
 
 worst=0; failed=0
 printf "%-28s %8s\n" "read" "median ms"

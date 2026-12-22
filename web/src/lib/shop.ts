@@ -19,7 +19,10 @@ import {
 } from "./outbox.ts";
 import { readSavedToday } from "./fast-start.ts";
 import { debtsToday, parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
-import { parseLedger, type LedgerAccount } from "./financial-reports.ts";
+import {
+  parseAccountStatement, parseCashFlow, parseLedger, parseUsd,
+  type AccountStatement, type CashFlow, type LedgerAccount, type UsdByCode,
+} from "./financial-reports.ts";
 import { hasReturnable, parseReturnContext, previewReturn, selectAll, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
 
 export type ShopContext = {
@@ -1252,17 +1255,50 @@ export async function recordSalesReturn(
 }
 
 /* ---------------- القوائم المالية وإقفال الفترة ---------------- */
-export type FinancialReportsData = { period: LedgerAccount[]; toDate: LedgerAccount[]; closedThrough: string | null };
+export type FinancialReportsData = {
+  period: LedgerAccount[]; toDate: LedgerAccount[]; closedThrough: string | null;
+  /** The period before, to compare with; null when it could not be read. */
+  previous: LedgerAccount[] | null;
+  /** Dollars at each day's rate; null in a dollar shop, without rates, or before 0090. */
+  usd: UsdByCode | null;
+  /** null when it could not be read (or before 0090): the screen says so instead of showing zeros. */
+  cash: CashFlow | null;
+};
 
 /** Ledger totals for the period (profit and loss) and from the start up to its end (balance sheet, trial balance). */
-export async function loadFinancialReports(sb: SupabaseClient, ctx: ShopContext, from: string, to: string): Promise<FinancialReportsData> {
-  const [p, t, o] = await Promise.all([
-    sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: from, p_to: to }),
-    sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: null, p_to: to }),
+export async function loadFinancialReports(
+  sb: SupabaseClient, ctx: ShopContext, from: string, to: string, previous: { from: string; to: string },
+): Promise<FinancialReportsData> {
+  const summary = (f: string | null, t: string) => sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: f, p_to: t });
+  const [p, t, o, prev, usd, cash] = await Promise.all([
+    summary(from, to),
+    summary(null, to),
     sb.from("organizations").select("books_closed_through").eq("id", ctx.orgId).maybeSingle(),
+    summary(previous.from, previous.to),
+    sb.rpc("get_profit_loss_usd", { p_org: ctx.orgId, p_currency: ctx.currency, p_from: from, p_to: to }),
+    sb.rpc("get_cash_flow", { p_org: ctx.orgId, p_currency: ctx.currency, p_from: from, p_to: to }),
   ]);
   if (p.error || t.error || o.error) fail("تعذر تحميل القوائم المالية", (p.error ?? t.error ?? o.error)?.message);
-  return { period: parseLedger(p.data), toDate: parseLedger(t.data), closedThrough: (o.data as { books_closed_through?: string | null } | null)?.books_closed_through ?? null };
+  return {
+    period: parseLedger(p.data), toDate: parseLedger(t.data),
+    closedThrough: (o.data as { books_closed_through?: string | null } | null)?.books_closed_through ?? null,
+    previous: prev.error || !prev.data ? null : parseLedger(prev.data),
+    usd: usd.error ? null : parseUsd(usd.data),
+    cash: cash.error || !cash.data ? null : parseCashFlow(cash.data),
+  };
+}
+
+export const STATEMENT_PAGE = 50;
+
+/** One ledger account between two dates, newest first; `offset` reads the next page. */
+export async function loadAccountStatement(
+  sb: SupabaseClient, ctx: ShopContext, accountId: string, from: string | null, to: string, offset = 0,
+): Promise<AccountStatement> {
+  const { data, error } = await sb.rpc("get_account_statement", {
+    p_org: ctx.orgId, p_account: accountId, p_currency: ctx.currency, p_from: from, p_to: to, p_limit: STATEMENT_PAGE, p_offset: offset,
+  });
+  if (error) fail("تعذر تحميل كشف الحساب", error.message);
+  return parseAccountStatement(data);
 }
 
 /** Locks every entry dated on or before `through`. There is no reopening. */
