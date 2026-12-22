@@ -106,8 +106,8 @@ export function fetchWithTimeout(ms: number | ((method: string) => number), base
 }
 
 // Answers of the database itself that only mean "not now": nothing was recorded (no connection or
-// pool, shutting down, too slow, a lock, a deadlock).
-const TRY_AGAIN = /^(PGRST00\d|57014|57P0\d|53\d{3}|40001|40P01|55P03)$/;
+// pool, shutting down, too slow, a lock, a deadlock). 53400 is the shop's plan limit: a refusal.
+const TRY_AGAIN = /^(PGRST00\d|57014|57P0\d|53[0-3]\d\d|40001|40P01|55P03)$/;
 
 // Functions that only read. A read that fails is shown as an error with another try, never as if the
 // phone were offline: an old or empty copy would look like the shop's real figures.

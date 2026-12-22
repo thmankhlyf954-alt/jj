@@ -136,7 +136,7 @@ export function readOutbox(key: string, kv: KV | null = store()): OutboxItem[] {
 /** Fired on window after the queue changes, so the pending bar updates at once. */
 export const OUTBOX_EVENT = "sama-outbox-changed";
 
-/** Unsent operations come before saved copies: when the storage is full the largest copies go first. */
+/** Unsent operations come before saved copies: when the storage is full, copies of other shops go first, then the largest; this shop's items (needed to sell offline) last. */
 function setMakingRoom(kv: KV, key: string, value: string): void {
   try { kv.setItem(key, value); return; } catch (full) {
     const all = kv as KV & { length?: number; key?: (i: number) => string | null };
@@ -144,7 +144,9 @@ function setMakingRoom(kv: KV, key: string, value: string): void {
     if (typeof all.length === "number" && typeof all.key === "function") {
       for (let i = 0; i < all.length; i++) { const k = all.key(i); if (k?.startsWith("sama-cache:")) copies.push(k); }
     }
-    copies.sort((a, b) => (kv.getItem(b)?.length ?? 0) - (kv.getItem(a)?.length ?? 0));
+    const org = key.slice(PREFIX.length).split(":")[0];
+    const rank = (k: string) => (!k.includes(org) ? 0 : k.startsWith("sama-cache:products:") ? 2 : 1);
+    copies.sort((a, b) => rank(a) - rank(b) || (kv.getItem(b)?.length ?? 0) - (kv.getItem(a)?.length ?? 0));
     for (const k of copies) {
       kv.removeItem(k);
       try { kv.setItem(key, value); return; } catch { /* the next one */ }
@@ -264,21 +266,35 @@ export function makeOfflinePayment(input: {
   };
 }
 
-export type SendResult = { ok: true; replayed?: boolean } | { ok: false; network: boolean; message: string };
+export type SendResult = { ok: true; replayed?: boolean } | { ok: false; network: boolean; message: string; /** The server answered: the connection works, but not for this one now. */ answered?: boolean };
+
+/** After this many tries that the server answered without a decision, the operation is stepped over. */
+const STEP_OVER = 5;
+
+/** Who an operation is about: what waits for the same person keeps its order. */
+const partyOf = (s: OutboxItem): string | null => (s.op === "contact" ? s.localId : s.op === "expense" ? null : s.contactId);
 
 /**
  * Sends queued operations oldest first (a credit sale goes before the payment that settles it).
  * Stops at the first network failure (still offline); a refusal from the server marks that
- * operation failed with the reason and moves on. Returns the new queue.
+ * operation failed with the reason and moves on. An operation the server keeps answering «not now»
+ * stays pending with that reason and lets the others pass, except those of the same person.
+ * Returns the new queue.
  */
 export async function flushOutbox(items: OutboxItem[], send: (s: OutboxItem) => Promise<SendResult>): Promise<{ left: OutboxItem[]; sent: number; failed: number }> {
   const left: OutboxItem[] = [];
   let sent = 0, failed = 0, offline = false;
+  const held = new Set<string>();
   for (const s of [...items].sort((a, b) => a.createdAt - b.createdAt)) {
-    if (offline || s.status === "failed") { left.push(s); continue; }
+    const party = partyOf(s);
+    if (offline || s.status === "failed" || (party && held.has(party))) { left.push(s); continue; }
     const r = await send(s);
     if (r.ok) { sent++; continue; }
-    if (r.network) { offline = true; left.push({ ...s, attempts: s.attempts + 1 }); continue; }
+    if (r.network) {
+      if (r.answered && s.attempts + 1 >= STEP_OVER) { if (party) held.add(party); } else offline = true;
+      left.push({ ...s, attempts: s.attempts + 1, error: r.answered ? r.message : undefined });
+      continue;
+    }
     failed++;
     left.push({ ...s, status: "failed", error: r.message, attempts: s.attempts + 1 });
   }

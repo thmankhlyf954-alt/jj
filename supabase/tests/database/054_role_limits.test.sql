@@ -47,7 +47,8 @@ insert into contacts(id, org_id, name, kind, currency, created_by, creation_key,
  ('97400000-0000-0000-0000-000000000001','a7400000-0000-0000-0000-000000000001','Rana','customer','SYP','c7400000-0000-0000-0000-000000000001','fixture-r74','\x00');
 insert into products(id, org_id, sku, name, currency, price_minor, cost_minor, tax_bp, track_stock) values
  ('f7400000-0000-0000-0000-0000000000a1', 'a7400000-0000-0000-0000-000000000001', 'P-1', 'Priced', 'SYP', 900, 500, 0, true),
- ('f7400000-0000-0000-0000-0000000000a2', 'a7400000-0000-0000-0000-000000000001', 'P-2', 'Unpriced', 'SYP', 0, 0, 0, true);
+ ('f7400000-0000-0000-0000-0000000000a2', 'a7400000-0000-0000-0000-000000000001', 'P-2', 'Unpriced', 'SYP', 0, 0, 0, true),
+ ('f7400000-0000-0000-0000-0000000000a3', 'a7400000-0000-0000-0000-000000000001', 'S-1', 'Service', 'SYP', 100, 0, 0, false);
 update org_settings set opening_balance_account_id = 'd7400000-0000-0000-0000-000000000009' where org_id = 'a7400000-0000-0000-0000-000000000001';
 insert into auth.users(id, email) values ('c7400000-0000-0000-0000-000000000005', 'accountant@t74.local'), ('c7400000-0000-0000-0000-000000000006', 'ali@staff.sama.invalid'), ('c7400000-0000-0000-0000-000000000007', 'free@t74.local');
 insert into memberships(org_id, user_id, role) values ('a7400000-0000-0000-0000-000000000001', 'c7400000-0000-0000-0000-000000000005', 'accountant'),
@@ -79,12 +80,32 @@ select throws_ok($$select pg_temp.contact('Ghost', 'supplier', '70000', 'payable
 select throws_ok($$select pg_temp.contact('Ghost2', 'customer', '70000', 'receivable')$$, '42501', null, 'nor of a customer');
 select lives_ok($$select pg_temp.contact('Walk-in', 'customer', '0', null)$$, 'a new customer without a debt is fine');
 select lives_ok($$select public.upsert_quick_product('a7400000-0000-0000-0000-000000000001', 'priced', 'SYP', '1', '1', false)$$, 'typing the name of a known item');
+select lives_ok($$select public.upsert_quick_product('a7400000-0000-0000-0000-000000000001', 'service', 'SYP', '1', '999999', true)$$, 'nor turns a service into goods');
 select lives_ok($$select public.upsert_quick_product('a7400000-0000-0000-0000-000000000001', 'unpriced', 'SYP', '700', '0', false)$$, 'and of one without a price');
 reset role;
 select is((select string_agg(price_minor || '/' || cost_minor, ' ' order by sku) from products where sku in ('P-1', 'P-2') and org_id = 'a7400000-0000-0000-0000-000000000001'), '900/500 700/0', 'the known price stays; the missing one is filled in');
+select is((select track_stock || '/' || cost_minor from products where sku = 'S-1' and org_id = 'a7400000-0000-0000-0000-000000000001'), 'false/0', 'the service stays a service');
 select public.test_as('c7400000-0000-0000-0000-000000000003');
 select lives_ok($$select pg_temp.trade('sales', 1000, 900, 'lim-sell-002')$$, 'the cashier still sells');
 select lives_ok($$select public.record_cash_count('a7400000-0000-0000-0000-000000000001', 'f7410000-0000-0000-0000-000000000001', '1000', 'lim-count-01', 'short')$$, 'and counts the till');
+
+-- A sale on credit to an invented name, returned with the «refund» in cash.
+select set_config('t.ghost', pg_temp.contact('Ghost3', 'customer', '0', null)::text, true);
+select set_config('t.gs', (public.record_shop_trade('a7400000-0000-0000-0000-000000000001', 'e7400000-0000-0000-0000-000000000001', 'sales', current_setting('t.ghost')::uuid, 'SYP',
+  '[{"product_id":"f7400000-0000-0000-0000-0000000000a1","qty_milli":"2000","unit_minor":"900"}]', '500', 'f7410000-0000-0000-0000-000000000001', 'lim-ghost-01', public.shop_today())->>'invoice_id'), true);
+create function pg_temp.giveback(q text, cash text, k text) returns jsonb language sql as $$
+  select public.record_sales_return('a7400000-0000-0000-0000-000000000001', current_setting('t.gs')::uuid,
+    (select jsonb_build_array(jsonb_build_object('invoice_line_id', id::text, 'qty_milli', q)) from public.invoice_lines where invoice_id = current_setting('t.gs')::uuid), cash, 'f7410000-0000-0000-0000-000000000001', k) $$;
+select throws_ok($$select pg_temp.giveback('1000', '501', 'lim-gb-001')$$, '42501', null, 'no more cash than was paid on it');
+select lives_ok($$select pg_temp.giveback('1000', '500', 'lim-gb-002')$$, 'what was paid can go back');
+select throws_ok($$select pg_temp.giveback('1000', '1', 'lim-gb-003')$$, '42501', null, 'once');
+select lives_ok($$select public.record_sales_return('a7400000-0000-0000-0000-000000000001', (select id from public.invoices where contact_id is null and kind = 'sales' and org_id = 'a7400000-0000-0000-0000-000000000001' order by created_at desc, number desc limit 1),
+  (select jsonb_build_array(jsonb_build_object('invoice_line_id', l.id::text, 'qty_milli', '500')) from public.invoice_lines l where l.invoice_id = (select id from public.invoices where contact_id is null and kind = 'sales' and org_id = 'a7400000-0000-0000-0000-000000000001' order by created_at desc, number desc limit 1)),
+  '450', 'f7410000-0000-0000-0000-000000000001', 'lim-gb-004')$$, 'a cash sale is refunded as before');
+select throws_ok($$insert into public.invoices(org_id, kind, number, currency, issue_date, status, total_minor, created_by, journal_entry_id) values
+  ('a7400000-0000-0000-0000-000000000001', 'sales', 'BLOCK-1', 'SYP', public.shop_today(), 'draft', 1, 'c7400000-0000-0000-0000-000000000003', (select id from public.journal_entries limit 1))$$, '42501', null, 'a draft cannot point at an entry');
+select lives_ok($$insert into public.invoices(org_id, kind, number, currency, issue_date, status, total_minor, created_by) values
+  ('a7400000-0000-0000-0000-000000000001', 'sales', 'DRAFT-1', 'SYP', public.shop_today(), 'draft', 1, 'c7400000-0000-0000-0000-000000000003')$$, 'an ordinary draft is saved');
 
 -- 4-5. The accountant.
 select public.test_as('c7400000-0000-0000-0000-000000000005');
@@ -108,6 +129,8 @@ select lives_ok($$update public.contacts set phone = '0999', notes = 'n' where i
 select public.test_as('c7400000-0000-0000-0000-000000000002');
 select throws_ok($$select public.add_member_by_email('b7400000-0000-0000-0000-000000000001', 'ali@staff.sama.invalid', 'cashier')$$, 'P0002', 'no account uses this email yet', 'cannot attach this shop''s employee');
 select throws_ok($$select public.add_member('b7400000-0000-0000-0000-000000000001', 'c7400000-0000-0000-0000-000000000006', 'cashier')$$, 'P0002', null, 'by id neither');
+select public.test_as('c7400000-0000-0000-0000-000000000006');
+select throws_ok($$select public.create_organization('My own', 'SYP')$$, '23505', null, 'an employee''s account does not open a shop');
 select public.test_as('c7400000-0000-0000-0000-000000000001');
 select ok(public.staff_reset_check('a7400000-0000-0000-0000-000000000001', 'c7400000-0000-0000-0000-000000000006'), 'the owner can still change his employee''s password');
 

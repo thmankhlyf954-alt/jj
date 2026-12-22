@@ -67,7 +67,7 @@ export function SmartAiHub({ mode, orgId, role, branches, accounts, currencies, 
     }
 
     const sRes = await allRows<{ product_id: string; qty_milli: string }>((from, to) => supabase.from("v_stock_on_hand_by_branch")
-      .select("product_id,qty_milli")
+      .select("product_id,branch_id,qty_milli")
       .eq("org_id", orgId)
       .eq("branch_id", selectedBranchId).order("product_id").range(from, to));
     if (requestId !== loadRequestRef.current) return;

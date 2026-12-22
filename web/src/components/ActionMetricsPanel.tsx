@@ -60,7 +60,7 @@ export function ActionMetricsPanel({ orgId, currencies, branchesCount, accountsC
       supabase.from("journal_entries").select("entry_date").eq("org_id", orgId).order("entry_date", { ascending: false }).limit(500),
       supabase.from("stock_movements").select("created_at").eq("org_id", orgId).order("created_at", { ascending: false }).limit(500),
       allRows((from, to) => supabase.from("products").select("id,track_stock").eq("org_id", orgId).order("id").range(from, to)),
-      allRows((from, to) => supabase.from("v_stock_on_hand").select("product_id,qty_milli").eq("org_id", orgId).order("product_id").order("branch_id").range(from, to)),
+      allRows((from, to) => supabase.from("v_stock_on_hand").select("product_id,branch_id,qty_milli").eq("org_id", orgId).order("product_id").order("branch_id").range(from, to)),
       allRows((from, to) => supabase.from("contacts").select("id").eq("org_id", orgId).order("id").range(from, to)),
       supabase.rpc("get_debts_aging_report", { p_org: orgId }),
       supabase.from("audit_logs").select("id,action,entity,at").eq("org_id", orgId).order("at", { ascending: false }).limit(50),

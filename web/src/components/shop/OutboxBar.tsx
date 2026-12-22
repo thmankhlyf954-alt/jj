@@ -53,7 +53,7 @@ export function OutboxBar({ ctx, items, open, onToggle, onSync, onChange }: {
                 <span className="min-w-0 truncate">{d.title}</span>
                 {d.amount && <Money ctx={ctx} minor={BigInt(d.amount)} code={false} className="shrink-0 text-end font-bold" subClassName="!text-[10.5px]" />}
               </div>
-              <div className="text-xs opacity-80"><span className="num" dir="ltr">{x.date}</span>{x.status === "failed" && x.error ? ` · ${x.error}` : ""}</div>
+              <div className="text-xs opacity-80"><span className="num" dir="ltr">{x.date}</span>{x.error ? ` · ${x.error}` : ""}</div>
               {x.status === "failed" && (confirm === x.key ? (
                 <div className="mt-1 flex gap-2 text-xs">
                   <span className="flex-1">{tr("حذفها يعني أن العملية لن تُسجَّل أبداً. متأكد؟", "Deleting means this operation is never recorded. Sure?")}</span>

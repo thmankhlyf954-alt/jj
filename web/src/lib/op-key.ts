@@ -89,6 +89,14 @@ export function operationKey(
   return { key: next.key, date: next.date, reused: false };
 }
 
+/** Is this very request (same scope and payload) waiting for its lost answer? */
+export function isRetry(scope: string, payload: unknown, store: KeyStore = defaultStore(), now = Date.now()): boolean {
+  try {
+    const p = JSON.parse(store.getItem(PREFIX + scope) ?? "null") as Pending | null;
+    return !!p && p.fp === canonical(payload) && typeof p.key === "string" && now - p.at < MAX_AGE_MS;
+  } catch { return false; }
+}
+
 /** Pending (unconfirmed) operations whose scope starts with the given prefix. */
 export function pendingOperations(scopePrefix: string, store: KeyStore = defaultStore(), now = Date.now()): Array<{ scope: string; key: string }> {
   const out: Array<{ scope: string; key: string }> = [];
