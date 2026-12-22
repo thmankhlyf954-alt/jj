@@ -17,6 +17,7 @@ import { installErrorReporting } from "@/lib/error-report";
 import { checkDevice, deviceLabel, rememberKicked, takeKicked } from "@/lib/device-session";
 import { isNative, openExternal } from "@/lib/native-share";
 import { nativeGoogleSignIn } from "@/lib/native-oauth";
+import { loadUnread, SUPPORT_EVENT } from "@/lib/support";
 import { CONFIRMED_EVENT, createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, subscriptionState, switchToLira, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { accountName, signInEmail } from "@/lib/staff-login";
 import { needsTodayRate } from "@/lib/cash-book";
@@ -66,7 +67,7 @@ const loadStatement = () => import("./StatementSheet");
 const loadSubscriptions = () => import("./Subscriptions");
 const loadDoctor = () => import("./DoctorSheet");
 const loadInvoices = () => import("./InvoiceHistory");
-const loadSupport = () => import("./SupportChat");
+const loadSupport = () => import("./SupportDesk");
 const loadReturn = () => import("./ReturnSheet");
 const loadTill = () => import("./TillSheet");
 const loadCash = () => import("./CashBook");
@@ -110,7 +111,7 @@ const PlatformScreen = lazyScreen(() => loadSubscriptions().then((m) => m.Platfo
 const SubscriptionSheet = lazyScreen(() => loadSubscriptions().then((m) => m.SubscriptionSheet), true);
 const DoctorSheet = lazyScreen(() => loadDoctor().then((m) => m.DoctorSheet), true);
 const InvoiceHistory = lazyScreen(() => loadInvoices().then((m) => m.InvoiceHistory));
-const SupportChat = lazyScreen(() => loadSupport().then((m) => m.SupportChat));
+const SupportDesk = lazyScreen(() => loadSupport().then((m) => m.SupportDesk));
 const SettingsScreen = lazyScreen(() => loadSettings().then((m) => m.SettingsScreen));
 const ReturnSheet = lazyScreen(() => loadReturn().then((m) => m.ReturnSheet), true);
 const TillSheet = lazyScreen(() => loadTill().then((m) => m.TillSheet), true);
@@ -490,9 +491,29 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const sub = ctx && !ctx.isPlatformOwner ? subscriptionState(ctx.planCode, ctx.periodEnd) : null;
   const entries = useMemo(() => entriesFor(fullAccess, manager, platformOwner), [fullAccess, manager, platformOwner]);
 
+  // Answers from support, and (platform owner) messages waiting for one: read on opening, on return
+  // to the app, every minute, and right after a conversation was read.
+  const [support, setSupport] = useState({ mine: 0, inbox: 0 });
+  const supportOrg = phase === "ready" ? ctx?.orgId : undefined;
+  useEffect(() => {
+    if (!supportOrg) return;
+    let live = true;
+    const read = () => {
+      if (document.visibilityState !== "visible") return;
+      void loadUnread(supabase, supportOrg).then((u) => { if (live) setSupport((c) => (c.mine === u.mine && c.inbox === u.inbox ? c : u)); }).catch(() => undefined);
+    };
+    read();
+    const t = window.setInterval(read, 60000);
+    document.addEventListener("visibilitychange", read);
+    window.addEventListener(SUPPORT_EVENT, read);
+    return () => { live = false; window.clearInterval(t); document.removeEventListener("visibilitychange", read); window.removeEventListener(SUPPORT_EVENT, read); };
+  }, [supportOrg]);
+
   const notes: Note[] = useMemo(() => {
     if (!ctx) return [];
     const list: Note[] = [];
+    if (support.inbox > 0) list.push({ id: "support-inbox", tone: "red", title: tr("رسائل دعم بانتظار ردك", "Support messages waiting"), body: tr(`محادثات لم تُقرأ: ${support.inbox}`, `Unread conversations: ${support.inbox}`), action: () => go("help") });
+    if (support.mine > 0) list.push({ id: "support-answer", tone: "green", title: tr("وصلك رد من الدعم الفني", "Support has answered you"), body: tr("اضغط لقراءته.", "Tap to read it."), action: () => go("help") });
     if (sub?.kind === "expired") list.push({ id: "sub-expired", tone: "red", title: tr("انتهى الاشتراك", "Subscription expired"), body: tr("بياناتك محفوظة. أدخل كود التفعيل لتسجيل عمليات جديدة.", "Your data is safe. Enter an activation code to record new transactions."), action: () => setSheet("subscription") });
     else if (sub?.kind === "trial" && (sub.daysLeft ?? 99) <= 7) list.push({ id: "sub-trial", tone: "gold", title: tr(`باقي ${daysText("ar", sub.daysLeft ?? 0)} من التجربة`, `${daysText("en", sub.daysLeft ?? 0)} left in your trial`), body: tr("فعّل اشتراكك حتى لا يتوقف التسجيل.", "Activate to keep recording without interruption."), action: () => setSheet("subscription") });
     if (today && fullAccess) for (const p of today.lowStock.slice(0, 5)) list.push({ id: `low-${p.name}`, tone: "blue", title: tr(`«${p.name}» ينفد`, `"${p.name}" is running low`), body: tr("راجع الكمية في المخزون.", "Check the quantity in Inventory."), action: () => go("stock") });
@@ -500,7 +521,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     if (fullAccess && rateDate !== undefined && needsTodayRate(rateDate, todayISO())) list.push({ id: "rate-today", tone: "gold", title: tr("اكتب سعر صرف اليوم", "Set today's exchange rate"), body: tr("يُحفظ مع كل عملية اليوم.", "It is saved with every operation today."), action: () => setFxOpen(true) });
     if (today && today.owedToMe > 0n) list.push({ id: "receivables", tone: "green", title: tr("الديون", "Debts"), body: tr("ذكّرهم بواتساب من شاشة الديون.", "Send WhatsApp reminders from Debts."), action: () => go("debts") });
     return list;
-  }, [ctx, sub, today, fullAccess, go, tr, rateDate]);
+  }, [ctx, sub, today, fullAccess, go, tr, rateDate, support]);
 
   if (!isSupabaseConfigured) {
     return <Shell><p className="pt-20 text-center text-[var(--p-red)]">{tr("التطبيق غير مربوط بقاعدة البيانات.", "The app is not connected to its database.")}</p></Shell>;
@@ -719,7 +740,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {tab === "settings" && <SettingsScreen appearance={appearance} setAppearance={setAppearance} lang={lang} setLang={setLang} planLine={planLine}
                 onSubscription={() => setSheet("subscription")} onStaff={manager ? () => setSheet("staff") : null} onCodes={ctx.isPlatformOwner ? () => go("owner") : null}
                 onFx={fullAccess ? () => setFxOpen(true) : null} fxLine={fxLine} onDoctor={() => setDoctorOpen(true)} onSignOut={signOut} email={accountName(ctx.email)} orgName={ctx.orgName} currency={ctx.currency} />}
-              {tab === "help" && <SupportChat ctx={ctx} />}
+              {tab === "help" && <SupportDesk ctx={ctx} notify={notify} />}
               {tab === "owner" && ctx.isPlatformOwner && <PlatformScreen notify={notify} />}
               {tab === "cash" && <CashBook ctx={ctx} queued={queued} pending={outbox} onRate={fullAccess ? () => setFxOpen(true) : null} onTill={canCloseTill(ctx) ? () => setSheet("till") : null} reloadKey={todayKey} />}
               {tab === "history" && <ActivityFeed ctx={ctx} pending={outbox} canCancelOps={manager} notify={notify} onChanged={changed} />}
@@ -1134,7 +1155,7 @@ function Setup({ notify, onDone }: { notify: Notify; onDone: () => void }) {
 /** Alerts first (low stock, subscription), then every past operation of the shop. */
 function NotesAndHistory({ ctx, notes, onPick }: { ctx: ShopContext; notes: Note[]; onPick: () => void }) {
   const tr = useTr();
-  const [tab, setTab] = useState<"history" | "alerts">("history");
+  const [tab, setTab] = useState<"history" | "alerts">(notes.some((n) => n.id.startsWith("support-")) ? "alerts" : "history"); // an answer from support is seen at once
   return (
     <div>
       <div className="seg mb-3">

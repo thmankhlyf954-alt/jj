@@ -40,13 +40,13 @@ select is(array(select p.proname::text from pg_proc p where p.pronamespace = 'pu
   and (p.proconfig is null or not exists (select 1 from unnest(p.proconfig) x where x like 'search_path=%')) order by 1), '{}'::text[],
   'every SECURITY DEFINER function pins its search_path');
 select is(array(select p.proname::text from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosecdef
-  and has_function_privilege('anon', p.oid, 'execute') order by 1), '{}'::text[],
-  'anon runs no SECURITY DEFINER function');
+  and has_function_privilege('anon', p.oid, 'execute') order by 1), '{debt_page}'::text[],
+  'anon runs one SECURITY DEFINER function only: the customer debt page, opened by its secret link (0094)');
 select is(array(select p.proname::text from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosecdef
   and has_function_privilege('authenticated', p.oid, 'execute')
   and p.prosrc !~* '(auth\.uid\(\)|has_role\(|is_platform_owner\(|member_org_ids\()'
-  and p.proname not in ('get_latest_build') order by 1), '{}'::text[],
-  'every SECURITY DEFINER function a signed-in user can call checks who is calling (public build number excepted)');
+  and p.proname not in ('get_latest_build', 'debt_page') order by 1), '{}'::text[],
+  'every SECURITY DEFINER function a signed-in user can call checks who is calling (the public build number and the debt page, whose key is its link, excepted)');
 select ok(not has_function_privilege('authenticated', 'public.trial_period()', 'execute'), 'trial_period is server-only');
 
 -- The rules above still let the app work.
