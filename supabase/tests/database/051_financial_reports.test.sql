@@ -107,6 +107,19 @@ select is((select x->>'usd_minor' from jsonb_array_elements(current_setting('t.u
 select is((select x->>'usd_minor' from jsonb_array_elements(current_setting('t.usd')::jsonb->'accounts') x where x->>'code' = '6000'), '35', 'expenses: 7,000/200');
 select is(current_setting('t.usd')::jsonb->>'unrated', '0', 'every entry has its rate');
 
+-- 3b. Rates: an entry saved with another currency's rate uses its day's rate; small amounts are rounded once, together.
+reset role;
+insert into journal_entries(id, org_id, branch_id, entry_date, memo, idempotency_key, created_by, fx_quote, fx_rate) values
+ ('37200000-0000-0000-0000-000000000001','a7200000-0000-0000-0000-000000000001','e7200000-0000-0000-0000-000000000001','2026-08-01','other rate','rep-fx-000001','c7200000-0000-0000-0000-000000000001','TRY',40);
+insert into journal_lines(entry_id, org_id, account_id, currency, debit, credit) values
+ ('37200000-0000-0000-0000-000000000001','a7200000-0000-0000-0000-000000000001','d7200000-0000-0000-0000-000000000007','SYP',40000,0),
+ ('37200000-0000-0000-0000-000000000001','a7200000-0000-0000-0000-000000000001','d7200000-0000-0000-0000-000000000002','SYP',0,40000);
+select public.test_as('c7200000-0000-0000-0000-000000000001');
+select pg_temp.entry('2026-09-01', 7, 9, 80, 'rep-small-' || lpad(i::text, 4, '0')) from generate_series(1, 50) i;
+select is((select x->>'in_usd_minor' from jsonb_array_elements(pg_temp.flow('2026-08-01', '2026-08-31')->'groups') x), '200', '40,000 at the 200 of its day, not at 40');
+select is(public.get_profit_loss_usd('a7200000-0000-0000-0000-000000000001', 'SYP', '2026-08-01', '2026-08-31')->'accounts'->0->>'usd_minor', '200', 'the same in the profit report');
+select is((select x->>'in_usd_minor' from jsonb_array_elements(pg_temp.flow('2026-09-01', '2026-09-30')->'groups') x), '20', '50 x 80 = 4,000 = 20 cents, not 50 x 0');
+
 -- 4. One account's statement.
 select set_config('t.st', public.get_account_statement('a7200000-0000-0000-0000-000000000001', 'd7200000-0000-0000-0000-000000000007', 'SYP', '2026-05-01', '2026-05-31', 3, 0)::text, true);
 select is(current_setting('t.st')::jsonb->>'opening_minor', '930000', 'opening balance');

@@ -84,7 +84,7 @@ export function FinancialReports({ ctx, notify }: { ctx: ShopContext; notify: No
   useEffect(() => { void load(); }, [load, fx?.rate]);
 
   const cur = ctx.currency;
-  const pl = data ? profitAndLoss(data.period, cur) : null;
+  const pl = data ? profitAndLoss(data.period, cur, data.usd) : null;
   const usd = data && pl ? profitUsd(pl, data.usd) : null;
   const before = data?.previous ? profitAndLoss(data.previous, cur) : null;
   const cash = data?.cash ?? null;
@@ -274,7 +274,8 @@ export function FinancialReports({ ctx, notify }: { ctx: ShopContext; notify: No
           <Check ok={cash.balanced} okText={tr("مطابق: البداية + الداخل − الخارج = النهاية", "It adds up: opening + in − out = closing")}
             badText={tr("الحركة لا تطابق الرصيد؛ افتح «فحص البيانات» من الإعدادات", "It does not add up; open the data check in settings")} diff={cash.difference} ctx={ctx} />
           {cur.toUpperCase() !== "USD" && (
-            <p className="mt-2 text-xs" style={{ color: MUTED }}>{tr("الدولار: الداخل والخارج بسعر يوم كل عملية، والرصيدان بسعر اليوم.", "Dollars: in and out at each operation's own day rate, the two balances at today's.")}</p>
+            <p className="mt-2 text-xs" style={{ color: MUTED }}>{cash.rated ? tr("الدولار: الداخل والخارج بسعر يوم كل عملية، والرصيدان بسعر اليوم.", "Dollars: in and out at each operation's own day rate, the two balances at today's.")
+              : tr("قيمة الدولار بسعر اليوم: بعض العمليات أقدم من أول سعر صرف محفوظ.", "Dollar values use today's rate: some operations are older than the first saved rate.")}</p>
           )}
         </div>
       )}

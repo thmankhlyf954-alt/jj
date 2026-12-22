@@ -40,11 +40,13 @@ export type ProfitAndLoss = {
   net: bigint;
 };
 
-export function profitAndLoss(accs: LedgerAccount[], currency: string): ProfitAndLoss {
+/** `usd`: also keep an account that nets to zero here but not in dollars, so the dollar lines add up to their totals. */
+export function profitAndLoss(accs: LedgerAccount[], currency: string, usd: UsdByCode | null = null): ProfitAndLoss {
   const a = of(accs, currency);
-  const revenue = nonZero(a.filter((x) => x.type === "revenue").map((x) => ({ id: x.id, code: x.code, name: x.name, amount: x.credit - x.debit })));
+  const shown = (rows: Row[]) => rows.filter((r) => r.amount !== 0n || (usd?.get(r.code) ?? 0n) !== 0n);
+  const revenue = shown(a.filter((x) => x.type === "revenue").map((x) => ({ id: x.id, code: x.code, name: x.name, amount: x.credit - x.debit })));
   const cogs = a.filter((x) => x.type === "expense" && x.code === COGS_CODE).reduce((t, x) => t + x.debit - x.credit, 0n);
-  const expenses = nonZero(a.filter((x) => x.type === "expense" && x.code !== COGS_CODE).map((x) => ({ id: x.id, code: x.code, name: x.name, amount: x.debit - x.credit })));
+  const expenses = shown(a.filter((x) => x.type === "expense" && x.code !== COGS_CODE).map((x) => ({ id: x.id, code: x.code, name: x.name, amount: x.debit - x.credit })));
   const revenueTotal = sum(revenue);
   const expensesTotal = sum(expenses);
   const grossProfit = revenueTotal - cogs;
@@ -148,6 +150,8 @@ export type CashGroup = { kind: CashKind; operations: number; amount: bigint; us
 export type CashFlow = {
   opening: bigint; closing: bigint;
   moneyIn: CashGroup[]; moneyOut: CashGroup[]; inTotal: bigint; outTotal: bigint;
+  /** Every operation has a dollar rate; otherwise no saved dollar value is given at all. */
+  rated: boolean;
   /** opening + in - out = closing. */
   balanced: boolean; difference: bigint;
 };
@@ -156,10 +160,11 @@ export function parseCashFlow(raw: unknown): CashFlow {
   const r = raw as Record<string, unknown> | null;
   if (!r || !Array.isArray(r.groups) || r.opening_minor === undefined || r.closing_minor === undefined) throw new Error("حركة الصندوق غير صالحة");
   const moneyIn: CashGroup[] = [], moneyOut: CashGroup[] = [];
+  const rated = big(r.unrated) === 0n;
   for (const x of r.groups) {
     const g = x as Record<string, unknown>;
     const kind = (CASH_KINDS as readonly string[]).includes(String(g.kind)) ? (String(g.kind) as CashKind) : "other";
-    const usd = (v: unknown) => (v === null || v === undefined ? null : big(v));
+    const usd = (v: unknown) => (!rated || v === null || v === undefined ? null : big(v));
     const operations = Number(g.operations) || 0;
     const cashIn = big(g.in_minor), cashOut = big(g.out_minor);
     if (cashIn > 0n) moneyIn.push({ kind, operations, amount: cashIn, usd: usd(g.in_usd_minor) });
@@ -170,7 +175,7 @@ export function parseCashFlow(raw: unknown): CashFlow {
   const add = (l: CashGroup[]) => l.reduce((t, g) => t + g.amount, 0n);
   const opening = big(r.opening_minor), closing = big(r.closing_minor), inTotal = add(moneyIn), outTotal = add(moneyOut);
   const difference = opening + inTotal - outTotal - closing;
-  return { opening, closing, moneyIn, moneyOut, inTotal, outTotal, balanced: difference === 0n, difference };
+  return { opening, closing, moneyIn, moneyOut, inTotal, outTotal, rated, balanced: difference === 0n, difference };
 }
 
 /* ---------------- One account's statement (get_account_statement, 0090) ---------------- */

@@ -101,7 +101,7 @@ test("dollars at each day's rate: totals are the sums of the lines; a missing ra
 
 test("cash flow: in and out by source, largest first, and it must add up", () => {
   const g = (kind: string, i: string, o: string) => ({ kind, operations: 1, in_minor: i, out_minor: o, in_usd_minor: null, out_usd_minor: "5" });
-  const flow = { opening_minor: "100", closing_minor: "160", groups: [g("collections", "20", "0"), g("sales", "90", "0"), g("purchases", "10", "50"), g("new-kind", "0", "10")] };
+  const flow = { opening_minor: "100", closing_minor: "160", unrated: 0, groups: [g("collections", "20", "0"), g("sales", "90", "0"), g("purchases", "10", "50"), g("new-kind", "0", "10")] };
   const c = parseCashFlow(flow);
   assert.deepEqual(c.moneyIn.map((x) => x.kind), ["sales", "collections", "purchases"]);
   assert.deepEqual(c.moneyOut.map((x) => [x.kind, x.amount, x.usd]), [["purchases", 50n, 5n], ["other", 10n, 5n]]);
@@ -127,4 +127,21 @@ test("the server's memos are read in Arabic; typed ones stay", () => {
 
 test("a report as text", () => {
   assert.equal(reportText("T", "P", [["a", 1n], null, ["b", -2n]], (v) => `${v}!`), "T\nP\n\na: 1!\n------------------------\nb: -2!");
+});
+
+test("an operation without a rate: no saved dollar value is mixed with today's", () => {
+  const c = parseCashFlow({ opening_minor: "0", closing_minor: "5", unrated: 1, groups: [{ kind: "sales", operations: 1, in_minor: "5", out_minor: "0", in_usd_minor: "9", out_usd_minor: "0" }] });
+  assert.equal(c.rated, false);
+  assert.equal(c.moneyIn[0].usd, null);
+});
+
+test("an account that is zero in pounds but not in dollars stays, so the dollar lines add up", () => {
+  const usd = parseUsd({ unrated: 0, accounts: [{ code: "4000", usd_minor: "200" }, { code: "6000", usd_minor: "5" }] });
+  const accs = parseLedger({ accounts: [
+    { code: "4000", name: "s", type: "revenue", currency: "SYP", debit: "40000", credit: "40000" },
+    { code: "6000", name: "e", type: "expense", currency: "SYP", debit: "1000", credit: "0" }] });
+  assert.equal(profitAndLoss(accs, "SYP").revenue.length, 0);
+  const pl = profitAndLoss(accs, "SYP", usd);
+  assert.equal(pl.revenue.length, 1);
+  assert.equal(profitUsd(pl, usd)!.net, 195n);
 });

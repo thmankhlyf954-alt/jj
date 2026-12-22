@@ -23,12 +23,14 @@ export function AccountStatementSheet({ ctx, account, from, to, onClose }: {
   const [failed, setFailed] = useState(false);
   const seen = st?.lines.length ?? 0;
 
-  const load = useCallback(async (offset: number) => {
+  const load = useCallback(async (offset: number, total0 = 0) => {
     setBusy(true); setFailed(false);
     try {
       const next = await loadAccountStatement(supabase, ctx, account.id, from, to, offset);
-      // A line recorded meanwhile shifts the pages: the same line is never listed twice.
-      setSt((cur) => (offset && cur ? { ...next, lines: [...cur.lines, ...next.lines.filter((l) => !cur.lines.some((c) => c.id === l.id))] } : next));
+      // Something recorded meanwhile shifts the pages: start again rather than miss or repeat a line.
+      const moved = offset > 0 && next.total !== total0;
+      const first = moved ? await loadAccountStatement(supabase, ctx, account.id, from, to, 0) : next;
+      setSt((cur) => (offset && !moved && cur ? { ...next, lines: [...cur.lines, ...next.lines] } : first));
     } catch { setFailed(true); }
     setBusy(false);
   }, [ctx, account.id, from, to]);
@@ -50,7 +52,7 @@ export function AccountStatementSheet({ ctx, account, from, to, onClose }: {
           {from ? tr(`من ${day(from)} إلى ${day(to)}`, `${day(from)} to ${day(to)}`) : tr(`كل الحركات حتى ${day(to)}`, `All entries through ${day(to)}`)}
         </p>
         {!st && busy && <p className="py-6 text-center text-sm text-[var(--p-muted)]">{tr("جارٍ التحميل…", "Loading…")}</p>}
-        {failed && <LoadFailed onRetry={() => void load(seen)} busy={busy} />}
+        {failed && <LoadFailed onRetry={() => void load(seen, st?.total)} busy={busy} />}
         {st && (
           <>
             {total(tr("رصيد النهاية", "Closing balance"), st.closing)}
@@ -68,7 +70,7 @@ export function AccountStatementSheet({ ctx, account, from, to, onClose }: {
               </div>
             ))}
             {seen < st.total && !failed && (
-              <button type="button" className="btn btn-soft my-2 w-full" disabled={busy} onClick={() => void load(seen)}>
+              <button type="button" className="btn btn-soft my-2 w-full" disabled={busy} onClick={() => void load(seen, st?.total)}>
                 {busy ? "…" : tr(`عرض المزيد (${st.total - seen})`, `Show more (${st.total - seen})`)}
               </button>
             )}

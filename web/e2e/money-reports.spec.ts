@@ -147,3 +147,12 @@ test("a cash flow that could not be read says so instead of showing zeros", asyn
   await expect(page.getByText("تعذر تحميل حركة الصندوق الآن")).toBeVisible();
   await expect(page.getByTestId("report-cash")).toHaveCount(0);
 });
+
+test("a profit in pounds that is a loss in dollars shows its minus sign", async ({ page }) => {
+  await mockBackend(page);
+  await ledger(page);
+  await page.route("https://mock.supabase.co/rest/v1/rpc/get_profit_loss_usd", (r) => r.fulfill({ json: {
+    unrated: 0, accounts: [{ code: "4000", usd_minor: "500" }, { code: "5000", usd_minor: "400" }, { code: "6000", usd_minor: "425" }] } }));
+  await openReports(page);
+  await expect(page.getByTestId("report-pl").getByText("≈ −3.25").last()).toBeVisible();
+});
