@@ -3,7 +3,7 @@
 // bottom navigation with the prominent "add" button (phones), and the add / more sheets.
 import { useBackLayer } from "@/lib/use-back-layer";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bell, ChevronsLeft, ChevronsRight, Home, Menu, Moon, ScanLine, Search, Sun, X } from "lucide-react";
+import { Bell, ChevronsLeft, ChevronsRight, Home, Moon, ScanLine, Search, Sun, X } from "lucide-react";
 import { Icon3D, SamaLogo, type Icon3DName, type Icon3DTone } from "./Icon3D";
 import { useLang, useTr } from "./i18n";
 import type { NavEntry } from "./nav";
@@ -105,11 +105,11 @@ export function NotificationsList({ notes, onPick }: { notes: Note[]; onPick: ()
 }
 
 /* ---------------- Top bar ---------------- */
-export function Topbar({ title, subtitle, onSearch, notes, userName, orgName, email, currency, onCurrency, lang, onLang, dark, onTheme, profileMenu, onMobileMenu }: {
+export function Topbar({ title, subtitle, onSearch, notes, userName, orgName, email, currency, onCurrency, lang, onLang, dark, onTheme, profileMenu }: {
   title: string; subtitle: string; onSearch: () => void; notes: Note[];
   userName: string; orgName: string; email: string; currency: string; onCurrency?: () => void;
   lang: "ar" | "en"; onLang: () => void; dark: boolean; onTheme: () => void;
-  profileMenu: (close: () => void) => ReactNode; onMobileMenu: () => void;
+  profileMenu: (close: () => void) => ReactNode;
 }) {
   const tr = useTr();
   const [bellOpen, setBellOpen] = useState(false);
@@ -119,14 +119,13 @@ export function Topbar({ title, subtitle, onSearch, notes, userName, orgName, em
   const initial = (userName.trim()[0] ?? "S").toUpperCase();
   return (
     <header className="p-topbar">
-      {/* Phone: logo + avatar menu */}
+      {/* Phone: a large logo and the theme button; the menu is «المزيد» in the bottom bar. */}
       <div className="flex flex-1 items-center justify-between gap-3 lg:hidden">
-        <SamaLogo size={38} withText oneLine textTone={dark ? "light" : "dark"} />
+        <SamaLogo size={46} withText oneLine textTone={dark ? "light" : "dark"} />
         <div className="flex items-center gap-2">
           <button type="button" className="p-icon-btn !h-11 !w-11" onClick={onTheme} aria-label={dark ? tr("الوضع الفاتح", "Light mode") : tr("الوضع الليلي", "Dark mode")}>
             {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
           </button>
-          <button type="button" className="p-icon-btn !h-11 !w-11" onClick={onMobileMenu} aria-label={tr("القائمة", "Menu")}><Menu className="h-5 w-5" /></button>
         </div>
       </div>
 

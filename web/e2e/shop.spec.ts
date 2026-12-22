@@ -588,6 +588,12 @@ test("login: one tap on «الدخول بحساب جوجل» goes to Google; the
   await page.goto("/");
   const googleBtn = page.getByRole("button", { name: "الدخول بحساب جوجل" });
   await expect(googleBtn).toBeVisible();
+  // Readable in both modes: dark mode once turned the button navy under its black label.
+  for (const mode of ["light", "dark"]) {
+    await page.evaluate((m) => { document.documentElement.dataset.theme = m; }, mode);
+    await expect(googleBtn).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(googleBtn).toHaveCSS("color", "rgb(31, 31, 31)");
+  }
   await expect(page.getByPlaceholder("name@example.com")).toHaveCount(0);
   await page.getByRole("button", { name: "دخول الموظف، أو بالبريد وكلمة المرور" }).click();
   // Staff sign in with the name the owner gave them; it becomes the account's inner address.
@@ -646,11 +652,14 @@ test("boxes: asked in the shop's currency, small boxes with their dollar value",
   await expect(card.locator("[data-box=cash]")).toContainText("13,000.00");
   await expect(card.locator("[data-box=cash]")).toContainText("84.97"); // its dollar value at 153
   expect(asked[0]).toMatchObject({ p_org: "11111111-1111-1111-1111-111111111111", p_currency: "SYP" });
-  // Small tiles, three to a row; the whole card stays short and nothing is wider than the screen.
+  // Five short boxes of one size, two to a row and the last in the middle; nothing is wider than the screen.
   const b = (await card.locator("[data-box=stock]").boundingBox())!;
-  expect(b.height).toBeLessThan(84);
+  expect(b.height).toBeLessThan(62);
   expect((await card.boundingBox())!.height).toBeLessThan(230);
-  expect(b.width).toBeLessThan(120); // small: three to a row
+  const boxes = await card.locator("[data-box]").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), mid: r.x + r.width / 2 }; }));
+  expect(boxes).toHaveLength(5);
+  expect(new Set(boxes.map((x) => `${x.w}x${x.h}`)).size).toBe(1);
+  expect(Math.abs(boxes[4].mid - 180)).toBeLessThanOrEqual(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 
