@@ -670,6 +670,11 @@ test("boxes: asked in the shop's currency, cards turned by hand, with their doll
   await expect(card.locator("[data-box=pending]")).toBeInViewport({ ratio: 0.95 });
   // The 30-day performance block and the activity mix are not on the home screen any more.
   await expect(page.getByText(/أداء الأعمال|توزيع العمليات/)).toHaveCount(0);
+  // The box in front shows its figure; the edge of a neighbour never shows half a figure.
+  await expect(card.locator("[data-box=pending] > span").last()).toHaveCSS("opacity", "1");
+  await expect(card.locator("[data-box=collected] > span").last()).toHaveCSS("opacity", "0");
+  // The daily shortcuts come before the list of sections.
+  expect((await page.getByRole("region", { name: "اختصاراتك الذكية" }).boundingBox())!.y).toBeLessThan((await page.getByRole("region", { name: "كل الأقسام" }).boundingBox())!.y);
   // The whole list of sections is on the home screen, with no empty place at its end.
   const tiles = page.getByRole("region", { name: "كل الأقسام" }).getByRole("button");
   await expect(tiles).toHaveCount(10);

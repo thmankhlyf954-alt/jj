@@ -124,7 +124,7 @@ export function ShopBoxesCard({ ctx, go, reloadKey, lead }: { ctx: ShopContext; 
         ? "p-swipe -mx-2 flex snap-x snap-mandatory gap-2 overflow-x-auto px-2 lg:mx-0 lg:grid lg:grid-cols-5 lg:gap-2.5 lg:overflow-visible lg:px-0"
         : "grid"}>
         <div className={boxes ? "w-[88%] shrink-0 snap-center *:h-full lg:col-span-5 lg:w-auto" : ""}>{lead}</div>
-        {list.map((b) => (
+        {list.map((b, i) => (
           <button type="button" key={b.key} data-box={b.key} onClick={b.onClick} aria-expanded={b.expanded}
             className="flex min-h-[104px] w-[88%] min-w-0 shrink-0 snap-center flex-col justify-between rounded-2xl px-3 py-2.5 text-start text-white lg:w-auto" style={{ background: b.bg }}>
             <span className="flex w-full min-w-0 items-center gap-2">
@@ -134,7 +134,8 @@ export function ShopBoxesCard({ ctx, go, reloadKey, lead }: { ctx: ShopContext; 
                 <span className="block text-[11.5px] leading-tight">{b.pct !== undefined && <span className="num me-1 font-bold" dir="ltr">{b.pct}%</span>}{" "}{b.hint}</span>
               </span>
             </span>
-            <TileAmount ctx={ctx} minor={b.v} currency={b.cur} />
+            {/* The peeking edge shows the box's colour and icon only: half a figure reads as a wrong one. */}
+            <span className={`block w-full transition-opacity duration-200 ${front === i + 1 ? "" : "max-lg:opacity-0"}`}><TileAmount ctx={ctx} minor={b.v} currency={b.cur} /></span>
           </button>
         ))}
       </div>
