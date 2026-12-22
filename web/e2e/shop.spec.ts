@@ -637,7 +637,7 @@ test("inventory: items grouped under each category, sorted by profit, remembered
   await expect(page.getByRole("button", { name: "حسب القسم" })).toHaveAttribute("aria-pressed", "false");
 });
 
-test("boxes: asked in the shop's currency, small boxes with their dollar value", async ({ page }) => {
+test("boxes: asked in the shop's currency, cards turned by hand, with their dollar value", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("sama-fx:11111111-1111-1111-1111-111111111111", JSON.stringify({ local: "SYP", rate: "153" })));
   await page.setViewportSize({ width: 360, height: 800 });
   await mockBackend(page);
@@ -653,18 +653,28 @@ test("boxes: asked in the shop's currency, small boxes with their dollar value",
   await expect(card.locator("[data-box=cash]")).toContainText("13,000.00");
   await expect(card.locator("[data-box=cash]")).toContainText("84.97"); // its dollar value at 153
   expect(asked[0]).toMatchObject({ p_org: "11111111-1111-1111-1111-111111111111", p_currency: "SYP" });
-  // Five small boxes of one size and one type size: three, then two in the middle; nothing is wider than the screen.
-  const b = (await card.locator("[data-box=stock]").boundingBox())!;
-  expect(b.height).toBeLessThan(66);
-  expect(b.width).toBeLessThan(120);
-  expect((await card.boundingBox())!.height).toBeLessThan(230);
-  const boxes = await card.locator("[data-box]").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), mid: r.x + r.width / 2 }; }));
-  expect(boxes).toHaveLength(5);
-  expect(new Set(boxes.map((x) => `${x.w}x${x.h}`)).size).toBe(1);
-  expect(Math.abs((boxes[3].mid + boxes[4].mid) / 2 - 180)).toBeLessThanOrEqual(1);
-  const type = await card.locator("[data-box] .font-extrabold > .num").evaluateAll((els) => els.map((e) => getComputedStyle(e).fontSize));
-  expect(type).toHaveLength(5);
-  expect(new Set(type).size).toBe(1);
+  // Cards of one size turned by hand: one in front, the edge of the next one always showing.
+  const sizes = await card.locator("[data-box]").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return `${Math.round(r.width)}x${Math.round(r.height)}`; }));
+  expect(sizes).toHaveLength(5);
+  expect(new Set(sizes).size).toBe(1);
+  const front = card.getByRole("group", { name: "اختر الصندوق" }).locator("[aria-pressed=true]");
+  await expect(front).toHaveText("المحل");
+  await expect(card.locator("[data-box=general]")).toBeInViewport({ ratio: 0.05 }); // the next card peeks in
+  // A pull of the hand moves the row by one card, and it settles on it.
+  const row = card.locator(".p-swipe");
+  await row.evaluate((e) => e.scrollBy({ left: -300, behavior: "instant" }));
+  await expect(front).toHaveText("العام");
+  // Every box is one tap away in the row of names.
+  await card.getByRole("button", { name: "ربح الديون" }).click();
+  await expect(front).toHaveText("ربح الديون");
+  await expect(card.locator("[data-box=pending]")).toBeInViewport({ ratio: 0.95 });
+  // The 30-day performance block and the activity mix are not on the home screen any more.
+  await expect(page.getByText(/أداء الأعمال|توزيع العمليات/)).toHaveCount(0);
+  // The whole list of sections is on the home screen, with no empty place at its end.
+  const tiles = page.getByRole("region", { name: "كل الأقسام" }).getByRole("button");
+  await expect(tiles).toHaveCount(10);
+  const last = (await tiles.last().boundingBox())!;
+  expect(last.x).toBeLessThanOrEqual(9); // reaches the left edge
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 

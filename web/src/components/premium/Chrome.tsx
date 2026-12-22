@@ -259,18 +259,28 @@ export function AddSheet({ actions, onClose }: { actions: QuickAction[]; onClose
   );
 }
 
+/** Every section as a picture tile, three to a row; what is left over fills its own rows, so there is
+ *  never an empty place (one over: the last four stand two by two). */
+export function SectionGrid({ entries, onPick }: { entries: NavEntry[]; onPick: (e: NavEntry) => void }) {
+  const tr = useTr();
+  const n = entries.length, wide = n % 3 === 2 ? 2 : n % 3 === 1 && n > 1 ? 4 : 0;
+  return (
+    <div className="grid grid-cols-6 gap-1.5">
+      {entries.map((e, i) => (
+        <button key={e.id} type="button" className={`p-tile !min-h-[82px] !text-[13px] ${i >= n - wide ? "col-span-3" : "col-span-2"}`} onClick={() => onPick(e)}>
+          <Icon3D name={e.icon} size={38} />
+          <span className="leading-tight">{tr(e.ar, e.en)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function MoreSheet({ entries, onPick, onClose, footer }: { entries: NavEntry[]; onPick: (e: NavEntry) => void; onClose: () => void; footer: ReactNode }) {
   const tr = useTr();
   return (
     <PSheet title={tr("كل الأقسام", "All sections")} onClose={onClose}>
-      <div className="grid grid-cols-3 gap-2.5">
-        {entries.map((e) => (
-          <button key={e.id} type="button" className="p-tile !min-h-[96px] !text-[12.5px]" onClick={() => { onClose(); onPick(e); }}>
-            <Icon3D name={e.icon} size={40} />
-            <span className="leading-5">{tr(e.ar, e.en)}</span>
-          </button>
-        ))}
-      </div>
+      <SectionGrid entries={entries} onPick={(e) => { onClose(); onPick(e); }} />
       <div className="mt-4 space-y-1">{footer}</div>
     </PSheet>
   );
