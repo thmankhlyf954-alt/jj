@@ -573,6 +573,7 @@ test("support: a chat with typing, voice and camera", async ({ page }) => {
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
   await page.getByRole("dialog").getByText("الدعم", { exact: true }).click();
+  await page.getByRole("tab", { name: "المساعد الذكي" }).click(); // «تواصل معنا» comes first
   await expect(page.getByRole("button", { name: "تحدّث" })).toBeVisible();
   await expect(page.getByLabel("تصوير فاتورة")).toBeVisible();
   await page.getByLabel("سؤالك").fill("كيف أرسل كشف حساب؟");

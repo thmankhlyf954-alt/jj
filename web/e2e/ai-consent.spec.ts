@@ -11,6 +11,7 @@ test("AI assistant: nothing is sent until the owner agrees; the owner can turn i
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
   await page.getByRole("dialog").getByText("الدعم", { exact: true }).click();
+  await page.getByRole("tab", { name: "المساعد الذكي" }).click();
 
   await expect(page.getByText("المساعد يحتاج موافقة صاحب المحل")).toBeVisible();
   await expect(page.getByText(/Google Gemini/)).toBeVisible();

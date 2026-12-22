@@ -98,3 +98,23 @@ self.addEventListener("fetch", (event) => {
     })());
   }
 });
+
+// Support alerts on the platform owner's phone (0095), shown even when no page is open.
+self.addEventListener("push", (event) => {
+  let alert = {};
+  try { alert = event.data ? event.data.json() : {}; } catch { /* shown with the default words */ }
+  event.waitUntil(self.registration.showNotification(alert.title || "سما: رسالة دعم", {
+    body: alert.body || "افتح التطبيق لقراءتها.",
+    tag: alert.tag || "sama-support",
+    renotify: true,
+    icon: assetUrl("icons/sama-192.png"),
+    badge: assetUrl("icons/sama-192.png"),
+    lang: "ar", dir: "rtl",
+    vibrate: [200, 100, 200],
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow(assetUrl("alerts/")));
+});

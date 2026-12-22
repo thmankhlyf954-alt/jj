@@ -2,7 +2,7 @@
 // كشف حساب: every posted sale (customer) or purchase (supplier) of one contact, item by item,
 // with the ledger's payments and running balance. Printable (80 mm) and shareable as text.
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { FileText, Image as ImageIcon, Printer, RotateCcw, Search, Share2 } from "lucide-react";
+import { FileText, Image as ImageIcon, Printer, QrCode, RotateCcw, Search, Share2 } from "lucide-react";
 import { shareNodeAsImage } from "@/lib/share-image";
 import { supabase } from "@/lib/supabase";
 import { Money as FxMoney } from "@/components/premium/fx";
@@ -16,6 +16,7 @@ import {
 } from "@/lib/statement";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { dateText } from "./ShopBits";
+import { DebtLinkSheet } from "./DebtLinkSheet";
 import { Sheet, type Notify } from "./ShopScreens";
 
 export type StatementContact = { id: string; name: string; phone: string | null; side: "receivable" | "payable" };
@@ -72,6 +73,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
   const [data, setData] = useState<Statement | null>(null);
   const paperRef = useRef<HTMLDivElement>(null);
   const [imgBusy, setImgBusy] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
   async function sendImage() {
     if (!paperRef.current) return;
     setImgBusy(true);
@@ -153,7 +155,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
   const balanceColor = data && balance === 0n ? MUTED : sales ? GOLD_TEXT : RED;
   const title = tr(`كشف حساب ${contact.name}`, `Statement — ${contact.name}`);
 
-  return (
+  return (<>
     <Sheet title={title} onClose={onClose}>
       <style>{PRINT_CSS}</style>
       {(!data || !linkChecked) && !failed ? <Skeleton /> : failed || !data ? (
@@ -163,6 +165,11 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
         </div>
       ) : (
         <>
+          {sales && ctx.role !== "viewer" && (
+            <button type="button" className="btn btn-soft mb-2 w-full !min-h-12 font-bold" onClick={() => setLinkOpen(true)}>
+              <QrCode className="h-5 w-5" />{tr("رابط الديون والباركود للزبون", "Debt link & barcode for the customer")}
+            </button>
+          )}
           {/* Controls (not printed) */}
           <div className="mb-3 space-y-2">
             <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]" role="group" aria-label={tr("الفترة", "Period")}>
@@ -419,5 +426,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
         </>
       )}
     </Sheet>
-  );
+    {/* Beside the statement, not inside it: sheets are never nested. */}
+    {linkOpen && <DebtLinkSheet ctx={ctx} contact={contact} notify={notify} onClose={() => setLinkOpen(false)} />}
+  </>);
 }

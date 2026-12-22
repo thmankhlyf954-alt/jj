@@ -37,7 +37,7 @@ select is(
 select is(
   (select coalesce(string_agg(distinct p.proname, ', ' order by p.proname), '') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and p.prosecdef and has_function_privilege('anon', p.oid, 'execute')),
-  '', 'anon cannot execute any SECURITY DEFINER function');
+  'debt_page', 'anon can execute one SECURITY DEFINER function only: the customer debt page, opened by its secret link (0094)');
 
 -- 4. Cross-tenant reads and writes, as a real member of another organization.
 insert into auth.users(id, email) values
