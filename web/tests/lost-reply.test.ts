@@ -66,8 +66,9 @@ function server() {
     if (s.down(fn)) gone();
     if (fn === "record_shop_trade") {
       const total = a.p_lines.reduce((t, l) => t + (BigInt(l.qty_milli) * BigInt(l.unit_minor)) / 1000n, 0n);
+      const replayed = s.keys.has(a.p_key);
       const r = once(a.p_key, () => { s.stock -= a.p_lines.reduce((t, l) => t + BigInt(l.qty_milli), 0n); s.debt += total - BigInt(a.p_paid_minor); s.cash += BigInt(a.p_paid_minor); }, "inv");
-      return { ...r, data: { invoice_id: "inv", number: "S1" } };
+      return { ...r, data: { invoice_id: "inv", number: "S1", replayed } };
     }
     if (fn === "post_contact_payment") return once(a.p_key, () => { s.debt -= BigInt(a.p_amount_minor); s.cash += BigInt(a.p_amount_minor); }, "pay");
     if (fn === "post_smart_expense") return once(a.p_key, () => { s.cash -= BigInt(a.p_amount_minor); }, "exp");
@@ -314,4 +315,28 @@ test("a payment the server took through the dollar-linked call is found by its o
   await syncOutbox(sb, ctx);
   s.keys.set(`${p.key}:pay`, "pay"); s.debt = 600n;
   assert.equal(await debtShown(sb), 600n);
+});
+
+test("an online sale that never arrived, then sent from the queue, comes off the saved stock even if the connection drops after it", async () => {
+  const { s, sb } = server();
+  const lines = [{ productId: P1, name: "A", qtyMilli: 3000n, unitMinor: 300n, pack: null } as never];
+  await listProducts(sb, ctx);
+  s.down = (w) => w === "record_shop_trade";
+  await assert.rejects(shop.recordTrade(sb, ctx, "sales", lines, 0n, C1 as never));
+  queueOfflineTrade(ctx, "sales", lines, 0n, C1);
+  s.lose = false; s.down = (w) => w === "v_stock_on_hand";
+  await syncOutbox(sb, ctx);
+  assert.equal(stockCopy(), "2000");
+  assert.throws(() => credit(3000n), /نفد المخزون/);
+});
+
+test("reading the debts while a long queue is being sent waits for it and gives the right figure", async () => {
+  const { s, sb } = server();
+  s.stock = 100000n;
+  for (let i = 0; i < 20; i++) credit();
+  s.lose = false;
+  const slow = wrapRpc(sb, async (_f, _a, run) => { await new Promise((r) => setTimeout(r, 3)); return run(); });
+  const sending = syncOutbox(slow, ctx);
+  assert.equal(await debtShown(slow), 1000n + 20n * 300n);
+  await sending;
 });

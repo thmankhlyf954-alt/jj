@@ -884,6 +884,8 @@ async function readConfirmed<T>(sb: SupabaseClient, ctx: Device, read: () => Pro
     const left = readEpoch() !== epoch;
     if (!left && [...now.keys()].every((k) => known.has(k))) { confirmQueued(sb, ctx, now, has); return value; }
     if (i >= 4) fail("network request failed", "operations are still being recorded");
+    // A long queue is being sent: wait for it instead of giving up.
+    if (i >= 2 && syncing) await syncing.catch(() => undefined);
     // The next try must not join a shared read that started before now.
     if (!left) staleReads();
     known = now;
@@ -919,7 +921,8 @@ export function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | 
       const res = await sendOffline(sb, s, ids);
       // Saved at once: a later operation (even after a crash) needs the real id of this name.
       if (res.ok && s.op === "contact") { merge(); writeIdMap(idsKey, ids); }
-      if (res.ok) sent.push(s);
+      // Recorded only now: no copy saved earlier can include it, so it is moved like any other.
+      if (res.ok) sent.push(s.op === "trade" && !res.replayed ? { ...s, copiesUnsure: undefined } : s);
       return res;
     });
     // Re-read before writing: an operation queued meanwhile must not be lost, one deleted
@@ -937,7 +940,8 @@ export function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | 
     const gone = sent.filter((s) => current.has(s.key));
     if (gone.length) staleReads();
     moveCopies(ctx, gone, ids);
-    for (const b of unsureBranches(gone)) await saveStockCopy(sb, { ...ctx, branchId: b });
+    // Not awaited: the queue is already empty, and the figures must not wait for this.
+    for (const b of unsureBranches(gone)) void saveStockCopy(sb, { ...ctx, branchId: b });
     return { sent: r.sent, failed: r.failed, pending: r.left.filter((s) => s.status === "pending").length };
   })().finally(() => { syncing = null; });
   return syncing;
