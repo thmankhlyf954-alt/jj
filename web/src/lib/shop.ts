@@ -1203,7 +1203,7 @@ async function readToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFig
     sharedRead(`exec:${ctx.orgId}`, () => sb.rpc("get_executive_dashboard", { p_org: ctx.orgId, p_stagnant_days: 30 })),
     // Never the saved copy here: it has the queue added already, and the screen adds it again.
     freshBalances(sb, ctx),
-    allRows((from, to) => sb.from("v_stock_on_hand").select("product_id, qty_milli").eq("org_id", ctx.orgId).order("product_id").order("branch_id").range(from, to)),
+    allRows((from, to) => sb.from("v_stock_on_hand").select("product_id, branch_id, qty_milli").eq("org_id", ctx.orgId).order("product_id").order("branch_id").range(from, to)),
     allRows((from, to) => sb.from("v_products_safe").select("id, name, track_stock").eq("org_id", ctx.orgId).eq("is_active", true).order("id").range(from, to)),
     sharedRead(`fin:${ctx.orgId}:${day}:${day}`, () => sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: day, p_to: day })),
   ]);
@@ -1752,7 +1752,7 @@ export async function recordStockCount(sb: SupabaseClient, ctx: ShopContext, ite
   // The difference is right only against the quantity the server has now: something sold or received
   // since the list was read would be counted twice. A retry of a count whose reply was lost goes on.
   const scope = `count:${ctx.orgId}:${item.id}`;
-  const payload = { branch: ctx.branchId, product: item.id, delta, cost: delta > 0n ? unitCostMinor : null };
+  const payload = { branch: ctx.branchId, product: item.id, seen: item.qtyMilli, delta, cost: delta > 0n ? unitCostMinor : null };
   if (!isRetry(`${ctx.userId}:${scope}`, payload)) {
     const live = await sb.from("v_stock_on_hand").select("product_id, qty_milli, branch_id").eq("org_id", ctx.orgId).eq("product_id", item.id);
     if (live.error) fail("لم يُسجَّل الجرد", live.error.message);

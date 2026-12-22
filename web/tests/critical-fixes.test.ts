@@ -254,6 +254,40 @@ test("an operation the server never decides on lets the others pass, except the 
   assert.equal(calls.some((c) => c.key === "k2" && c.url.pathname.endsWith("post_contact_payment")), false);
 });
 
+test("a sale of an item never passes the waiting purchase of it, and offline tries do not count", async () => {
+  const common = { orgId: "o1", branchId: "b1", currency: "SYP", date: "2026-12-22", status: "pending", attempts: 9 };
+  const trade = (key: string, createdAt: number, kind: string, l: object) => ({ ...common, op: "trade", key, createdAt, kind, contactId: null, cashboxId: "cb1", lines: [{ qty_milli: "1000", unit_minor: "300", ...l }], paidMinor: "300", totalMinor: "300" });
+  data.set(box, JSON.stringify([trade("buy", 1, "purchase", { product_id: P1, name: "Tea" }), trade("sell", 2, "sales", { product_id: "", name: "tea" }), trade("other", 3, "sales", { product_id: "22222222-2222-2222-2222-222222222222", name: "Salt" })]));
+  const { sb } = client(({ url, key }) => (!url.pathname.endsWith("record_shop_trade") ? json([]) : key === "buy" ? new Response("", { status: 502 }) : json({ invoice_id: "i" })));
+  await syncOutbox(signedIn(sb, "u1"), ctx);
+  assert.equal(readOutbox(box).length, 3, "one answer after many offline tries steps over nothing");
+  for (let i = 0; i < 4; i++) await syncOutbox(signedIn(sb, "u1"), ctx);
+  assert.deepEqual(readOutbox(box).map((s) => s.key), ["buy", "sell"]);
+});
+
+test("the payment of someone added offline waits for the held sale under the other id", async () => {
+  const { flushOutbox } = await import("../src/lib/outbox.ts");
+  const base = { orgId: "o1", branchId: "b1", currency: "SYP", date: "2026-12-22", status: "pending", attempts: 5, undecided: 4, cashboxId: "cb1" };
+  const sent: string[] = [];
+  const { left } = await flushOutbox([
+    { ...base, op: "trade", key: "t", createdAt: 1, kind: "sales", contactId: "local-1", lines: [], paidMinor: "0", totalMinor: "1" },
+    { ...base, op: "payment", key: "p", createdAt: 2, contactId: "c-real", contactName: "", side: "receivable", amountMinor: "1" },
+  ] as never, async (s) => { sent.push(s.key); return { ok: false, network: true, answered: true, message: "x" }; });
+  assert.deepEqual([sent, left.length], [["t"], 2]);
+});
+
+test("a second count with the same difference is a new count", async () => {
+  let qty = "10000", lost = true;
+  const { sb, calls } = client(({ url }) => {
+    if (url.pathname.endsWith("v_stock_on_hand")) return json([{ product_id: "p", branch_id: "b1", qty_milli: qty }]);
+    return lost ? new Response("", { status: 502 }) : json({});
+  });
+  await assert.rejects(recordStockCount(sb, ctx, { id: "p", qtyMilli: 10000n } as never, 7000n, 10n), /انقطع/);
+  qty = "7000"; lost = false;
+  await recordStockCount(sb, ctx, { id: "p", qtyMilli: 7000n } as never, 4000n, 10n);
+  assert.equal(new Set(calls.filter((c) => c.key).map((c) => c.key)).size, 2);
+});
+
 test("a row pushed onto the next page counts once", async () => {
   let table = Array.from({ length: 1500 }, (_, i) => ({ product_id: many[i + 1], branch_id: "b1" }));
   const { data: rows } = await allRows(async (from, to) => {

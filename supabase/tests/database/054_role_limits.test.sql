@@ -102,6 +102,15 @@ select throws_ok($$select pg_temp.giveback('1000', '1', 'lim-gb-003')$$, '42501'
 select lives_ok($$select public.record_sales_return('a7400000-0000-0000-0000-000000000001', (select id from public.invoices where contact_id is null and kind = 'sales' and org_id = 'a7400000-0000-0000-0000-000000000001' order by created_at desc, number desc limit 1),
   (select jsonb_build_array(jsonb_build_object('invoice_line_id', l.id::text, 'qty_milli', '500')) from public.invoice_lines l where l.invoice_id = (select id from public.invoices where contact_id is null and kind = 'sales' and org_id = 'a7400000-0000-0000-0000-000000000001' order by created_at desc, number desc limit 1)),
   '450', 'f7410000-0000-0000-0000-000000000001', 'lim-gb-004')$$, 'a cash sale is refunded as before');
+-- A payment that was cancelled is not paid any more.
+select set_config('t.gs', (public.record_shop_trade('a7400000-0000-0000-0000-000000000001', 'e7400000-0000-0000-0000-000000000001', 'sales', current_setting('t.ghost')::uuid, 'SYP',
+  '[{"product_id":"f7400000-0000-0000-0000-0000000000a3","qty_milli":"1000","unit_minor":"300"}]', '0', null, 'lim-ghost-02', public.shop_today())->>'invoice_id'), true);
+select public.post_contact_payment(p_contact => current_setting('t.ghost')::uuid, p_side => 'receivable', p_branch => 'e7400000-0000-0000-0000-000000000001',
+  p_cashbox => 'f7410000-0000-0000-0000-000000000001', p_currency => 'SYP', p_amount_minor => '1200', p_date => public.shop_today(), p_key => 'lim-pay-0002');
+select public.test_as('c7400000-0000-0000-0000-000000000001');
+select public.cancel_contact_payment(p_org => 'a7400000-0000-0000-0000-000000000001', p_transaction => (select id from public.contact_transactions where source_type = 'payment' and amount_minor = 1200 and contact_id = current_setting('t.ghost')::uuid), p_key => 'lim-pay-cancel', p_date => public.shop_today());
+select public.test_as('c7400000-0000-0000-0000-000000000003');
+select throws_ok($$select pg_temp.giveback('1000', '300', 'lim-gb-005')$$, '42501', null, 'a cancelled payment gives nothing back');
 select throws_ok($$insert into public.invoices(org_id, kind, number, currency, issue_date, status, total_minor, created_by, journal_entry_id) values
   ('a7400000-0000-0000-0000-000000000001', 'sales', 'BLOCK-1', 'SYP', public.shop_today(), 'draft', 1, 'c7400000-0000-0000-0000-000000000003', (select id from public.journal_entries limit 1))$$, '42501', null, 'a draft cannot point at an entry');
 select lives_ok($$insert into public.invoices(org_id, kind, number, currency, issue_date, status, total_minor, created_by) values

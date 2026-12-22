@@ -101,7 +101,9 @@ $o$, $n$  v_credit := v_total - v_refund;
        join public.contact_allocations a on a.open_transaction_id = o.id and a.org_id = o.org_id
        join public.contact_transactions p on p.id = a.payment_transaction_id and p.org_id = a.org_id
        where o.org_id = p_org and o.source_type = 'invoice' and o.source_id = p_invoice and o.kind = 'sales_invoice'
-         and p.source_type is distinct from 'sales_return' and p.source_type is distinct from 'fx_revaluation'), 0)
+         and p.source_type is distinct from 'sales_return' and p.source_type is distinct from 'fx_revaluation'
+         and not exists (select 1 from public.operation_cancellations x
+                         where x.org_id = p.org_id and x.source_kind = 'payment' and x.source_id = p.id)), 0)
        - coalesce((select sum(s.refund_minor) from public.sales_returns s where s.org_id = p_org and s.invoice_id = p_invoice), 0) then
     raise exception 'cash refund exceeds what was paid on this invoice' using errcode = '42501';
   end if;

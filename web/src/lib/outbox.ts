@@ -21,6 +21,8 @@ type Common = {
   attempts: number;
   /** Took over a lost online attempt: a copy saved since then may already include it. */
   copiesUnsure?: true;
+  /** Tries in a row that reached the server without a decision. */
+  undecided?: number;
 };
 
 export type OutboxTrade = Common & {
@@ -87,6 +89,7 @@ export function normalizeItem(raw: unknown): OutboxItem | null {
     status: s.status === "failed" ? "failed" : "pending",
     error: typeof s.error === "string" ? s.error : undefined,
     attempts: typeof s.attempts === "number" ? s.attempts : 0,
+    ...(typeof s.undecided === "number" ? { undecided: s.undecided } : {}),
     ...(s.copiesUnsure === true ? { copiesUnsure: true as const } : {}),
   };
   const op = s.op ?? "trade";
@@ -268,17 +271,35 @@ export function makeOfflinePayment(input: {
 
 export type SendResult = { ok: true; replayed?: boolean } | { ok: false; network: boolean; message: string; /** The server answered: the connection works, but not for this one now. */ answered?: boolean };
 
-/** After this many tries that the server answered without a decision, the operation is stepped over. */
+/** After this many tries in a row that the server answered without a decision, the operation is stepped over. */
 const STEP_OVER = 5;
 
-/** Who an operation is about: what waits for the same person keeps its order. */
-const partyOf = (s: OutboxItem): string | null => (s.op === "contact" ? s.localId : s.op === "expense" ? null : s.contactId);
+/** The people and items an operation is about. What shares one with a waiting operation waits behind it. */
+function touches(s: OutboxItem): string[] {
+  if (s.op === "expense") return [];
+  // A name added offline may be known by its server id in a later operation: all of them count as one.
+  const party = s.op === "contact" ? s.localId : s.contactId;
+  const out = party ? [`c:${party}`, isLocalId(party) ? "c:new" : "c:known"] : [];
+  if (s.op === "trade") for (const l of s.lines) {
+    if (l.product_id) out.push(`p:${l.product_id}`);
+    if (l.name.trim()) out.push(`n:${l.name.trim().toLowerCase()}`);
+    if (l.barcode) out.push(`b:${l.barcode}`);
+  }
+  return out;
+}
+
+function waitsBehind(s: OutboxItem, held: Set<string>): boolean {
+  const t = touches(s);
+  if (t.includes("c:new") && (held.has("c:new") || held.has("c:known"))) return true;
+  if (t.includes("c:known") && held.has("c:new")) return true;
+  return t.some((k) => k !== "c:new" && k !== "c:known" && held.has(k));
+}
 
 /**
  * Sends queued operations oldest first (a credit sale goes before the payment that settles it).
  * Stops at the first network failure (still offline); a refusal from the server marks that
  * operation failed with the reason and moves on. An operation the server keeps answering «not now»
- * stays pending with that reason and lets the others pass, except those of the same person.
+ * stays pending with that reason and lets the others pass, except those about the same person or item.
  * Returns the new queue.
  */
 export async function flushOutbox(items: OutboxItem[], send: (s: OutboxItem) => Promise<SendResult>): Promise<{ left: OutboxItem[]; sent: number; failed: number }> {
@@ -286,13 +307,14 @@ export async function flushOutbox(items: OutboxItem[], send: (s: OutboxItem) => 
   let sent = 0, failed = 0, offline = false;
   const held = new Set<string>();
   for (const s of [...items].sort((a, b) => a.createdAt - b.createdAt)) {
-    const party = partyOf(s);
-    if (offline || s.status === "failed" || (party && held.has(party))) { left.push(s); continue; }
+    if (offline || s.status === "failed") { left.push(s); continue; }
+    if (held.size && waitsBehind(s, held)) { touches(s).forEach((k) => held.add(k)); left.push(s); continue; }
     const r = await send(s);
     if (r.ok) { sent++; continue; }
     if (r.network) {
-      if (r.answered && s.attempts + 1 >= STEP_OVER) { if (party) held.add(party); } else offline = true;
-      left.push({ ...s, attempts: s.attempts + 1, error: r.answered ? r.message : undefined });
+      const undecided = r.answered ? (s.undecided ?? 0) + 1 : 0;
+      if (undecided >= STEP_OVER) touches(s).forEach((k) => held.add(k)); else offline = true;
+      left.push({ ...s, attempts: s.attempts + 1, undecided: undecided || undefined, error: r.answered ? r.message : undefined });
       continue;
     }
     failed++;
