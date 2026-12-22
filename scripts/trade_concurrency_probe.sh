@@ -220,3 +220,31 @@ fdrift=$(q -c "select trim_scale((select sum(qty_milli::numeric * unit_cost_mino
 echo "12 concurrent sales across two receipts: cost=$fcost left=$fleft drift=$fdrift"
 [ "$fcost" = "1400" ] && [ "$fleft" = "8000@200" ] && [ "$fdrift" = "0" ] || { echo "FAIL: FIFO cost is wrong under concurrency"; exit 1; }
 echo "PASS: each unit left once at its own cost; layers equal the movements"
+
+# A sale of a fraction while the purchase it came from is being cancelled must wait, never deadlock.
+dl_buy=$({ as_user; cat <<SQL
+select public.record_shop_trade('$ORG','e5300000-0000-0000-0000-000000000001','purchase',null,'USD',
+ '[{"product_id":"$FP","qty_milli":"1000","unit_minor":"101"}]','101','f5310000-0000-0000-0000-000000000001','probe-dl-buy-01','2026-04-09')->>'invoice_id';
+commit;
+SQL
+} | q | tail -1)
+{ as_user; cat <<SQL
+select 1 from public.sales_returns limit 0;
+reset role;
+select 1 from public.invoices where id = '$dl_buy' for update;
+select pg_sleep(1);
+set local role authenticated;
+select 'cancelled ' || (public.cancel_purchase('$ORG','$dl_buy','probe-dl-cancel-01','2026-04-10')->>'number');
+commit;
+SQL
+} | q > "$tmp/dl1" 2>&1 &
+sleep 0.4
+{ as_user; cat <<SQL
+select 'sold ' || (public.record_shop_trade('$ORG','e5300000-0000-0000-0000-000000000001','sales',null,'USD',
+ '[{"product_id":"$FP","qty_milli":"8333","unit_minor":"1000"}]','8333','f5310000-0000-0000-0000-000000000001','probe-dl-sell-01','2026-04-10')->>'number');
+commit;
+SQL
+} | q > "$tmp/dl2" 2>&1; wait
+grep -qi deadlock "$tmp/dl1" "$tmp/dl2" && { echo "FAIL: a sale and a purchase cancel deadlocked"; cat "$tmp/dl1" "$tmp/dl2"; exit 1; }
+grep -q '^sold S' "$tmp/dl2" || { echo "FAIL: the sale did not go through"; cat "$tmp/dl2"; exit 1; }
+echo "PASS: a sale does not deadlock with the cancel of the purchase it came from"
