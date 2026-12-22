@@ -2,7 +2,7 @@
 // Premium dashboard: the shop's boxes, every section, the user's shortcuts, today and the latest
 // operations. Real figures only, from loadToday; figures of longer periods are in the reports.
 import { useCallback, useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Clock3, PiggyBank, RefreshCw, Store, TrendingUp } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock3, PiggyBank, QrCode, RefreshCw, Store, TrendingUp } from "lucide-react";
 import { Money, useFx } from "./fx";
 import { formatRate, otherCurrency } from "@/lib/fx";
 import { supabase } from "@/lib/supabase";
@@ -35,7 +35,7 @@ function greeting(tr: (ar: string, en: string) => string): string {
   return h < 12 ? tr("صباح الخير", "Good morning") : h < 18 ? tr("نهارك سعيد", "Good afternoon") : tr("مساء الخير", "Good evening");
 }
 
-export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, go, openReceipt, reloadKey, shortcuts, learned, boxes, sections, onSection }: {
+export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, go, openReceipt, reloadKey, shortcuts, learned, boxes, sections, onSection, onDebtLink }: {
   ctx: ShopContext; today: TodayFigures | null; todayBusy: boolean; onRefreshToday: () => void;
   fullAccess: boolean; go: (t: Tab) => void; openReceipt: (id: string) => void;
   userName: string; reloadKey: number; shortcuts: QuickAction[]; learned: boolean;
@@ -43,6 +43,8 @@ export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, g
   boxes?: (shopCard: React.ReactNode) => React.ReactNode;
   /** Every section this user may open, the same list as «المزيد». */
   sections: NavEntry[]; onSection: (e: NavEntry) => void;
+  /** Always among the shortcuts, whatever the habits: send a customer their debt link. */
+  onDebtLink?: () => void;
 }) {
   const tr = useTr();
   const version = versionLabel(tr);
@@ -126,6 +128,15 @@ export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, g
               </span>
             </button>
           ))}
+          {onDebtLink && (
+            <button type="button" onClick={onDebtLink} className="p-tile col-span-full !min-h-[56px] !flex-row !justify-start !gap-2 !px-2 !py-1.5 !text-start">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[13px] bg-[#0F8A4B] text-white"><QrCode className="h-6 w-6" aria-hidden /></span>
+              <span className="min-w-0">
+                <span className="block text-[14.5px] font-bold leading-snug">{tr("رابط ديون الزبون", "Customer debt link")}</span>
+                <span className="block text-[11.5px] font-medium leading-snug text-[var(--p-muted)]">{tr("أرسل له رابطاً أو باركوداً يرى به دينه", "Send a link or barcode to check their debt")}</span>
+              </span>
+            </button>
+          )}
         </div>
       </section>
 

@@ -28,6 +28,7 @@ for (const theme of ["light", "dark"]) {
     await rpc(page, "debt_page", (b: unknown) => { asked = b; return PAGE; });
     await page.goto(`/debt/#${T}`);
     await expect(page.locator("[data-left]")).toContainText("33,600.00");
+    await expect(page.getByRole("banner").first().getByRole("img", { name: "Sama Business" })).toContainText("Business"); // the app's own logo and name
     await expect(page.locator("[data-total]")).toHaveText("48,600.00");
     await expect(page.locator("[data-paid]")).toHaveText("15,000.00");
     const inv = page.locator('[data-invoice="S2026-000041"]');
@@ -73,6 +74,26 @@ test("the shop makes the link from the statement: a barcode that reads as the li
   await sheet.getByRole("button", { name: "نعم" }).click();
   await expect(sheet.getByText("رابط هذا الزبون متوقف")).toBeVisible();
   expect(actions.filter((a) => a !== "open")).toEqual(["stop"]);
+});
+
+test("the home shortcut lists who owes; one tap on a name shows the link and barcode", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await mockBackend(page);
+  await rpc(page, "contact_debt_link", { token: T });
+  await page.route("https://mock.supabase.co/rest/v1/v_contact_balances*", (r) => r.fulfill({ json: [
+    { contact_id: "c1", name: "أبو محمد", phone: "0944000000", account_side: "receivable", currency: "SYP", balance_minor: "50000" },
+    { contact_id: "c2", name: "جابر", phone: null, account_side: "receivable", currency: "SYP", balance_minor: "80000" },
+    { contact_id: "s1", name: "مستودع الشام", phone: null, account_side: "payable", currency: "SYP", balance_minor: "90000" }] }));
+  await page.goto("/");
+  await page.getByRole("region", { name: "اختصاراتك الذكية" }).getByRole("button", { name: /رابط ديون الزبون/ }).click();
+  const list = page.getByRole("dialog", { name: "رابط ديون زبون" });
+  await expect(list.getByRole("listitem")).toHaveCount(2); // no supplier
+  await fits(page);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: "test-results/debt-picker.png" });
+  await list.getByPlaceholder("ابحث بالاسم أو الهاتف").fill("جابر");
+  await list.getByRole("button", { name: /جابر/ }).click();
+  await expect(page.getByRole("dialog", { name: "رابط ديون جابر" }).getByRole("img", { name: "باركود صفحة الديون" })).toBeVisible();
 });
 
 test("support: a user writes, a lost reply is retried as the same message, and an answer shows on the bell", async ({ page }) => {

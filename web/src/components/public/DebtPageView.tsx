@@ -2,7 +2,7 @@
 // What a customer sees when they open the link the shop sent: their debt, what they settled, what is
 // left, the items with the price of one piece, and their payments. Read only; no account needed.
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Store } from "lucide-react";
 import { loadDebtPage, tokenFromHash, type DebtInvoice, type DebtPage } from "@/lib/debt-link";
 import { formatMinor } from "@/lib/money";
 import { arabicDate, clock, qtyText } from "@/lib/share";
@@ -52,9 +52,10 @@ export function DebtPageView() {
 
   return (
     <PublicShell>
-      <header className="p-welcome !rounded-2xl !p-4">
-        <div className="relative z-[1] flex items-start justify-between gap-3">
-          <div className="min-w-0">
+      <header className="p-welcome !rounded-2xl !px-3 !py-2.5">
+        <div className="relative z-[1] flex items-center justify-between gap-2.5">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/20 ring-1 ring-white/30"><Store className="h-5 w-5" aria-hidden /></span>
+          <div className="min-w-0 flex-1">
             <p className="text-[12.5px] text-white/85">{tr("حسابك لدى", "Your account at")} <b>{page.shop}</b></p>
             <h1 className="mt-0.5 break-words text-[21px] font-extrabold leading-tight">{page.name}</h1>
           </div>
@@ -66,7 +67,7 @@ export function DebtPageView() {
       </header>
 
       {page.accounts.map((a) => (
-        <section key={a.currency} className="p-card mt-3 p-4" data-account={a.currency}>
+        <section key={a.currency} className="p-card mt-2 px-3 py-2.5" data-account={a.currency}>
           <p className="text-[13px] font-semibold text-[var(--p-muted)]">{a.left < 0n ? tr("الباقي لك", "Left for you") : tr("الباقي عليك", "Left to pay")}</p>
           <p className={`text-[32px] font-extrabold leading-tight ${a.left > 0n ? "text-[var(--p-red)]" : "text-[var(--p-green)]"}`} data-left>
             <span className="num" dir="ltr">{formatMinor(a.left < 0n ? -a.left : a.left, a.decimals)}</span> <span className="text-[14px] font-bold">{a.currency}</span>
@@ -82,15 +83,15 @@ export function DebtPageView() {
         </section>
       ))}
 
-      <h2 className="mb-2 mt-5 text-[17px] font-bold">{tr("الأغراض التي أخذتها", "Items you took")}</h2>
+      <h2 className="mb-1.5 mt-3 px-1 text-[16px] font-extrabold">{tr("الأغراض التي أخذتها", "Items you took")}</h2>
       {page.invoices.length === 0 ? <p className="p-card p-4 text-center text-[14px] text-[var(--p-muted)]">{tr("لا مشتريات مسجّلة.", "No purchases recorded.")}</p>
-        : <ul className="space-y-2.5">{page.invoices.map((i) => <Invoice key={i.number} i={i} money={money} />)}</ul>}
+        : <ul className="space-y-1.5">{page.invoices.map((i) => <Invoice key={i.number} i={i} money={money} />)}</ul>}
 
-      <h2 className="mb-2 mt-5 text-[17px] font-bold">{tr("ما سدّدته", "What you paid")}</h2>
+      <h2 className="mb-1.5 mt-3 px-1 text-[16px] font-extrabold">{tr("ما سدّدته", "What you paid")}</h2>
       {page.payments.length === 0 ? <p className="p-card p-4 text-center text-[14px] text-[var(--p-muted)]">{tr("لا دفعات مسجّلة.", "No payments recorded.")}</p> : (
-        <ul className="p-card divide-y divide-[var(--p-line)] px-4">
+        <ul className="p-card divide-y divide-[var(--p-line)] px-3">
           {page.payments.map((p, n) => (
-            <li key={n} className="flex items-center justify-between gap-3 py-3 text-[14.5px]">
+            <li key={n} className="flex items-center justify-between gap-3 py-2 text-[14.5px]">
               <span>{arabicDate(parseIssueDate(p.date))}{p.cancelled && <span className="ms-2 text-[12px] font-bold text-[var(--p-red)]">{tr("أُلغيت", "Cancelled")}</span>}</span>
               <b className={p.cancelled ? "text-[var(--p-muted)] line-through" : "text-[var(--p-green)]"}>{money(p.amount, p.currency)}</b>
             </li>
@@ -106,7 +107,7 @@ export function DebtPageView() {
 function Invoice({ i, money }: { i: DebtInvoice; money: (v: bigint, cur: string) => React.ReactNode }) {
   const tr = useTr();
   return (
-    <li className="p-card p-3.5" data-invoice={i.number}>
+    <li className="p-card px-3 py-2.5" data-invoice={i.number}>
       <div className="flex items-baseline justify-between gap-2 text-[13px] text-[var(--p-muted)]">
         <b className="text-[14px] text-[var(--p-text)]">{arabicDate(parseIssueDate(i.date))}</b><span className="num" dir="ltr">{i.number}</span>
       </div>

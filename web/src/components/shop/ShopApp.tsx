@@ -64,6 +64,7 @@ const loadPro = () => import("@/components/premium/pro/ProWorkspace");
 const loadInventory = () => import("./ShopInventory");
 const loadContacts = () => import("./ContactsScreen");
 const loadStatement = () => import("./StatementSheet");
+const loadDebtLink = () => import("./DebtLinkSheet");
 const loadSubscriptions = () => import("./Subscriptions");
 const loadDoctor = () => import("./DoctorSheet");
 const loadInvoices = () => import("./InvoiceHistory");
@@ -106,6 +107,7 @@ const ProWorkspace = lazyScreen(() => loadPro().then((m) => m.ProWorkspace));
 const FinancialReports = lazyScreen(() => loadReports().then((m) => m.FinancialReports));
 const InventoryScreen = lazyScreen(() => loadInventory().then((m) => m.InventoryScreen));
 const ContactsScreen = lazyScreen(() => loadContacts().then((m) => m.ContactsScreen));
+const DebtLinkPicker = lazyScreen(() => loadDebtLink().then((m) => m.DebtLinkPicker), true);
 const StatementSheet = lazyScreen(() => loadStatement().then((m) => m.StatementSheet), true);
 const PlatformScreen = lazyScreen(() => loadSubscriptions().then((m) => m.PlatformScreen));
 const SubscriptionSheet = lazyScreen(() => loadSubscriptions().then((m) => m.SubscriptionSheet), true);
@@ -202,7 +204,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const [todayKey, setTodayKey] = useState(0);
   const [today, setToday] = useState<TodayFigures | null>(null);
   const [todayBusy, setTodayBusy] = useState(false);
-  const [sheet, setSheet] = useState<"subscription" | "staff" | "codes" | "add" | "more" | "notes" | "till" | null>(null);
+  const [sheet, setSheet] = useState<"subscription" | "staff" | "codes" | "add" | "more" | "notes" | "till" | "debtlink" | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchUsed, setSearchUsed] = useState(false); // stays mounted after the first use, with its loaded lists
   const openSearch = useCallback(() => { setSearchUsed(true); setSearchOpen(true); }, []);
@@ -752,7 +754,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               )}
               {tab === "home" && <Dashboard shortcuts={shortcuts} learned={learned} ctx={ctx} today={todayShown} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
                 fullAccess={fullAccess} go={go} openReceipt={(id) => void openReceipt(id)} userName={userName} reloadKey={todayKey}
-                sections={entries.filter((e) => e.id !== "home")} onSection={pickEntry}
+                sections={entries.filter((e) => e.id !== "home")} onSection={pickEntry} onDebtLink={ctx.role === "viewer" ? undefined : () => setSheet("debtlink")}
                 boxes={fullAccess ? (card) => <ShopBoxesCard ctx={ctx} go={go} reloadKey={todayKey} lead={card} /> : undefined} />}
               {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} openReceipt={(id) => void openReceipt(id)} onInvoice={() => go("buy")} />}
               {tab === "buy" && (
@@ -794,6 +796,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       <ScanSell ctx={ctx} request={scanRequest} notify={notify} onDone={changed} openReceipt={(id) => void openReceipt(id)} onUnknown={sellUnknown} />
       {searchUsed && <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} ctx={ctx} notify={notify} fullAccess={fullAccess}
         onNavigate={go} onOpenReceipt={(id) => void openReceipt(id)} />}
+      {sheet === "debtlink" && <DebtLinkPicker ctx={ctx} notify={notify} onClose={() => setSheet(null)} />}
       {sheet === "add" && <AddSheet actions={actions} onClose={() => setSheet(null)} />}
       {sheet === "notes" && <PSheet title={tr("الإشعارات وسجل العمليات", "Notifications & history")} onClose={() => setSheet(null)}><NotesAndHistory ctx={ctx} notes={notes} onPick={() => setSheet(null)} /></PSheet>}
       {sheet === "more" && (
