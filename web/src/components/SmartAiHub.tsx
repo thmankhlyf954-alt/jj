@@ -7,7 +7,7 @@ import { allRows } from "@/lib/all-rows";
 import { supabase } from "@/lib/supabase";
 import { collectDebt } from "@/lib/collect-debt";
 import { invokeAiCfo, invokeAiCommand, type AiCommandResult, type AiQuota } from "@/lib/aiBrain";
-import { formatMinor, parseMinor } from "@/lib/money";
+import { formatMinor, parseMinor, parseQty } from "@/lib/money";
 import { resolveBranchSelection } from "@/lib/branch-selection";
 
 type Branch = { id: string; name: string };
@@ -151,7 +151,7 @@ export function SmartAiHub({ mode, orgId, role, branches, accounts, currencies, 
             const uid = uData.user?.id;
             if (!uid) throw new Error("يرجى إعادة تسجيل الدخول");
             let pid = parsed.product_id || "";
-            const qtyMilli = parseMinor(parsed.qty || "1", 3);
+            const qtyMilli = parseQty(parsed.qty || "1");
             const totalMinor = parseMinor(parsed.amount || "0", d);
             const unitMinor = qtyMilli > ZERO ? (totalMinor * BigInt(1000)) / qtyMilli : totalMinor;
             if (!pid) {

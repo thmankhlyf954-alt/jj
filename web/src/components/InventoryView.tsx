@@ -3,7 +3,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { Package, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import { allRows } from "@/lib/all-rows";
 import { supabase } from "@/lib/supabase";
-import { formatMinor, parseMinor } from "@/lib/money";
+import { formatMinor, parseMinor, parseQty } from "@/lib/money";
 import { resolveBranchSelection } from "@/lib/branch-selection";
 
 type Branch = { id: string; name: string };
@@ -241,7 +241,7 @@ export function InventoryView({ orgId, role, branches, currencies, defaultCurren
     if (!product) return notifyRef.current("err", "اختر صنفاً يتتبع المخزون.");
     if (!adjustReason.trim()) return notifyRef.current("err", "سبب التسوية مطلوب لسجل التدقيق.");
     try {
-      const quantity = parseMinor(adjustQty, 3);
+      const quantity = parseQty(adjustQty);
       if (quantity <= 0n) throw new Error("أدخل كمية موجبة أكبر من صفر");
       const unitCost = adjustDirection === "in" ? parseMinor(adjustUnitCost || "", decOf(product.currency)) : null;
       if (unitCost !== null && unitCost < 0n) throw new Error("تكلفة الوحدة لا يمكن أن تكون سالبة");
@@ -299,7 +299,7 @@ export function InventoryView({ orgId, role, branches, currencies, defaultCurren
     if (!transferReason.trim()) return notifyRef.current("err", "سبب التحويل مطلوب لسجل التدقيق.");
 
     try {
-      const quantity = parseMinor(transferQty, 3);
+      const quantity = parseQty(transferQty);
       if (quantity <= 0n) throw new Error("كمية التحويل يجب أن تكون أكبر من صفر.");
       const key = transferRequestKey || crypto.randomUUID();
       setTransferRequestKey(key);

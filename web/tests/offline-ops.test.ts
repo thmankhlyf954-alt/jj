@@ -163,7 +163,7 @@ test("a refusal is kept with its reason; a network failure leaves it pending", a
 
 test("sync: one run at a time, sends oldest first, and a deleted item never comes back", async () => {
   const mk = (id: string, now: number) => makeOfflineExpense({ orgId: "o1", branchId: "b1", currency: "SYP", amountMinor: 10n, memo: id, date: "2026-12-07", id, now });
-  writeOutbox(box, [mk("b", 2), mk("a", 1), mk("c", 3)]);
+  writeOutbox(box, [mk("a", 5), mk("b", 2), mk("c", 3)]);
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   const order: string[] = [];
@@ -179,7 +179,7 @@ test("sync: one run at a time, sends oldest first, and a deleted item never come
   writeOutbox(box, [...readOutbox(box).filter((s) => !s.key.endsWith("-c")), mk("d", 4)]);
   release();
   const r = await first;
-  assert.deepEqual(order, ["a", "b"], "oldest first, stops at the first network failure");
+  assert.deepEqual(order, ["a", "b"], "in the order they were saved, whatever the clock said; stops at the first network failure");
   assert.equal(r.sent, 1);
   assert.deepEqual(readOutbox(box).map((s) => s.key).sort(), ["offline-exp-b", "offline-exp-d"]);
 });

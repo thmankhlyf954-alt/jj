@@ -782,3 +782,87 @@ test("a list that cannot be loaded says so and offers another try; it never look
   await expect(page.getByText("مياه معدنية 500 مل").first()).toBeVisible();
   await expect(page.getByText("تعذر تحميل البيانات الآن")).toHaveCount(0);
 });
+
+test("opened without internet after the sign-in token expired: the shop, not the sign-in screen", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await expect.poll(() => page.evaluate(() => !!localStorage.getItem("sama-ctx"))).toBe(true);
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem("sb-mock-auth-token")!) as { expires_at: number };
+    s.expires_at = Math.floor(Date.now() / 1000) - 3600;
+    localStorage.setItem("sb-mock-auth-token", JSON.stringify(s));
+  });
+  await page.route("https://mock.supabase.co/**", (r) => r.abort("internetdisconnected"));
+  for (const online of [false, true]) { // no network at all, then «connected» to a dead one
+    await page.addInitScript((on) => Object.defineProperty(navigator, "onLine", { get: () => on, configurable: true }), online);
+    await page.reload();
+    await page.locator(".p-fab").waitFor({ timeout: 6000 });
+    await page.waitForTimeout(12_000);
+    await expect(page.locator(".p-fab")).toBeVisible();
+  }
+  expect(await page.evaluate(() => !!localStorage.getItem("sb-mock-auth-token"))).toBe(true);
+});
+
+for (const typed of ["2.", "1,5"]) {
+  test(`cart: the item is tapped again while its number reads «${typed}»: no white screen`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await mockBackend(page);
+    await page.goto("/");
+    await page.locator(".p-fab").waitFor();
+    await page.getByRole("button", { name: "المزيد" }).click();
+    await page.getByRole("dialog").getByText("المبيعات والفواتير").click();
+    const item = page.locator("button.tile", { hasText: "صابون غار حلبي" });
+    await item.click();
+    await page.getByRole("textbox", { name: "العدد" }).fill(typed);
+    await item.dispatchEvent("click");
+    await expect(page.getByRole("textbox", { name: "العدد" })).toHaveValue(typed);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("a branches read that fails at start does not spoil the saved shop", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await expect.poll(() => page.evaluate(() => !!localStorage.getItem("sama-ctx"))).toBe(true);
+  const before = await page.evaluate(() => (JSON.parse(localStorage.getItem("sama-ctx")!) as { branchId: string }).branchId);
+  await page.route("https://mock.supabase.co/rest/v1/branches**", (r) => r.abort("connectionreset"));
+  await page.reload();
+  await page.locator(".p-fab").waitFor();
+  await page.waitForTimeout(12_000);
+  expect(await page.evaluate(() => (JSON.parse(localStorage.getItem("sama-ctx")!) as { branchId: string }).branchId)).toBe(before);
+  expect(before).toBeTruthy();
+});
+
+test("the «new password» link shows the new password screen, not the shop", async ({ page }) => {
+  await mockBackend(page);
+  const token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIyMjIyMjIyMi0yMjIyLTIyMjItMjIyMi0yMjIyMjIyMjIyMjIiLCJleHAiOjQxMDI0NDQ4MDB9.c2ln";
+  await page.goto(`/#access_token=${token}&refresh_token=r&expires_in=3600&expires_at=4102444800&token_type=bearer&type=recovery`);
+  await expect(page.locator("input[type=password]").first()).toBeVisible();
+  await page.waitForTimeout(3000);
+  await expect(page.locator(".p-fab")).toHaveCount(0);
+});
+
+test("signing out without internet after the token expired shows the sign-in screen at once", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await expect.poll(() => page.evaluate(() => !!localStorage.getItem("sama-ctx"))).toBe(true);
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem("sb-mock-auth-token")!) as { expires_at: number };
+    s.expires_at = Math.floor(Date.now() / 1000) - 3600;
+    localStorage.setItem("sb-mock-auth-token", JSON.stringify(s));
+  });
+  await page.addInitScript(() => Object.defineProperty(navigator, "onLine", { get: () => false, configurable: true }));
+  await page.route("https://mock.supabase.co/**", (r) => r.abort("internetdisconnected"));
+  await page.reload();
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByText(/تسجيل الخروج|خروج/).first().click();
+  const confirm = page.getByRole("button", { name: /نعم|تأكيد|اخرج/ });
+  if (await confirm.count()) await confirm.first().click();
+  await expect(page.getByText("الدخول بحساب جوجل")).toBeVisible({ timeout: 3000 });
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("sb-mock-auth-token")), { timeout: 40_000 }).toBeNull();
+});

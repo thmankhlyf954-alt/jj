@@ -8,7 +8,7 @@ export function parseMinor(input: string, decimals: number): bigint {
   if (!raw) return 0n;
 
   // تقبل الأرقام غير المجزأة أو فواصل الآلاف الصحيحة فقط؛ لا تعِد تفسير 1,2 على أنها 12.
-  const validNumber = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
+  const validNumber = /^(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?$/;
   if (!validNumber.test(raw)) {
     throw new Error("أدخل مبلغاً موجباً صحيح التنسيق؛ استخدم الفاصلة للآلاف والنقطة للكسور");
   }
@@ -19,6 +19,15 @@ export function parseMinor(input: string, decimals: number): bigint {
     throw new Error(`الحد الأقصى للخانات العشرية لهذه العملة هو ${decimals}`);
   }
   return BigInt(intPart + fracPart.padEnd(decimals, "0"));
+}
+
+/**
+ * A quantity in thousandths. No thousands separators: «1,250» typed for a kilo and a quarter would be
+ * read as 1,250 kilos.
+ */
+export function parseQty(input: string): bigint {
+  if (normalizeAmountInput(input).includes(",")) throw new Error("اكتب الكمية بلا فاصلة: النقطة للكسور، مثل 1.25");
+  return parseMinor(input, 3);
 }
 
 export function formatMinor(minor: bigint | number | string, decimals: number): string {

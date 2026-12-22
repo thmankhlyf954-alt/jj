@@ -80,6 +80,42 @@ export function clearDeviceCaches(kv: KV | null = store()): void {
   } catch { /* storage is optional */ }
 }
 
+type StoredSession = { user?: { id?: string }; refresh_token?: string; expires_at?: number };
+
+/** The sign-in kept on this device, also when its hourly token has expired; null after a sign-out. */
+export function storedSession<T extends StoredSession>(key: string, kv: KV | null = store()): T | null {
+  try {
+    const s = JSON.parse(kv?.getItem(key) ?? "null") as T | null;
+    return s?.user?.id && s.refresh_token ? s : null;
+  } catch { return null; }
+}
+
+/** How long an expired token may keep every request waiting for a new one on a dead connection. */
+const RENEW_WAIT_MS = 10_000;
+
+/**
+ * getSession that never locks the shop. Once the token expires (an hour), the library first renews it
+ * over the network, retrying for half a minute, and then says «no session»: without internet the app
+ * showed the sign-in screen. Offline, the kept sign-in is the answer: requests fail at once and the
+ * saved copies are used. The server still checks every token.
+ */
+export function sessionWithoutNetwork<R extends { data: { session: unknown }; error: unknown }>(real: () => Promise<R>, key: string, waitMs = RENEW_WAIT_MS, kv?: KV): () => Promise<R> {
+  return async () => {
+    const kept = storedSession(key, kv ?? store());
+    if (!kept || (kept.expires_at ?? 0) * 1000 > Date.now() + 90_000) return real();
+    const asKept = () => ({ data: { session: kept }, error: null }) as unknown as R;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return asKept();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<R>((ok) => { timer = setTimeout(() => ok(asKept()), waitMs); });
+    try {
+      const r = await Promise.race([real(), late]);
+      // «No session» while the sign-in is still kept: the renewal failed for want of a connection. A
+      // refused one is removed by the library.
+      return !r.data.session && storedSession(key, kv ?? store()) ? asKept() : r;
+    } finally { clearTimeout(timer); }
+  };
+}
+
 /**
  * fetch with a time limit. A request that gets no answer in time is aborted with a "timeout"
  * error, which the money operations already treat as a lost connection (the key is kept, so a

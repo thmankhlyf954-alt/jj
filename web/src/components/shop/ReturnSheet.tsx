@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { parseMinor } from "@/lib/money";
+import { parseQty } from "@/lib/money";
 import { dualText, Money, useDual } from "@/components/premium/fx";
 import { qtyText } from "@/lib/share";
 import { loadPurchaseReturnContext, loadReturnContext, recordPurchaseReturn, recordSalesReturn, type ShopContext } from "@/lib/shop";
@@ -27,7 +27,7 @@ function QtyField({ value, max, onChange, label }: { value: bigint; max: bigint;
   // Follow outside changes (+/−, "return all") without rewriting what is being typed ("1." stays).
   useEffect(() => {
     setText((t) => {
-      try { if (t.trim() && parseMinor(t, 3) === value) return t; } catch { /* replace */ }
+      try { if (t.trim() && parseQty(t) === value) return t; } catch { /* replace */ }
       return value ? qtyText(value) : "";
     });
   }, [value]);
@@ -35,7 +35,7 @@ function QtyField({ value, max, onChange, label }: { value: bigint; max: bigint;
     setText(raw);
     if (!raw.trim()) { onChange(0n); return; }
     try {
-      const q = parseMinor(raw, 3);
+      const q = parseQty(raw);
       if (q >= 0n) onChange(q > max ? max : q);
     } catch { /* keep typing */ }
   };

@@ -6,7 +6,7 @@ import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, Minus, PackageX, Plus, Receipt, ScanLine, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { parseMinor } from "@/lib/money";
+import { parseQty } from "@/lib/money";
 import { findByCode } from "@/lib/barcode";
 import { qtyText } from "@/lib/share";
 import { cacheKey, loadCache } from "@/lib/outbox";
@@ -119,7 +119,7 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
   useBackLayer(state !== null, () => { if (!busyRef.current) { setState(null); setError(""); } });
 
   let qtyMilli = 0n;
-  try { qtyMilli = parseMinor(qty || "0", 3); } catch { qtyMilli = 0n; }
+  try { qtyMilli = parseQty(qty || "0"); } catch { qtyMilli = 0n; }
   const item = state?.kind === "item" ? state : null;
   const price = item ? BigInt(item.product.price_minor) : 0n;
   const total = item && qtyMilli > 0n ? cartTotal([{ productId: item.product.id, name: item.product.name, qtyMilli, unitMinor: price }]) : 0n;

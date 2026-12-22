@@ -8,7 +8,7 @@ import {
 import { supabase } from "@/lib/supabase";
 import { shareNodeAsImage } from "@/lib/share-image";
 import { ReminderCard, type ReminderCardData } from "./ReminderCard";
-import { formatMinor, parseMinor } from "@/lib/money";
+import { formatMinor, parseMinor, parseQty } from "@/lib/money";
 import { codeKey, findByCode } from "@/lib/barcode";
 import { isPack } from "@/lib/pack";
 import { useBarcodeScan } from "./BarcodeCamera";
@@ -173,13 +173,15 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   };
   const priceTextRef = useRef(priceText);
   useEffect(() => { priceTextRef.current = priceText; });
+  // One more of an item already in the list; a number being typed («2.») or not readable stays as it is.
+  const oneMore = (qty: string) => { try { return qtyText(parseQty(qty || "0") + 1000n); } catch { return qty; } };
   const inCart = (id: string) => lines.find((l) => l.productId === id);
 
   const add = (p: ShopProduct | null) => {
     const name = p ? p.name : query.trim();
     if (!name) return;
     const existing = p ? inCart(p.id) : undefined;
-    if (existing) setLines((ls) => ls.map((l) => (l.key === existing.key ? { ...l, qty: qtyText(parseMinor(l.qty || "0", 3) + 1000n) } : l)));
+    if (existing) setLines((ls) => ls.map((l) => (l.key === existing.key ? { ...l, qty: oneMore(l.qty) } : l)));
     else setLines((ls) => [...ls, {
       key: seq.current++, productId: p?.id ?? null, name, qty: "1", price: p ? priceText(p) : "",
       pack: p && buysByPack(p) ? p.pack_size : null, byPack: !!p && buysByPack(p),
@@ -277,13 +279,13 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     edit(l.key, { byPack: toPack, qty: p.qty, price: p.price, alt: saved });
   };
   const convertToPieces = (qty: string, pack: number) => {
-    try { const q = parseMinor(qty || "0", 3); return { qty: q > 0n ? qtyText(q * BigInt(pack)) : "1", price: "" }; }
+    try { const q = parseQty(qty || "0"); return { qty: q > 0n ? qtyText(q * BigInt(pack)) : "1", price: "" }; }
     catch { return { qty: "1", price: "" }; }
   };
   const convertToCarton = (qty: string, price: string, pack: number) => {
     const per = BigInt(pack) * 1000n;
     let q = "1", pr = "";
-    try { const v = parseMinor(qty || "0", 3); if (v > 0n && v % per === 0n) q = qtyText(v / BigInt(pack)); } catch { /* default 1 */ }
+    try { const v = parseQty(qty || "0"); if (v > 0n && v % per === 0n) q = qtyText(v / BigInt(pack)); } catch { /* default 1 */ }
     try {
       const d = ctx.decimals;
       const v = parseMinor(price || "0", d);
@@ -293,14 +295,14 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   };
   const packPiecesText = (l: DraftLine) => {
     try {
-      const q = parseMinor(l.qty || "0", 3);
+      const q = parseQty(l.qty || "0");
       return q > 0n && l.pack ? tr(`${qtyText(q * BigInt(l.pack))} قطعة`, `${qtyText(q * BigInt(l.pack))} pcs`) : "";
     } catch { return ""; }
   };
   const step = (key: number, d: bigint) => setLines((ls) => ls.map((l) => {
     if (l.key !== key) return l;
     let v = 0n;
-    try { v = parseMinor(l.qty || "0", 3); } catch { v = 0n; }
+    try { v = parseQty(l.qty || "0"); } catch { v = 0n; }
     const n = v + d;
     return { ...l, qty: qtyText(n < 1000n ? 1000n : n) };
   }));
@@ -310,7 +312,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   let parseError = "";
   try {
     cart = lines.map((l) => ({
-      productId: l.productId, name: l.name, barcode: l.barcode ?? null, qtyMilli: parseMinor(l.qty || "0", 3),
+      productId: l.productId, name: l.name, barcode: l.barcode ?? null, qtyMilli: parseQty(l.qty || "0"),
       unitMinor: parseMinor(l.price || "0", ctx.decimals), pack: l.byPack && l.pack ? l.pack : null,
     }));
     // A name typed by hand that is already a saved item is that item: its stock moves and its
