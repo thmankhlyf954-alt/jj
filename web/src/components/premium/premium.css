@@ -164,7 +164,7 @@ html[data-theme="dark"] .premium .p-sidebar { background: linear-gradient(180deg
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .premium .p-search:hover { border-color: color-mix(in srgb, var(--p-royal) 40%, var(--p-line)); }
-.premium .p-search kbd { margin-inline-start: auto; font-family: var(--font-sama); font-size: 11px; border: 1px solid var(--p-line); border-radius: 6px; padding: 1px 6px; color: var(--p-muted); }
+.premium .p-search kbd { white-space: nowrap; margin-inline-start: auto; font-family: var(--font-sama); font-size: 11px; border: 1px solid var(--p-line); border-radius: 6px; padding: 1px 6px; color: var(--p-muted); }
 .premium .p-icon-btn {
   position: relative; display: inline-grid; place-items: center; flex-shrink: 0;
   width: 46px; height: 46px; border-radius: 14px;
@@ -400,3 +400,7 @@ html:not([data-theme="dark"]) .premium [class*="text-[var(--p-gold"] { color: #8
   .premium .p-kpi { padding: 10px 12px; }
   .premium .p-tile { min-height: 84px; padding: 8px 6px; gap: 5px; border-radius: 14px; }
 }
+
+/* The boxes turned by hand: no scroll bar, and a sideways pull never turns the page. */
+.premium .p-swipe { scrollbar-width: none; overscroll-behavior-x: contain; scroll-padding-inline: 8px; }
+.premium .p-swipe::-webkit-scrollbar { display: none; }

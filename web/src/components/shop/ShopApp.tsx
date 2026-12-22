@@ -492,10 +492,6 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   }, []);
   const consumeCode = useCallback(() => setPendingCode(null), []);
   const [invoiceKind, setInvoiceKind] = useState<"sales" | "purchases">("sales");
-  const openPro = useCallback((section: string) => {
-    const map: Record<string, Tab> = { cash: "cash", reports: "reports", settings: "settings" };
-    go(map[section] ?? "history");
-  }, [go]);
   const switchOrg = useCallback((id: string) => {
     generation.current++;
     writeStore(ORG_KEY, id);
@@ -754,9 +750,10 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                   ))}
                 </div>
               )}
-              {tab === "home" && <Dashboard shortcuts={shortcuts} learned={learned} ctx={ctx} notify={notify} today={todayShown} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
-                fullAccess={fullAccess} go={go} openReceipt={(id) => void openReceipt(id)} openPro={fullAccess ? openPro : null} userName={userName} reloadKey={todayKey}
-                boxes={fullAccess ? <ShopBoxesCard ctx={ctx} go={go} reloadKey={todayKey} /> : null} />}
+              {tab === "home" && <Dashboard shortcuts={shortcuts} learned={learned} ctx={ctx} today={todayShown} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
+                fullAccess={fullAccess} go={go} openReceipt={(id) => void openReceipt(id)} userName={userName} reloadKey={todayKey}
+                sections={entries.filter((e) => e.id !== "home")} onSection={pickEntry}
+                boxes={fullAccess ? (card) => <ShopBoxesCard ctx={ctx} go={go} reloadKey={todayKey} lead={card} /> : undefined} />}
               {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} openReceipt={(id) => void openReceipt(id)} onInvoice={() => go("buy")} />}
               {tab === "buy" && (
                 <div className="space-y-2">

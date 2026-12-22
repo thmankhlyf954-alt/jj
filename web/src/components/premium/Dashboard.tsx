@@ -1,73 +1,24 @@
 "use client";
-// Premium dashboard: real figures only. Period KPIs and charts come from lib/dashboard.ts (read-only);
-// "today" figures come from the existing loadToday (same numbers the old Today screen showed).
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Clock3, PiggyBank, RefreshCw, Store, TrendingUp } from "lucide-react";
-import { dualText, Money, useDual, useFx } from "./fx";
+// Premium dashboard: the shop's boxes, every section, the user's shortcuts, today and the latest
+// operations. Real figures only, from loadToday; figures of longer periods are in the reports.
+import { useCallback, useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight, Clock3, PiggyBank, RefreshCw, Store, TrendingUp } from "lucide-react";
+import { Money, useFx } from "./fx";
 import { formatRate, otherCurrency } from "@/lib/fx";
 import { supabase } from "@/lib/supabase";
 import { clock, qtyText } from "@/lib/share";
-import { loadDashboard, pctChange, type DashboardData, type Period } from "@/lib/dashboard";
 import { loadRecent, type RecentItem, type ShopContext, type TodayFigures } from "@/lib/shop";
-import type { Notify } from "@/components/shop/ShopScreens";
-import { ChartLegend, DonutChart, LineChart, compactNumber } from "./Charts";
-import { Icon3D, type Icon3DName, type Icon3DTone } from "./Icon3D";
+import { Icon3D, type Icon3DName } from "./Icon3D";
 import { useLang, useTr } from "./i18n";
 import type { Tab } from "./types";
-import type { QuickAction } from "./Chrome";
+import { SectionGrid, type QuickAction } from "./Chrome";
+import type { NavEntry } from "./nav";
 import { versionLabel } from "@/lib/app-update";
-
-const COLORS = { sales: "#1769E0", purchases: "#18B879", expenses: "#F08A3C" };
-
-const toNum = (ctx: ShopContext, v: bigint) => Number(v) / 10 ** ctx.decimals;
 
 /** Every amount on the dashboard shows its equivalent in the other currency under it. */
 function Amount({ ctx, value, className = "", sign }: { ctx: ShopContext; value: bigint; className?: string; sign?: "+" | "-" }) {
   return <Money ctx={ctx} minor={value} sign={sign} className={className} subClassName="!text-[11px] !leading-4" />;
 }
-
-function Trend({ cur, prev, invert }: { cur: bigint; prev: bigint; invert?: boolean }) {
-  const tr = useTr();
-  const p = pctChange(cur, prev);
-  if (p === null) return <span className="p-trend is-flat" title={tr("لا توجد بيانات للفترة السابقة", "No data for the previous period")}>{cur > 0n ? tr("جديد", "New") : "—"}</span>;
-  const up = p > 0;
-  const good = invert ? !up : up;
-  const cls = p === 0 ? "is-flat" : good ? "is-up" : "is-down";
-  return (
-    <span className={`p-trend ${cls}`} dir="ltr">
-      {p !== 0 && (up ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />)}
-      {p > 0 ? "+" : ""}{p}%
-    </span>
-  );
-}
-
-type Kpi = { id: string; ar: string; en: string; icon: Icon3DName; tile: Icon3DTone; soft: string; value: bigint; prev?: bigint; invert?: boolean; sub?: React.ReactNode; go?: () => void; tone?: string };
-
-function KpiCard({ ctx, k, i }: { ctx: ShopContext; k: Kpi; i: number }) {
-  const tr = useTr();
-  const Tag = k.go ? "button" : "div";
-  return (
-    <Tag type={k.go ? "button" : undefined} onClick={k.go} className={`p-kpi p-rise p-rise-${(i % 4) + 1}`} style={{ ["--kpi-soft" as string]: k.soft }}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-[13.5px] font-semibold text-[var(--p-muted)]">{tr(k.ar, k.en)}</div>
-          <div className={`p-kpi-value mt-1.5 ${k.tone ?? ""}`}><Amount ctx={ctx} value={k.value} /></div>
-        </div>
-        <Icon3D name={k.icon} tile={k.tile} size={54} />
-      </div>
-      <div className="mt-3 flex min-h-[22px] flex-wrap items-center gap-2 text-[12px] text-[var(--p-muted)]">
-        {k.prev !== undefined && <><Trend cur={k.value} prev={k.prev} invert={k.invert} /><span>{tr("مقارنة بالفترة السابقة", "vs previous period")}</span></>}
-        {k.sub}
-      </div>
-    </Tag>
-  );
-}
-
-const PERIODS: Array<{ id: Period; ar: string; en: string }> = [
-  { id: "7d", ar: "7 أيام", en: "7 days" },
-  { id: "30d", ar: "30 يوماً", en: "30 days" },
-  { id: "12m", ar: "12 شهراً", en: "12 months" },
-];
 
 const SECTIONS: Array<{ tab: Tab; ar: string; en: string; icon: Icon3DName; full?: boolean }> = [
   { tab: "sell", ar: "المبيعات", en: "Sales", icon: "sales" },
@@ -84,70 +35,26 @@ function greeting(tr: (ar: string, en: string) => string): string {
   return h < 12 ? tr("صباح الخير", "Good morning") : h < 18 ? tr("نهارك سعيد", "Good afternoon") : tr("مساء الخير", "Good evening");
 }
 
-export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullAccess, go, openReceipt, openPro, reloadKey, shortcuts, learned, boxes }: {
-  ctx: ShopContext; notify: Notify; today: TodayFigures | null; todayBusy: boolean; onRefreshToday: () => void;
-  fullAccess: boolean; go: (t: Tab) => void; openReceipt: (id: string) => void; openPro: ((section: string) => void) | null;
+export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, go, openReceipt, reloadKey, shortcuts, learned, boxes, sections, onSection }: {
+  ctx: ShopContext; today: TodayFigures | null; todayBusy: boolean; onRefreshToday: () => void;
+  fullAccess: boolean; go: (t: Tab) => void; openReceipt: (id: string) => void;
   userName: string; reloadKey: number; shortcuts: QuickAction[]; learned: boolean;
-  /** «صناديق المحل», shown right under the welcome card (owner, admin, accountant). */
-  boxes?: React.ReactNode;
+  /** «صناديق المحل» around the shop's card (owner, admin, accountant). */
+  boxes?: (shopCard: React.ReactNode) => React.ReactNode;
+  /** Every section this user may open, the same list as «المزيد». */
+  sections: NavEntry[]; onSection: (e: NavEntry) => void;
 }) {
   const tr = useTr();
-  const dual = useDual(ctx);
   const version = versionLabel(tr);
   const lang = useLang();
-  const [period, setPeriod] = useState<Period>("30d");
-  const [data, setData] = useState<DashboardData | null>(null);
   const [recent, setRecent] = useState<RecentItem[] | null>(null);
-  const [loading, setLoading] = useState(true);
-
   const load = useCallback(async () => {
-    setLoading(true);
-    const [d, r] = await Promise.allSettled([loadDashboard(supabase, ctx, period, lang), loadRecent(supabase, ctx, 6)]);
-    if (d.status === "fulfilled") setData(d.value); else notify("err", d.reason instanceof Error ? d.reason.message : String(d.reason));
-    if (r.status === "fulfilled") setRecent(r.value); else setRecent([]);
-    setLoading(false);
-  }, [ctx, period, lang, notify]);
+    try { setRecent(await loadRecent(supabase, ctx, 6)); } catch { setRecent([]); }
+  }, [ctx]);
   useEffect(() => { void load(); }, [load, reloadKey]);
-
-  const periodLabel = tr(...((p) => [p.ar, p.en] as [string, string])(PERIODS.find((p) => p.id === period)!));
-
-  const kpis: Kpi[] = useMemo(() => {
-    if (!data) return [];
-    const list: Kpi[] = [
-      { id: "sales", ar: "إجمالي المبيعات", en: "Total sales", icon: "sales", tile: "green", soft: "var(--p-green-soft)", value: data.sales, prev: data.salesPrev, go: () => go("sell"),
-        sub: <span className="ms-auto num">{data.salesCount} {tr("فاتورة", "invoices")}</span> },
-    ];
-    if (fullAccess) list.push({ id: "purchases", ar: "إجمالي المشتريات", en: "Total purchases", icon: "purchases", tile: "blue", soft: "var(--p-royal-soft)", value: data.purchases, prev: data.purchasesPrev, go: () => go("buy") });
-    if (data.profit) list.push({ id: "profit", ar: "صافي الأرباح", en: "Net profit", icon: "profit", tile: "purple", soft: "var(--p-purple-soft)", value: data.profit.net, prev: data.profit.netPrev,
-      tone: data.profit.net < 0n ? "text-[var(--p-red)]" : "" });
-    list.push({ id: "cash", ar: "رصيد الصندوق", en: "Cash balance", icon: "wallet", tile: "orange", soft: "var(--p-orange-soft)", value: data.cash,
-      sub: <span>{tr("الرصيد الحالي", "Current balance")}</span>, go: openPro ? () => openPro("cash") : undefined });
-    list.push({ id: "receivables", ar: "الديون", en: "Debts", icon: "debts", tile: "gold", soft: "var(--p-gold-soft)", value: data.receivables, go: () => go("debts"),
-      sub: <span>{tr("عليك للموردين:", "You owe:")} <Amount ctx={ctx} value={data.payables} className="font-semibold text-[var(--p-red)]" /></span> });
-    if (fullAccess) list.push({ id: "stock", ar: "قيمة المخزون", en: "Inventory value", icon: "inventory", tile: "sky", soft: "var(--p-royal-soft)", value: data.inventoryValue, go: () => go("stock"),
-      sub: <span>{tr("بسعر التكلفة", "At cost")}</span> });
-    return list;
-  }, [data, fullAccess, go, openPro, ctx, tr]);
-
-  const series = useMemo(() => {
-    if (!data) return null;
-    const s = [{ name: tr("المبيعات", "Sales"), color: COLORS.sales, values: data.series.sales.map((v) => toNum(ctx, v)), display: data.series.sales.map((v) => dualText(ctx, dual, v)) }];
-    if (fullAccess) s.push({ name: tr("المشتريات", "Purchases"), color: COLORS.purchases, values: data.series.purchases.map((v) => toNum(ctx, v)), display: data.series.purchases.map((v) => dualText(ctx, dual, v)) });
-    return s;
-  }, [data, ctx, fullAccess, tr, dual]);
-
-  const donut = useMemo(() => {
-    if (!data) return null;
-    const segs = [{ label: tr("مبيعات", "Sales"), value: toNum(ctx, data.sales), color: COLORS.sales, raw: data.sales }];
-    if (fullAccess) segs.push({ label: tr("مشتريات", "Purchases"), value: toNum(ctx, data.purchases), color: COLORS.purchases, raw: data.purchases });
-    if (data.profit) segs.push({ label: tr("مصروفات", "Expenses"), value: toNum(ctx, data.profit.expenses > 0n ? data.profit.expenses : 0n), color: COLORS.expenses, raw: data.profit.expenses });
-    const total = segs.reduce((t, s) => t + s.value, 0);
-    return segs.map((s) => ({ ...s, pct: total > 0 ? Math.round((s.value / total) * 100) : 0 }));
-  }, [data, ctx, fullAccess, tr]);
 
   const Chevron = lang === "ar" ? ChevronLeft : ChevronRight;
   const visibleSections = SECTIONS.filter((s) => !s.full || fullAccess);
-  const more = visibleSections.filter((s) => !shortcuts.some((a) => a.id === s.tab)).slice(0, 6);
   const profitToday = today?.profit ?? null;
   const { fx } = useFx(ctx.orgId);
   let fxLine = "";
@@ -155,45 +62,52 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
     try { fxLine = `1$ = ${formatRate(fx.rate)}`; } catch { fxLine = `1$ = ${fx.rate}`; }
   }
 
+  // The shop's name, the exchange rate, and today's sales and net profit.
+  const shopCard = (
+    <section className="p-welcome p-rise !rounded-2xl !px-3 !py-2.5" aria-label={ctx.orgName}>
+      <div className="relative z-[1]">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/20 ring-1 ring-white/30"><Store className="h-5 w-5" /></span>
+            <div className="min-w-0">
+              <div className="text-[11.5px] font-medium text-white/80">{greeting(tr)}{version && <span className="mx-1.5 opacity-80">· {version}</span>}</div>
+              <h1 className="truncate text-[18px] font-extrabold leading-tight tracking-tight">{ctx.orgName}</h1>
+            </div>
+          </div>
+          {fxLine && (
+            <span className="shrink-0 rounded-xl px-2.5 py-1 text-center text-[#1E3A8A]" style={{ background: "#FFFFFF" }} title={tr("سعر الصرف", "Exchange rate")}>
+              <span className="block text-[9.5px] font-bold opacity-70">{tr("سعر الصرف", "Exchange rate")}</span>
+              <span className="num block text-[13.5px] font-extrabold" dir="ltr">{fxLine}</span>
+            </span>
+          )}
+        </div>
+        <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/20 pt-1.5 text-[12px]">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <TrendingUp className="h-3.5 w-3.5 shrink-0 text-white/85" />
+            <span className="text-white/85">{tr("مبيعات اليوم", "Sales today")}</span>
+            <span className="num font-extrabold" dir="ltr">{today?.salesToday === undefined || today?.salesToday === null ? (todayBusy ? "…" : "—") : <Money ctx={ctx} minor={today.salesToday} code={false} inline subClassName="!text-[10px] !text-white/70" />}</span>
+          </span>
+          {fullAccess && (
+            <span className="flex min-w-0 items-center gap-1.5">
+              <PiggyBank className="h-3.5 w-3.5 shrink-0 text-white/85" />
+              <span className="text-white/85">{tr("صافي ربح اليوم", "Net profit today")}{profitToday?.estimated ? tr(" (تقديري)", " (estimate)") : ""}</span>
+              <span className={`num font-extrabold ${profitToday && profitToday.net < 0n ? "text-[#FFC2C8]" : ""}`} dir="ltr">{!profitToday ? (todayBusy ? "…" : "—") : <Money ctx={ctx} minor={profitToday.net} code={false} inline subClassName="!text-[10px] !text-white/70" />}</span>
+            </span>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+
   return (
     <div className="space-y-2 lg:space-y-3.5">
-      {/* The shop's name on top, compact: name, exchange rate, and today's sales and net profit in one line. */}
-      <section className="p-welcome p-rise !rounded-2xl !px-2.5 !py-2" aria-label={ctx.orgName}>
-        <div className="relative z-[1]">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/20 ring-1 ring-white/30"><Store className="h-5 w-5" /></span>
-              <div className="min-w-0">
-                <div className="text-[11.5px] font-medium text-white/80">{greeting(tr)}{version && <span className="mx-1.5 opacity-80">· {version}</span>}</div>
-                <h1 className="truncate text-[18px] font-extrabold leading-tight tracking-tight">{ctx.orgName}</h1>
-              </div>
-            </div>
-            {fxLine && (
-              <span className="shrink-0 rounded-xl px-2.5 py-1 text-center text-[#1E3A8A]" style={{ background: "#FFFFFF" }} title={tr("سعر الصرف", "Exchange rate")}>
-                <span className="block text-[9.5px] font-bold opacity-70">{tr("سعر الصرف", "Exchange rate")}</span>
-                <span className="num block text-[13.5px] font-extrabold" dir="ltr">{fxLine}</span>
-              </span>
-            )}
-          </div>
-          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/20 pt-1.5 text-[12px]">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <TrendingUp className="h-3.5 w-3.5 shrink-0 text-white/85" />
-              <span className="text-white/85">{tr("مبيعات اليوم", "Sales today")}</span>
-              <span className="num font-extrabold" dir="ltr">{today?.salesToday === undefined || today?.salesToday === null ? (todayBusy ? "…" : "—") : <Money ctx={ctx} minor={today.salesToday} code={false} inline subClassName="!text-[10px] !text-white/70" />}</span>
-            </span>
-            {fullAccess && (
-              <span className="flex min-w-0 items-center gap-1.5">
-                <PiggyBank className="h-3.5 w-3.5 shrink-0 text-white/85" />
-                <span className="text-white/85">{tr("صافي ربح اليوم", "Net profit today")}{profitToday?.estimated ? tr(" (تقديري)", " (estimate)") : ""}</span>
-                <span className={`num font-extrabold ${profitToday && profitToday.net < 0n ? "text-[#FFC2C8]" : ""}`} dir="ltr">{!profitToday ? (todayBusy ? "…" : "—") : <Money ctx={ctx} minor={profitToday.net} code={false} inline subClassName="!text-[10px] !text-white/70" />}</span>
-              </span>
-            )}
-          </div>
-        </div>
-      </section>
+      {/* The shop's card first; the owner turns it by hand to the boxes. A cashier has the card alone. */}
+      {boxes ? boxes(shopCard) : shopCard}
 
-      {/* First what the owner checks and uses most: the shop's boxes, then the quick shortcuts. */}
-      {boxes}
+      {/* Phones: every section on the home screen itself. */}
+      <section className="lg:hidden" aria-label={tr("كل الأقسام", "All sections")}>
+        <SectionGrid entries={sections} onPick={onSection} />
+      </section>
 
       {/* Smart shortcuts: ranked by this user's own habits */}
       <section className="p-card p-rise p-2 lg:p-3.5" aria-label={tr("اختصاراتك الذكية", "Your smart shortcuts")}>
@@ -217,83 +131,10 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
 
 
 
-      {/* Always full rows: four fit one row, otherwise three to a row and a shorter last row stretches. */}
-      <section className="lg:hidden">
-        <div className={`grid gap-1.5 ${more.length === 4 ? "grid-cols-4" : "grid-cols-6"}`}>
-          {more.map((s, i) => (
-            <button key={s.tab} type="button" onClick={() => go(s.tab)}
-              className={`p-tile p-rise p-rise-${(i % 4) + 1} !text-[13px] leading-tight ${more.length === 4 ? "" : i < more.length - (more.length % 3) ? "col-span-2" : more.length % 3 === 2 ? "col-span-3" : "col-span-6"}`}>
-              <Icon3D name={s.icon} size={42} />
-              <span>{tr(s.ar, s.en)}</span>
-            </button>
-          ))}
-        </div>
-      </section>
 
       {/* Today */}
       <section className="p-card p-rise overflow-hidden lg:hidden">
         <TodayPanel ctx={ctx} today={today} busy={todayBusy} onRefresh={onRefreshToday} profitToday={profitToday} go={go} />
-      </section>
-
-      {/* Period selector */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-[17px] font-bold">{tr("أداء الأعمال", "Business performance")}</h2>
-          <p className="text-[12.5px] text-[var(--p-muted)]">{tr(`خلال ${periodLabel}`, `Last ${periodLabel}`)} · {ctx.currency}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="p-seg" role="group" aria-label={tr("الفترة", "Period")}>
-            {PERIODS.map((p) => <button key={p.id} type="button" aria-pressed={period === p.id} onClick={() => setPeriod(p.id)}>{tr(p.ar, p.en)}</button>)}
-          </div>
-          <button type="button" className="p-icon-btn !h-10 !w-10" onClick={() => { void load(); onRefreshToday(); }} aria-label={tr("تحديث", "Refresh")}>
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          </button>
-        </div>
-      </div>
-
-      {/* KPI cards */}
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6" aria-busy={loading}>
-        {!data ? Array.from({ length: fullAccess ? 6 : 3 }, (_, i) => (
-          <div key={i} className="p-kpi"><div className="p-skel h-4 w-24" /><div className="p-skel mt-3 h-7 w-40" /><div className="p-skel mt-4 h-4 w-28" /></div>
-        )) : kpis.map((k, i) => <KpiCard key={k.id} ctx={ctx} k={k} i={i} />)}
-      </section>
-
-      {/* Charts */}
-      <section className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <div className="p-card p-rise min-w-0 xl:col-span-2">
-          <div className="p-card-head">
-            <div className="p-card-title"><Icon3D name="reports" size={26} />{tr(`أداء الأعمال خلال ${periodLabel}`, `Performance, last ${periodLabel}`)}</div>
-            {series && <ChartLegend items={series.map((s) => ({ label: s.name, color: s.color }))} />}
-          </div>
-          <div className="overflow-hidden px-3 pb-3 pt-2">
-            {series && data ? (
-              <LineChart series={series} xLabels={data.series.labels} height={280} yFormat={compactNumber}
-                tooltipTitle={(i) => data.series.titles[i] ?? ""} ariaLabel={tr("رسم المبيعات والمشتريات", "Sales and purchases chart")}
-                emptyText={tr("لا توجد فواتير مرحّلة في هذه الفترة بعد", "No posted invoices in this period yet")} />
-            ) : <div className="p-skel m-3 h-[260px]" />}
-          </div>
-        </div>
-        <div className="p-card p-rise p-rise-2">
-          <div className="p-card-head"><div className="p-card-title"><Icon3D name="profit" size={26} />{tr("توزيع العمليات", "Activity mix")}</div></div>
-          <div className="flex flex-col items-center gap-4 p-5 sm:flex-row xl:flex-col 2xl:flex-row">
-            {donut ? (
-              <>
-                <DonutChart segments={donut.map((s) => ({ label: s.label, value: s.value, color: s.color, display: dualText(ctx, dual, s.raw) }))}
-                  size={176} centerTop={donut.some((s) => s.value > 0) ? "100%" : "—"} centerBottom={periodLabel}
-                  ariaLabel={tr("توزيع المبيعات والمشتريات والمصروفات", "Sales, purchases and expenses split")} emptyText={tr("لا بيانات", "No data")} />
-                <ul className="w-full min-w-0 flex-1 space-y-3">
-                  {donut.map((s) => (
-                    <li key={s.label} className="flex items-center gap-2 text-[14px]">
-                      <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: s.color }} />
-                      <span className="font-semibold">{s.label}</span>
-                      <span className="num ms-auto font-bold">{s.pct}%</span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : <div className="p-skel h-[176px] w-[176px] rounded-full" />}
-          </div>
-        </div>
       </section>
 
       {/* Recent operations · sections · today (desktop) */}
@@ -329,7 +170,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
 
         <div className="p-card p-rise p-rise-2 hidden lg:block">
           <div className="p-card-head"><div className="p-card-title">{tr("الأقسام الرئيسية", "Main sections")}</div></div>
-          <div className="grid grid-cols-4 gap-2.5 p-4">
+          <div className="grid grid-cols-3 gap-2.5 p-4">
             {visibleSections.map((s) => (
               <button key={s.tab} type="button" className="p-tile !min-h-[92px] !text-[12.5px]" onClick={() => go(s.tab)}>
                 <Icon3D name={s.icon} size={40} />
