@@ -7,7 +7,7 @@ import { allRows } from "@/lib/all-rows";
 import { supabase } from "@/lib/supabase";
 import { invokeAiOcr } from "@/lib/aiBrain";
 import { computeInvoice, parsePercentToBp } from "@/lib/invoice";
-import { formatMinor, parseMinor } from "@/lib/money";
+import { formatMinor, parseMinor, parseQty } from "@/lib/money";
 import { resolveBranchSelection } from "@/lib/branch-selection";
 
 type Branch = { id: string; name: string };
@@ -31,6 +31,7 @@ type Props = {
 const ZERO = BigInt(0);
 const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const pctBp = (value: string) => parsePercentToBp(value);
+const oneMore = (qty: string) => { try { return fmtQty((parseQty(qty) + 1000n).toString()).replace(/,/g, ""); } catch { return qty; } };
 const fmtQty = (q: string) => formatMinor(q, 3).replace(/\.0+$/, "").replace(/(\.\d*?[1-9])0+$/, "$1");
 
 export function InvoicesView({ kind, orgId, userId, role, branches, accounts, currencies, cashboxes, defaultCurrency, notify, askConfirm, onPosted }: Props) {
@@ -176,7 +177,7 @@ export function InvoicesView({ kind, orgId, userId, role, branches, accounts, cu
     setLines((prev) => {
       const existingIdx = prev.findIndex((l) => l.productId === pr.id);
       if (existingIdx >= 0) {
-        return prev.map((l, idx) => idx !== existingIdx ? l : { ...l, qty: fmtQty((parseMinor(l.qty, 3) + 1000n).toString()) });
+        return prev.map((l, idx) => idx !== existingIdx ? l : { ...l, qty: oneMore(l.qty) });
       }
       const emptyIdx = prev.findIndex((l) => !l.productId && !l.itemQuery.trim());
       const newLine: DraftLine = { productId: pr.id, itemQuery: pr.name, qty: "1", unitPrice: priceStr, discPct: "0", taxPct: String(pr.tax_bp / 100) };
@@ -312,7 +313,7 @@ export function InvoicesView({ kind, orgId, userId, role, branches, accounts, cu
   try {
     const valid = lines.filter((l) => (l.productId || l.itemQuery.trim()) && l.qty.trim());
     if (valid.length) totalPreview = computeInvoice(valid.map((l) => ({
-      qtyMilli: parseMinor(l.qty, 3), unitMinor: parseMinor(l.unitPrice || "0", decOf(curr)),
+      qtyMilli: parseQty(l.qty), unitMinor: parseMinor(l.unitPrice || "0", decOf(curr)),
       discountBp: pctBp(l.discPct), taxBp: pctBp(l.taxPct),
     }))).total;
   } catch { totalPreview = null; }
@@ -341,7 +342,7 @@ export function InvoicesView({ kind, orgId, userId, role, branches, accounts, cu
           pid = (qp as { id: string }).id;
         }
         resolved.push({
-          product_id: pid, qty_milli: parseMinor(l.qty, 3), unit_minor: unitMinor,
+          product_id: pid, qty_milli: parseQty(l.qty), unit_minor: unitMinor,
           discount_bp: pctBp(l.discPct), tax_bp: pctBp(l.taxPct),
         });
       }

@@ -3,7 +3,7 @@
 // يمر بنفس دالة الشراء المختبرة (record_shop_trade): قيد متوازن، تكلفة دقيقة، ومنع التكرار.
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { formatMinor, parseMinor } from "@/lib/money";
+import { formatMinor, parseMinor, parseQty } from "@/lib/money";
 import { qtyText } from "@/lib/share";
 import { cartonLines, isPack } from "@/lib/pack";
 import {
@@ -52,7 +52,7 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
   const pieceName = unitText(item.unit, lang);
   const calc = useMemo(() => {
     try {
-      const qtyMilli = parseMinor(qty || "0", 3);
+      const qtyMilli = parseQty(qty || "0");
       const unitMinor = parseMinor(price || "0", ctx.decimals);
       if (qtyMilli <= 0n || unitMinor <= 0n) return { qtyMilli, unitMinor, total: 0n, pieces: 0n, err: "" };
       if (byCarton && pack) {
@@ -74,7 +74,7 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
     else {
       let q = "1";
       try {
-        const v = parseMinor(qty || "0", 3);
+        const v = parseQty(qty || "0");
         const per = BigInt(pack) * 1000n;
         if (!toCarton && v > 0n) q = qtyText(v * BigInt(pack));
         if (toCarton && v > 0n && v % per === 0n) q = qtyText(v / BigInt(pack));

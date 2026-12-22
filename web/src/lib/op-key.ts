@@ -97,6 +97,17 @@ export function isRetry(scope: string, payload: unknown, store: KeyStore = defau
   } catch { return false; }
 }
 
+// After MAX_AGE_MS a kept key is not reused, but the server is asked about it first (up to a week).
+const KEEP_MS = 7 * 24 * 60 * 60_000;
+
+/** The key of an older attempt of this very request that was never answered; null if none. */
+export function staleKey(scope: string, payload: unknown, store: KeyStore = defaultStore(), now = Date.now()): string | null {
+  try {
+    const p = JSON.parse(store.getItem(PREFIX + scope) ?? "null") as Pending | null;
+    return p && p.fp === canonical(payload) && typeof p.key === "string" && now - p.at >= MAX_AGE_MS && now - p.at < KEEP_MS ? p.key : null;
+  } catch { return null; }
+}
+
 /** Pending (unconfirmed) operations whose scope starts with the given prefix. */
 export function pendingOperations(scopePrefix: string, store: KeyStore = defaultStore(), now = Date.now()): Array<{ scope: string; key: string }> {
   const out: Array<{ scope: string; key: string }> = [];
@@ -110,7 +121,7 @@ export function pendingOperations(scopePrefix: string, store: KeyStore = default
     for (const k of keys) {
       if (!k.startsWith(PREFIX + scopePrefix)) continue;
       const p = JSON.parse(store.getItem(k) ?? "null") as Pending | null;
-      if (p && typeof p.key === "string" && now - p.at < MAX_AGE_MS) out.push({ scope: k.slice(PREFIX.length), key: p.key });
+      if (p && typeof p.key === "string" && now - p.at < KEEP_MS) out.push({ scope: k.slice(PREFIX.length), key: p.key });
       else store.removeItem(k);
     }
   } catch { /* best effort */ }

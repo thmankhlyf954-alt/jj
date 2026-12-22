@@ -4,7 +4,7 @@ import { normalizeRate } from "./fx.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { computeInvoice, roundDiv } from "./invoice.ts";
 import type { Receipt } from "./share.ts";
-import { operationKey, settleOperation, isNetworkError, isRetry, isSignInLapse, pendingOperations } from "./op-key.ts";
+import { operationKey, settleOperation, isNetworkError, isRetry, isSignInLapse, pendingOperations, staleKey } from "./op-key.ts";
 import { allRows } from "./all-rows.ts";
 import { resolveBranchSelection } from "./branch-selection.ts";
 import { localizeErrorText } from "./rpc-errors.ts";
@@ -83,12 +83,14 @@ function fail(prefix: string, message?: string): never {
 
 const NEEDS_NET = "لا يوجد اتصال بالإنترنت. هذه العملية تحتاج الإنترنت: أعد المحاولة عند عودته.";
 
+export const ALREADY_RECORDED = "هذه العملية سُجّلت فعلاً في محاولتك السابقة التي انقطع ردّها. إن أردت عملية ثانية مثلها فأعد المحاولة";
+
 /**
  * Runs a money operation with a key that stays the same across retries of the same request
  * (see op-key.ts); the server stores the key with a fingerprint and replays the first result.
  */
 async function keyed<T>(
-  ctx: ShopContext, scope: string, payload: unknown, prefix: string,
+  sb: SupabaseClient, ctx: ShopContext, scope: string, payload: unknown, prefix: string,
   run: (key: string, date: string) => PromiseLike<{ data: T; error: { message: string } | null }>,
   failPrefix: string,
 ): Promise<{ data: T; reused: boolean }> {
@@ -96,8 +98,17 @@ async function keyed<T>(
   // operation on the device do so before calling; the others say plainly that it needs internet.
   if (typeof navigator !== "undefined" && navigator.onLine === false) fail(failPrefix, NEEDS_NET);
   const slot = `${ctx.userId}:${scope}`;
-  const { key, date, reused } = operationKey(slot, payload, prefix, todayISO());
   const lost = "انقطع الاتصال قبل وصول الرد. أعد المحاولة: لن تتكرر العملية.";
+  // The same request sent long ago and never answered: a new key would record it twice if it did
+  // arrive, and the old one would swallow a genuine second one. So the server is asked.
+  const old = staleKey(slot, payload);
+  if (old) {
+    const { data, error } = await sb.rpc("get_operation_result", { p_org: ctx.orgId, p_key: old });
+    if (error) fail(failPrefix, isNetworkError(error.message) ? lost : error.message);
+    settleOperation(slot);
+    if (data) fail(ALREADY_RECORDED);
+  }
+  const { key, date, reused } = operationKey(slot, payload, prefix, todayISO());
   let res: { data: T; error: { message: string } | null };
   try { res = await run(key, date); }
   catch (e) {
@@ -150,8 +161,9 @@ export async function contextForBranch(
 async function ensureCashbox(sb: SupabaseClient, orgId: string, branchId: string, currency: string): Promise<string | null> {
   try {
     const { data, error } = await sb.rpc("ensure_shop_cashbox", { p_org: orgId, p_branch: branchId, p_currency: currency });
+    if (error && isNetworkError(error.message)) fail("تعذر تحميل الصندوق", error.message);
     return !error && typeof data === "string" && data ? data : null;
-  } catch { return null; }
+  } catch (e) { if (e instanceof Error && isNetworkError(e.message)) throw e; return null; }
 }
 
 /** True when the server refused the sign-in itself (missing, expired beyond refresh, or revoked). */
@@ -187,13 +199,19 @@ export async function loadContext(
   if (!m) return { userId: user.id, email: user.email ?? "", orgId: "", orgName: "", role: "", currency: "", decimals: 2, branchId: "", cashboxId: null, planCode: "", periodEnd: null, isPlatformOwner: owner0, orgs, needsOrgChoice: rows.length > 1 };
   const org = (Array.isArray(m.organizations) ? m.organizations[0] : m.organizations) as { name: string; base_currency: string; default_currency: string | null } | null;
   const currency = org?.default_currency || org?.base_currency || SHOP_CURRENCY;
-  const [{ data: cur }, { data: branches }, { data: boxes }, { data: sub }, { data: owner }] = await Promise.all([
+  const [curRes, branchRes, boxRes, subRes, { data: owner }] = await Promise.all([
     sb.from("currencies").select("decimals").eq("code", currency).maybeSingle(),
     sb.from("branches").select("id, name").eq("org_id", m.org_id).order("name"),
     sb.from("cashboxes").select("id, branch_id, currency").eq("org_id", m.org_id).eq("currency", currency),
     sb.from("subscriptions").select("plan_code, period_end").eq("org_id", m.org_id).maybeSingle(),
     sb.rpc("is_platform_owner"),
   ]);
+  // A read that failed is not «none»: a shop opened (and saved) without its branch or box cannot sell.
+  // (PGRST116: the answer came, only not as one row.)
+  const lost = (e: { message: string; code?: string } | null) => (e && e.code !== "PGRST116" ? e : null);
+  const failed = branchRes.error ?? boxRes.error ?? lost(curRes.error) ?? lost(subRes.error);
+  if (failed) fail("تعذر تحميل بيانات المحل", failed.message);
+  const cur = curRes.data, branches = branchRes.data, boxes = boxRes.data, sub = subRes.data;
   // One branch: use it. Several: only a branch the user chose (and that still exists).
   const branchList = (branches ?? []).map((b) => ({ id: b.id as string, name: b.name as string }));
   const branchId = resolveBranchSelection(preferredBranch?.(m.org_id) ?? "", branchList);
@@ -239,10 +257,11 @@ function offlineFailure(e: unknown): boolean {
 /**
  * True when an operation failed only for want of a connection, before anything was recorded (or,
  * for LOST_CONNECTION, when a queued copy takes over the same key): it can be kept on the device.
+ * So can one that arrived with a token still being renewed.
  */
 export function canKeepOffline(e: unknown): boolean {
   const m = e instanceof Error ? e.message : String(e ?? "");
-  return m.includes(LOST_CONNECTION) || m.includes(LOCAL_PENDING) || offlineFailure(e);
+  return m.includes(LOST_CONNECTION) || /jwt expired/i.test(m) || m.includes(LOCAL_PENDING) || offlineFailure(e);
 }
 
 /** The lines and contact a failed recordTrade had already resolved (same fingerprint when queued). */
@@ -494,7 +513,7 @@ async function resolveContactId(sb: SupabaseClient, ctx: Pick<ShopContext, "orgI
 
 async function addContact(sb: SupabaseClient, ctx: ShopContext, name: string, kind: "customer" | "supplier", phone: string): Promise<string> {
   const payload = contactPayload(ctx, name, kind, phone);
-  const { data } = await keyed(ctx, `contact:${ctx.orgId}`, payload, "shop-contact", (key) => sb.rpc("create_contact", {
+  const { data } = await keyed(sb, ctx, `contact:${ctx.orgId}`, payload, "shop-contact", (key) => sb.rpc("create_contact", {
     p_org: ctx.orgId, p_name: name.trim(), p_kind: kind, p_currency: ctx.currency,
     p_phone: phone.trim() || null, p_email: null, p_credit_limit_minor: "0", p_notes: null,
     p_opening_balance_minor: "0", p_opening_side: kind === "customer" ? "receivable" : "payable",
@@ -571,11 +590,11 @@ export async function recordTrade(
   try {
     ({ data } = owner
       // One server operation: the owner's money enters the box and pays the supplier (never twice).
-      ? await keyed(ctx, `trade:${ctx.orgId}:purchase-owner`, { ...payload, funding: "owner" }, "shop-buy-own", (key, date) => sb.rpc("record_owner_funded_purchase", {
+      ? await keyed(sb, ctx, `trade:${ctx.orgId}:purchase-owner`, { ...payload, funding: "owner" }, "shop-buy-own", (key, date) => sb.rpc("record_owner_funded_purchase", {
         p_org: ctx.orgId, p_branch: ctx.branchId, p_contact: contactId, p_currency: ctx.currency,
         p_lines: wire, p_cashbox: ctx.cashboxId, p_key: key, p_issue_date: date,
       }), "لم تُسجَّل العملية")
-      : await keyed(ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => sb.rpc("record_shop_trade", {
+      : await keyed(sb, ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => sb.rpc("record_shop_trade", {
         p_org: ctx.orgId, p_branch: ctx.branchId, p_kind: kind, p_contact: contactId, p_currency: ctx.currency,
         p_lines: wire, p_paid_minor: paidMinor.toString(), p_cashbox: cashbox, p_key: key, p_issue_date: date,
       }), "لم تُسجَّل العملية"));
@@ -1047,7 +1066,7 @@ export async function recordExpense(sb: SupabaseClient, ctx: ShopContext, amount
   if (!ctx.branchId) fail("لا يوجد فرع للمحل");
   const memo = expenseMemo(what, note);
   const payload = expensePayload(ctx, amountMinor, memo);
-  const { reused } = await keyed(ctx, `expense:${ctx.orgId}`, payload, "shop-exp", (key, date) => sb.rpc("post_smart_expense", {
+  const { reused } = await keyed(sb, ctx, `expense:${ctx.orgId}`, payload, "shop-exp", (key, date) => sb.rpc("post_smart_expense", {
     p_org: ctx.orgId, p_branch: ctx.branchId, p_date: date, p_currency: ctx.currency,
     p_amount_minor: amountMinor.toString(), p_memo: memo, p_key: key,
   }), "لم يُسجَّل المصروف");
@@ -1109,7 +1128,7 @@ export async function settleBalance(sb: SupabaseClient, ctx: ShopContext, b: Bal
   if (amountMinor > b.amount) fail("المبلغ أكبر من الدين");
   if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
   const payload = paymentPayload(ctx, b, amountMinor);
-  const { reused } = await keyed(ctx, `pay:${ctx.orgId}:${b.contactId}`, payload, "shop-pay", (key, date) => sb.rpc("post_contact_payment", {
+  const { reused } = await keyed(sb, ctx, `pay:${ctx.orgId}:${b.contactId}`, payload, "shop-pay", (key, date) => sb.rpc("post_contact_payment", {
     p_contact: b.contactId, p_side: b.side, p_branch: ctx.branchId, p_cashbox: ctx.cashboxId,
     p_currency: ctx.currency, p_amount_minor: amountMinor.toString(), p_date: date, p_key: key,
   }), "لم تُسجَّل الدفعة");
@@ -1140,7 +1159,7 @@ export async function receiveLinkedPayment(
   // The same payload and key as a plain payment: if the customer was linked (or unlinked) after a
   // payment whose reply was lost, the retry carries the first key and the server (0088) finds it.
   const payload = paymentPayload(ctx, { contactId, side: "receivable" }, amountMinor);
-  const { data, reused } = await keyed(ctx, `pay:${ctx.orgId}:${contactId}`, payload, "shop-pay", (key, date) => sb.rpc("receive_linked_payment", {
+  const { data, reused } = await keyed(sb, ctx, `pay:${ctx.orgId}:${contactId}`, payload, "shop-pay", (key, date) => sb.rpc("receive_linked_payment", {
     p_org: ctx.orgId, p_contact: contactId, p_branch: ctx.branchId, p_cashbox: ctx.cashboxId,
     p_amount_minor: amountMinor.toString(), p_date: date, p_key: key,
   }), "لم تُسجَّل الدفعة");
@@ -1150,7 +1169,7 @@ export async function receiveLinkedPayment(
 
 /** Ends a dollar link made by an earlier version; the debt stays at today's value in lira. */
 export async function endDebtLink(sb: SupabaseClient, ctx: ShopContext, contactId: string): Promise<void> {
-  await keyed(ctx, `unlink:${ctx.orgId}:${contactId}`, { contact: contactId }, "shop-unlink", (key) => sb.rpc("set_contact_debt_link", {
+  await keyed(sb, ctx, `unlink:${ctx.orgId}:${contactId}`, { contact: contactId }, "shop-unlink", (key) => sb.rpc("set_contact_debt_link", {
     p_org: ctx.orgId, p_contact: contactId, p_currency: null, p_key: key,
   }), "لم يُلغَ ربط الدَّين");
 }
@@ -1263,7 +1282,7 @@ export async function recordSalesReturn(
   const cashbox = refund > 0n ? ctx.cashboxId : null;
   const why = reason.trim().slice(0, 300);
   const payload = { org: ctx.orgId, invoice: rc.invoiceId, lines: wire, refund, cashbox, why };
-  const { data } = await keyed(ctx, `return:${ctx.orgId}:${rc.invoiceId}`, payload, "shop-return", (key, date) => sb.rpc("record_sales_return", {
+  const { data } = await keyed(sb, ctx, `return:${ctx.orgId}:${rc.invoiceId}`, payload, "shop-return", (key, date) => sb.rpc("record_sales_return", {
     p_org: ctx.orgId, p_invoice: rc.invoiceId, p_lines: wire, p_refund_minor: refund.toString(), p_cashbox: cashbox,
     p_key: key, p_date: date, p_reason: why || null,
   }), "لم يُسجَّل المرتجع");
@@ -1356,7 +1375,7 @@ export async function recordPurchaseReturn(
   const cashbox = refund > 0n ? ctx.cashboxId : null;
   const why = reason.trim().slice(0, 300);
   const payload = { org: ctx.orgId, invoice: rc.invoiceId, lines: wire, refund, cashbox, why, purchase: true };
-  const { data } = await keyed(ctx, `preturn:${ctx.orgId}:${rc.invoiceId}`, payload, "shop-preturn", (key, date) => sb.rpc("record_purchase_return", {
+  const { data } = await keyed(sb, ctx, `preturn:${ctx.orgId}:${rc.invoiceId}`, payload, "shop-preturn", (key, date) => sb.rpc("record_purchase_return", {
     p_org: ctx.orgId, p_invoice: rc.invoiceId, p_lines: wire, p_refund_minor: refund.toString(), p_cashbox: cashbox,
     p_key: key, p_date: date, p_reason: why || null,
   }), "لم يُسجَّل مرتجع الشراء");
@@ -1388,13 +1407,13 @@ export async function cancelOperation(sb: SupabaseClient, ctx: ShopContext, kind
       await recordPurchaseReturn(sb, ctx, prc, selectAll(prc), "credit_first", "إلغاء الشراء");
       return;
     }
-    await keyed(ctx, `cancel:${ctx.orgId}:${id}`, { id, kind }, "shop-cancel-buy", (key, date) => sb.rpc("cancel_purchase", {
+    await keyed(sb, ctx, `cancel:${ctx.orgId}:${id}`, { id, kind }, "shop-cancel-buy", (key, date) => sb.rpc("cancel_purchase", {
       p_org: ctx.orgId, p_invoice: id, p_key: key, p_date: date,
     }), "لم تُلغَ العملية");
     return;
   }
   if (kind === "received" || kind === "paid") {
-    await keyed(ctx, `cancel:${ctx.orgId}:${id}`, { id, kind }, "shop-cancel-pay", (key, date) => sb.rpc("cancel_contact_payment", {
+    await keyed(sb, ctx, `cancel:${ctx.orgId}:${id}`, { id, kind }, "shop-cancel-pay", (key, date) => sb.rpc("cancel_contact_payment", {
       p_org: ctx.orgId, p_transaction: id, p_key: key, p_date: date,
     }), "لم تُلغَ العملية");
     return;
@@ -1405,7 +1424,7 @@ export async function cancelOperation(sb: SupabaseClient, ctx: ShopContext, kind
     await recordSalesReturn(sb, ctx, rc, selectAll(rc), "credit_first", "إلغاء الفاتورة");
     return;
   }
-  await keyed(ctx, `cancel:${ctx.orgId}:${id}`, { id }, "shop-cancel", (key) => sb.rpc("reverse_journal_entry", {
+  await keyed(sb, ctx, `cancel:${ctx.orgId}:${id}`, { id }, "shop-cancel", (key) => sb.rpc("reverse_journal_entry", {
     p_entry: id, p_key: key, p_memo: "إلغاء مصروف", p_date: null,
   }), "لم تُلغَ العملية");
 }
@@ -1450,7 +1469,7 @@ export async function recordCashCount(
   if (countedMinor < 0n) fail("المبلغ المعدود لا يكون سالباً");
   const why = note.trim().slice(0, 300);
   const payload = { org: ctx.orgId, cashbox: ctx.cashboxId, counted: countedMinor, why, owner };
-  const { data } = await keyed(ctx, `till:${ctx.orgId}:${ctx.cashboxId}`, payload, "shop-till", (key) => sb.rpc("record_cash_count", {
+  const { data } = await keyed(sb, ctx, `till:${ctx.orgId}:${ctx.cashboxId}`, payload, "shop-till", (key) => sb.rpc("record_cash_count", {
     p_org: ctx.orgId, p_cashbox: ctx.cashboxId, p_counted_minor: countedMinor.toString(), p_key: key, p_note: why || null,
     ...(owner ? { p_owner: true } : {}),
   }), "لم يُسجَّل إغلاق الصندوق");
@@ -1683,14 +1702,19 @@ export type ProductInput = {
   packSize?: number | null;
 };
 
-export async function saveProduct(sb: SupabaseClient, ctx: ShopContext, p: ProductInput): Promise<string> {
+export async function saveProduct(sb: SupabaseClient, ctx: ShopContext, p: ProductInput, onSaved?: (id: string) => void): Promise<string> {
   if (!p.name.trim()) fail("اكتب اسم الصنف");
-  const { data, error } = await sb.rpc("save_product", {
+  const args = {
     p_org: ctx.orgId, p_id: p.id, p_name: p.name.trim(), p_sku: p.sku.trim() || null, p_category: p.category.trim() || null,
     p_unit: p.unit, p_currency: ctx.currency, p_price_minor: p.priceMinor.toString(), p_cost_minor: p.costMinor.toString(),
     p_track_stock: p.trackStock, p_min_qty_milli: p.minQtyMilli === null ? null : p.minQtyMilli.toString(),
-  });
-  if (error || typeof data !== "string") fail("لم يُحفظ الصنف", error?.message);
+  };
+  // A new item carries a key: saved again after a lost reply it is the same item, not a second one.
+  const { data } = p.id
+    ? await sb.rpc("save_product", args).then((r) => (r.error ? fail("لم يُحفظ الصنف", r.error.message) : r))
+    : await keyed(sb, ctx, `item:${ctx.orgId}`, args, "shop-item", (key) => sb.rpc("save_product", { ...args, p_key: key }), "لم يُحفظ الصنف");
+  if (typeof data !== "string") fail("لم يُحفظ الصنف");
+  onSaved?.(data);
   if (p.followsRate !== undefined) {
     const r = await sb.rpc("set_price_follows_rate", { p_org: ctx.orgId, p_product: data, p_on: p.followsRate });
     if (r.error) fail("حُفظ الصنف لكن لم يُحفظ ربط سعره بسعر الصرف", r.error.message);
@@ -1726,7 +1750,7 @@ export async function followRateForAll(sb: SupabaseClient, ctx: ShopContext): Pr
 export async function recordOpeningStock(sb: SupabaseClient, ctx: ShopContext, productId: string, qtyMilli: bigint, unitCostMinor: bigint): Promise<void> {
   if (qtyMilli <= 0n) return;
   const payload = { branch: ctx.branchId, product: productId, qty: qtyMilli, cost: unitCostMinor };
-  await keyed(ctx, `opening-stock:${ctx.orgId}:${productId}`, payload, "shop-open-stock", (key, date) => sb.rpc("record_opening_stock", {
+  await keyed(sb, ctx, `opening-stock:${ctx.orgId}:${productId}`, payload, "shop-open-stock", (key, date) => sb.rpc("record_opening_stock", {
     p_org: ctx.orgId, p_branch: ctx.branchId, p_product: productId, p_qty_milli: qtyMilli.toString(),
     p_unit_cost_minor: unitCostMinor.toString(), p_date: date, p_key: key,
   }), "لم تُسجَّل الكمية");
@@ -1748,7 +1772,7 @@ export async function recordStockCount(sb: SupabaseClient, ctx: ShopContext, ite
     const now = stockByProduct((live.data ?? []) as StockRow[], ctx.branchId).get(item.id)?.qty ?? 0n;
     if (now !== item.qtyMilli) fail("لم يُسجَّل الجرد", "تغيّرت كمية هذا الصنف منذ فتحت القائمة. حدّث المخزون ثم أعد العد");
   }
-  await keyed(ctx, scope, payload, "shop-count", (key, date) => sb.rpc("record_inventory_adjustment", {
+  await keyed(sb, ctx, scope, payload, "shop-count", (key, date) => sb.rpc("record_inventory_adjustment", {
     p_org: ctx.orgId, p_branch: ctx.branchId, p_product: item.id, p_delta_qty_milli: delta.toString(),
     p_unit_cost_minor: delta > 0n ? unitCostMinor.toString() : null,
     p_reason: delta > 0n ? "جرد: زيادة" : "جرد: نقص", p_date: date, p_key: key,

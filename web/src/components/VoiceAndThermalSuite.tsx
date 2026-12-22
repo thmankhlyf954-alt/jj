@@ -11,7 +11,7 @@ import { allRows } from "@/lib/all-rows";
 import { supabase } from "@/lib/supabase";
 import { collectDebt } from "@/lib/collect-debt";
 import { invokeAiCommand, invokeAiOcr, type AiCommandResult, type AiOcrResult } from "@/lib/aiBrain";
-import { formatMinor, parseMinor } from "@/lib/money";
+import { formatMinor, parseMinor, parseQty } from "@/lib/money";
 import { resolveBranchSelection } from "@/lib/branch-selection";
 
 type Branch = { id: string; name: string };
@@ -363,7 +363,7 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
       const resolved: Array<{ productId: string; qtyMilli: bigint; unitMinor: bigint }> = [];
       for (const it of items) {
         const up = parseMinor(it.unit_price || "0", d);
-        const qm = parseMinor(it.qty || "1", 3);
+        const qm = parseQty(it.qty || "1");
         const { data: qp, error: qe } = await supabase.rpc("upsert_quick_product", {
           p_org: orgId, p_name: it.name, p_currency: curr,
           p_price_minor: up.toString(), p_cost_minor: kind === "purchase" ? up.toString() : "0",
@@ -438,7 +438,7 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
     if (!br) return notify("err", "اضغط التهيئة الذكية أولاً لإنشاء الفرع");
     try {
       const d = decOf(inCurr);
-      const qtyMilli = parseMinor(inQty || "1", 3);
+      const qtyMilli = parseQty(inQty || "1");
       const costMinor = parseMinor(inCost || "0", d);
       const priceMinor = parseMinor(inPrice || "0", d);
       setAiBusy(true);
@@ -552,7 +552,7 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
         const uid = uData.user?.id;
         if (!uid) throw new Error("سجّل الدخول مجدداً");
         let pid = pendingCmd.product_id || "";
-        const qtyMilli = parseMinor(pendingCmd.qty || "1", 3);
+        const qtyMilli = parseQty(pendingCmd.qty || "1");
         const totalMinor = parseMinor(pendingCmd.amount || "0", d);
         const unitMinor = qtyMilli > ZERO ? (totalMinor * BigInt(1000)) / qtyMilli : totalMinor;
         if (!pid) {
