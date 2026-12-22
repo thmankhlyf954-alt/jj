@@ -6,25 +6,39 @@
 // once the previous one succeeded. The pending key is kept in localStorage so a restart before
 // the response arrives still retries with the original key and date.
 
-export type KeyStore = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
+export type KeyStore = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void; /** Names of everything stored (optional). */ keys?(): string[] };
 
 const memory = new Map<string, string>();
 const memoryStore: KeyStore = {
   getItem: (k) => memory.get(k) ?? null,
   setItem: (k, v) => { memory.set(k, v); },
   removeItem: (k) => { memory.delete(k); },
+  keys: () => [...memory.keys()],
 };
 
+/**
+ * The device's storage, with memory for what it cannot hold: when it is full, a key saved before is
+ * still read from it, and a new one still lasts until the app is closed.
+ */
 function defaultStore(): KeyStore {
+  let ls: Storage;
   try {
-    if (typeof window !== "undefined" && window.localStorage) {
-      const probe = "__sama_op_probe__";
-      window.localStorage.setItem(probe, "1");
-      window.localStorage.removeItem(probe);
-      return window.localStorage;
-    }
-  } catch { /* private mode or blocked storage */ }
-  return memoryStore;
+    if (typeof window === "undefined" || !window.localStorage) return memoryStore;
+    ls = window.localStorage;
+    void ls.length;
+  } catch { return memoryStore; } // private mode or blocked storage
+  return {
+    getItem: (k) => memory.get(k) ?? ls.getItem(k),
+    setItem: (k, v) => {
+      try { ls.setItem(k, v); memory.delete(k); } catch { memory.set(k, v); }
+    },
+    removeItem: (k) => { memory.delete(k); ls.removeItem(k); },
+    keys: () => {
+      const out = new Set(memory.keys());
+      for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (k) out.add(k); }
+      return [...out];
+    },
+  };
 }
 
 // A pending key only covers a prompt retry of the same submission. Longer windows risk a later,
@@ -81,9 +95,10 @@ export function pendingOperations(scopePrefix: string, store: KeyStore = default
   try {
     const ls = store as KeyStore & { length?: number; key?: (i: number) => string | null };
     const keys: string[] = [];
-    if (typeof ls.length === "number" && typeof ls.key === "function") {
+    if (store.keys) keys.push(...store.keys());
+    else if (typeof ls.length === "number" && typeof ls.key === "function") {
       for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (k) keys.push(k); }
-    } else if (store === memoryStore) keys.push(...memory.keys());
+    }
     for (const k of keys) {
       if (!k.startsWith(PREFIX + scopePrefix)) continue;
       const p = JSON.parse(store.getItem(k) ?? "null") as Pending | null;
@@ -102,4 +117,9 @@ export function settleOperation(scope: string, store: KeyStore = defaultStore())
 /** True when the failure is a transport problem (no answer from the server), not a refusal. */
 export function isNetworkError(message: string): boolean {
   return /failed to fetch|networkerror|network request failed|load failed|timeout|timed out|fetch failed|ECONN|ETIMEDOUT|ENOTFOUND|aborted/i.test(message);
+}
+
+/** The sign-in lapsed on the way: the request arrived without it, so nothing was recorded. Not a refusal of the operation. */
+export function isSignInLapse(message: string): boolean {
+  return /permission denied for (function|table|view|schema|relation)|jwt (expired|issued at future|is invalid)|invalid jwt/i.test(message);
 }

@@ -136,9 +136,26 @@ export function readOutbox(key: string, kv: KV | null = store()): OutboxItem[] {
 /** Fired on window after the queue changes, so the pending bar updates at once. */
 export const OUTBOX_EVENT = "sama-outbox-changed";
 
+/** Unsent operations come before saved copies: when the storage is full the largest copies go first. */
+function setMakingRoom(kv: KV, key: string, value: string): void {
+  try { kv.setItem(key, value); return; } catch (full) {
+    const all = kv as KV & { length?: number; key?: (i: number) => string | null };
+    const copies: string[] = [];
+    if (typeof all.length === "number" && typeof all.key === "function") {
+      for (let i = 0; i < all.length; i++) { const k = all.key(i); if (k?.startsWith("sama-cache:")) copies.push(k); }
+    }
+    copies.sort((a, b) => (kv.getItem(b)?.length ?? 0) - (kv.getItem(a)?.length ?? 0));
+    for (const k of copies) {
+      kv.removeItem(k);
+      try { kv.setItem(key, value); return; } catch { /* the next one */ }
+    }
+    throw full;
+  }
+}
+
 export function writeOutbox(key: string, items: OutboxItem[], kv: KV | null = store()): void {
   if (!kv) throw new Error("لا يمكن الحفظ على هذا الجهاز");
-  if (items.length) kv.setItem(key, JSON.stringify(items)); else kv.removeItem(key);
+  if (items.length) setMakingRoom(kv, key, JSON.stringify(items)); else kv.removeItem(key);
   try { if (typeof window !== "undefined" && typeof Event === "function") window.dispatchEvent(new Event(OUTBOX_EVENT)); } catch { /* optional */ }
 }
 

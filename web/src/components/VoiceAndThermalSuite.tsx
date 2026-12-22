@@ -7,6 +7,7 @@ import {
   Camera, CheckCircle2, Loader2, Mic, MicOff, Package, Plus,
   ScanLine, ShoppingCart, Sparkles, Trash2, Upload, Volume2, VolumeX, X
 } from "lucide-react";
+import { allRows } from "@/lib/all-rows";
 import { supabase } from "@/lib/supabase";
 import { collectDebt } from "@/lib/collect-debt";
 import { invokeAiCommand, invokeAiOcr, type AiCommandResult, type AiOcrResult } from "@/lib/aiBrain";
@@ -127,9 +128,9 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
   const loadProducts = useCallback(async () => {
     if (!orgId) return;
     const requestId = ++loadRequestRef.current;
-    const pRes = await supabase.from("v_products_safe")
+    const pRes = await allRows<ProductRow>((from, to) => supabase.from("v_products_safe")
       .select("id,sku,name,unit,currency,price_minor,cost_minor,tax_bp,track_stock")
-      .eq("org_id", orgId);
+      .eq("org_id", orgId).order("id").range(from, to));
     if (requestId !== loadRequestRef.current) return;
     if (pRes.error) notifyRef.current("err", `تعذر تحميل المنتجات: ${pRes.error.message}`);
     setProducts((pRes.data as ProductRow[]) ?? []);
@@ -139,10 +140,10 @@ export function VoiceAndThermalSuite({ orgId, role, branches, currencies, notify
       return;
     }
 
-    const sRes = await supabase.from("v_stock_on_hand_by_branch")
+    const sRes = await allRows<{ product_id: string; qty_milli: string }>((from, to) => supabase.from("v_stock_on_hand_by_branch")
       .select("product_id,qty_milli")
       .eq("org_id", orgId)
-      .eq("branch_id", selectedBranchId);
+      .eq("branch_id", selectedBranchId).order("product_id").range(from, to));
     if (requestId !== loadRequestRef.current) return;
     if (sRes.error) notifyRef.current("err", `تعذر تحميل مخزون الفرع: ${sRes.error.message}`);
     const sm: Record<string, string> = {};
