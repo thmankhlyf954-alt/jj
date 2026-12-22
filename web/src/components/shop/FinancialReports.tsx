@@ -279,7 +279,8 @@ export function FinancialReports({ ctx, notify }: { ctx: ShopContext; notify: No
           <Check ok={cash.balanced} okText={tr("مطابق: البداية + الداخل − الخارج = النهاية", "It adds up: opening + in − out = closing")}
             badText={tr("الحركة لا تطابق الرصيد؛ افتح «فحص البيانات» من الإعدادات", "It does not add up; open the data check in settings")} diff={cash.difference} ctx={ctx} />
           {cur.toUpperCase() !== "USD" && (
-            <p className="mt-2 text-xs" style={{ color: MUTED }}>{cash.rated ? tr("الدولار: الداخل والخارج بسعر يوم كل عملية، وكل رصيد بسعر يومه.", "Dollars: in and out at each operation's own day rate, each balance at its own date's.")
+            <p className="mt-2 text-xs" style={{ color: MUTED }}>{cash.rated && data?.rates.start && data.rates.end ? tr("الدولار: الداخل والخارج بسعر يوم كل عملية، وكل رصيد بسعر يومه.", "Dollars: in and out at each operation's own day rate, each balance at its own date's.")
+              : cash.rated ? tr("الدولار: الداخل والخارج بسعر يوم كل عملية. الرصيد الذي لا سعر محفوظ لتاريخه بسعر اليوم.", "Dollars: in and out at each operation's own day rate. A balance with no rate saved for its date uses today's.")
               : tr("قيمة الدولار بسعر اليوم: بعض العمليات أقدم من أول سعر صرف محفوظ.", "Dollar values use today's rate: some operations are older than the first saved rate.")}</p>
           )}
         </div>

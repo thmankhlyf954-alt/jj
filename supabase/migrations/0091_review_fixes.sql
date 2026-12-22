@@ -13,6 +13,7 @@
 --
 -- Nothing recorded is changed. Two empty columns are added to stock_movements.
 begin;
+set local lock_timeout = '10s';  -- a busy shop: give up and be run again rather than hold everyone
 
 -- Where the goods of an outgoing movement came from, so that a return can put them back.
 alter table public.stock_movements add column source_invoice_id uuid, add column source_age_no bigint;
@@ -103,6 +104,10 @@ $old$          l_cost := least(round(q * sold_cost / sold_qty), greatest(round(s
 $new$          -- What all the goods returned so far cost, less what earlier returns were recorded at.
           select round(sum(g.qty_milli * g.unit_cost_minor) / 1000) - ret_cost_prev into v_base_cost
             from public.sold_goods(p_invoice, r.product_id, 0, ret_qty_prev + q) g;
+          -- An earlier return recorded at the sale's average (before 0091): what is left is spread evenly.
+          if ret_cost_prev <> coalesce((select round(sum(g.qty_milli * g.unit_cost_minor) / 1000) from public.sold_goods(p_invoice, r.product_id, 0, ret_qty_prev) g), 0) then
+            v_base_cost := round((round(sold_cost) - ret_cost_prev) * q / (sold_qty - ret_qty_prev));
+          end if;
           l_cost := least(greatest(v_base_cost, 0), greatest(round(sold_cost) - ret_cost_prev, 0))::bigint;$new$);
 select pg_temp.patch('record_sales_return',
 $old$    v_base_cost := floor(r.c * 1000 / r.q);
@@ -178,11 +183,14 @@ end $$;
 -- 4. Dollar profit: what is taken back counts at the rate it was counted at.
 select pg_temp.patch('get_profit_loss_usd',
   'coalesce(case when e.fx_quote = v_cur then e.fx_rate end, public.usd_rate_on(p_org, v_cur, e.entry_date)) as fx_rate',
-  'coalesce(case when o.fx_quote = v_cur then o.fx_rate end, public.usd_rate_on(p_org, v_cur, o.entry_date)) as fx_rate');
+  'coalesce(case when o.fx_quote = v_cur then o.fx_rate end, public.usd_rate_on(p_org, v_cur, o.entry_date),
+    case when e.fx_quote = v_cur then e.fx_rate end, public.usd_rate_on(p_org, v_cur, e.entry_date)) as fx_rate');
 select pg_temp.patch('get_profit_loss_usd', '    from public.journal_entries e
 ', $new$    from public.journal_entries e
     left join public.sales_returns sr on sr.journal_entry_id = e.id and sr.org_id = e.org_id
-    left join public.invoices i on i.id = sr.invoice_id and i.org_id = sr.org_id
+    left join public.purchase_returns pr on pr.journal_entry_id = e.id and pr.org_id = e.org_id
+    left join public.operation_cancellations oc on oc.journal_entry_id = e.id and oc.org_id = e.org_id
+    left join public.invoices i on i.id = coalesce(sr.invoice_id, pr.invoice_id, case when oc.source_kind = 'purchase' then oc.source_id end) and i.org_id = e.org_id
     join public.journal_entries o on o.id = coalesce(e.reverses_entry_id, i.journal_entry_id, e.id) and o.org_id = e.org_id
 $new$);
 

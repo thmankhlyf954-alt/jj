@@ -137,6 +137,46 @@ select is((select jsonb_object_agg(a->>'code', a->>'usd_minor') from jsonb_array
 select is((select jsonb_object_agg(a->>'code', a->>'usd_minor') from jsonb_array_elements(public.get_profit_loss_usd('a7300000-0000-0000-0000-000000000001', 'SYP', '2026-06-01', '2026-06-30')->'accounts') a),
   '{"4000": "-300", "5000": "-100", "6000": "-40"}'::jsonb, 'June takes back the same dollars');
 
+-- 5b. A sale from before the first saved rate, returned later: the period still has its dollars.
+select pg_temp.sale(6, 1000, 10000, 'purchase', '2026-03-02', 'fix-buy-009');
+select set_config('t.s6', pg_temp.sale(6, 1000, 30000, 'sales', '2026-03-03', 'fix-sell-006')::text, true);
+reset role;
+alter table public.journal_entries disable trigger user;
+update public.journal_entries set fx_rate = null, fx_quote = null where org_id = 'a7300000-0000-0000-0000-000000000001' and entry_date < '2026-04-01';
+alter table public.journal_entries enable trigger user;
+select public.test_as('c7300000-0000-0000-0000-000000000001');
+select pg_temp.back('sales', current_setting('t.s6')::uuid, 1000, 30000, '2026-07-01', 'fix-sret-007');
+select is(public.get_profit_loss_usd('a7300000-0000-0000-0000-000000000001', 'SYP', '2026-07-01', '2026-07-31')->>'unrated', '0', 'the return counts at its own day when the sale has no rate');
+
+-- 5c. A purchase of something not kept in stock is an expense; cancelled at another rate it leaves nothing.
+reset role;
+insert into products(id, org_id, sku, name, currency, price_minor, cost_minor, tax_bp, track_stock) values
+ ('f7300000-0000-0000-0000-0000000000aa', 'a7300000-0000-0000-0000-000000000001', 'R-S', 'Service', 'SYP', 500, 0, 0, false);
+select public.test_as('c7300000-0000-0000-0000-000000000001');
+select set_config('t.p9', (public.record_shop_trade('a7300000-0000-0000-0000-000000000001', 'e7300000-0000-0000-0000-000000000001', 'purchase', null, 'SYP',
+  '[{"product_id":"f7300000-0000-0000-0000-0000000000aa","qty_milli":"1000","unit_minor":"10000"}]', '10000', 'f7310000-0000-0000-0000-000000000001', 'fix-buy-010', '2026-04-20')->>'invoice_id'), true);
+reset role;
+create temp table before5c as select id from journal_entries;
+grant select on before5c to authenticated;
+select public.test_as('c7300000-0000-0000-0000-000000000001');
+select public.cancel_purchase('a7300000-0000-0000-0000-000000000001', current_setting('t.p9')::uuid, 'fix-cancel-003', public.shop_today());
+select is((select a->>'usd_minor' from jsonb_array_elements(public.get_profit_loss_usd('a7300000-0000-0000-0000-000000000001', 'SYP', public.shop_today(), public.shop_today())->'accounts') a where a->>'code' = '5000'),
+  '-100', 'a purchase of 10,000 at 100, cancelled at 200: 1.00 dollar comes back, as it went');
+
+-- 5d. A first return recorded at the average, before 0091: the rest is spread evenly, never at zero.
+select pg_temp.sale(7, 10000, 100, 'purchase', '2026-05-01', 'fix-buy-011');
+select pg_temp.sale(7, 10000, 1, 'purchase', '2026-05-01', 'fix-buy-012');
+select set_config('t.s7', pg_temp.sale(7, 20000, 900, 'sales', '2026-05-01', 'fix-sell-007')::text, true);
+select pg_temp.back('sales', current_setting('t.s7')::uuid, 10000, 9000, '2026-05-02', 'fix-sret-008');
+reset role;
+do $$ declare t text; begin
+  for t in select tgname from pg_trigger where tgrelid = 'public.sales_return_lines'::regclass and not tgisinternal loop execute format('alter table public.sales_return_lines disable trigger %I', t); end loop;
+end $$;
+update public.sales_return_lines set cost_minor = 505 where product_id = pg_temp.item(7);
+select public.test_as('c7300000-0000-0000-0000-000000000001');
+select pg_temp.back('sales', current_setting('t.s7')::uuid, 4000, 3600, '2026-05-02', 'fix-sret-009');
+select is((select cost_minor from public.sales_return_lines where product_id = pg_temp.item(7) order by id desc limit 1), 202::bigint, '4 of the 10 left: 4/10 of the 505 left');
+
 -- 6. The switch to the lira keeps what each receipt cost.
 reset role;
 insert into auth.users(id, email) values ('c7300000-0000-0000-0000-000000000004', 'dollar@t73.local');
