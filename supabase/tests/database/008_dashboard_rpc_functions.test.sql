@@ -57,7 +57,7 @@ insert into public.accounts(id,org_id,code,name,type) values
 insert into public.cashboxes(org_id,branch_id,name,currency,account_id) values
  ('a9000000-0000-0000-0000-000000000001',null,'Large USD Cash','USD','d9000000-0000-0000-0000-000000000001');
 
-select public.post_journal_entry(
+select public.post_journal_entry_safe(
  'a9000000-0000-0000-0000-000000000001',null,current_date,
  'Large revenue test 1','dashboard-large-revenue-1',
  jsonb_build_array(
@@ -65,7 +65,7 @@ select public.post_journal_entry(
   jsonb_build_object('account_id','d9000000-0000-0000-0000-000000000002','currency','USD','debit','0','credit','5000000000000000000')
  )
 );
-select public.post_journal_entry(
+select public.post_journal_entry_safe(
  'a9000000-0000-0000-0000-000000000001',null,current_date,
  'Large revenue test 2','dashboard-large-revenue-2',
  jsonb_build_array(
