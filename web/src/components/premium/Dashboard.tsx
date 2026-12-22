@@ -72,7 +72,7 @@ export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, g
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/20 ring-1 ring-white/30"><Store className="h-5 w-5" /></span>
             <div className="min-w-0">
-              <div className="text-[11.5px] font-medium text-white/80">{greeting(tr)}{version && <span className="mx-1.5 opacity-80">· {version}</span>}</div>
+              <div className="truncate text-[11.5px] font-medium text-white/80">{greeting(tr)}{version && <span className="mx-1.5 opacity-80">· {version}</span>}</div>
               <h1 className="truncate text-[18px] font-extrabold leading-tight tracking-tight">{ctx.orgName}</h1>
             </div>
           </div>
@@ -106,11 +106,6 @@ export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, g
       {/* The shop's card first; the owner turns it by hand to the boxes. A cashier has the card alone. */}
       {boxes ? boxes(shopCard) : shopCard}
 
-      {/* Phones: every section on the home screen itself. */}
-      <section className="lg:hidden" aria-label={tr("كل الأقسام", "All sections")}>
-        <SectionGrid entries={sections} onPick={onSection} />
-      </section>
-
       {/* Smart shortcuts: ranked by this user's own habits */}
       <section className="p-card p-rise p-2 lg:p-3.5" aria-label={tr("اختصاراتك الذكية", "Your smart shortcuts")}>
         <div className="mb-1.5 flex items-center justify-between gap-2 px-1 lg:mb-3">
@@ -140,8 +135,10 @@ export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, g
         </div>
       </section>
 
-
-
+      {/* Phones: every section on the home screen itself. */}
+      <section className="lg:hidden" aria-label={tr("كل الأقسام", "All sections")}>
+        <SectionGrid entries={sections} onPick={onSection} />
+      </section>
 
       {/* Today */}
       <section className="p-card p-rise overflow-hidden lg:hidden">
