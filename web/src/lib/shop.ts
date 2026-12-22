@@ -1526,9 +1526,13 @@ export async function loadReceipt(sb: SupabaseClient, ctx: ShopContext, invoiceI
 /* ---------------- الاشتراك والموظفون وأكواد التفعيل ---------------- */
 export type SubscriptionState = { kind: "unlimited" | "trial" | "active" | "expired"; daysLeft: number | null; until: Date | null };
 
+/** «For ever» is stored as a far date (0097: a package of 1200 months), so any end from 2099 on means it. */
+export const isLifetime = (end: Date | string) => new Date(end).getUTCFullYear() >= 2099;
+
 export function subscriptionState(planCode: string, periodEnd: string | null, now = new Date()): SubscriptionState {
   if (!periodEnd) return { kind: "unlimited", daysLeft: null, until: null };
   const until = new Date(periodEnd);
+  if (isLifetime(until)) return { kind: "unlimited", daysLeft: null, until: null };
   const ms = until.getTime() - now.getTime();
   if (ms <= 0) return { kind: "expired", daysLeft: 0, until };
   return { kind: planCode === "free" ? "trial" : "active", daysLeft: Math.ceil(ms / 86_400_000), until };

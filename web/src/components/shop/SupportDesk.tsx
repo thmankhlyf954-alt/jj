@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, BellRing, Send } from "lucide-react";
 import { isNative, openExternal } from "@/lib/native-share";
+import { SocialLinks } from "@/components/public/SocialLinks";
 import { arabicDate, clock } from "@/lib/share";
 import type { ShopContext } from "@/lib/shop";
 import { siteUrl } from "@/lib/site";
@@ -37,7 +38,7 @@ export function SupportDesk({ ctx, notify }: { ctx: ShopContext; notify: Notify 
         <button type="button" role="tab" aria-selected={view === "human"} className="flex-1 !min-h-11" onClick={() => setView("human")}>{owner ? tr("رسائل المستخدمين", "User messages") : tr("تواصل معنا", "Contact us")}</button>
         <button type="button" role="tab" aria-selected={view === "ai"} className="flex-1 !min-h-11" onClick={() => setView("ai")}>{tr("المساعد الذكي", "Assistant")}</button>
       </div>
-      {view === "ai" ? <SupportChat ctx={ctx} /> : owner ? <Inbox ctx={ctx} notify={notify} /> : <Conversation ctx={ctx} threadId={null} />}
+      {view === "ai" ? <SupportChat ctx={ctx} /> : owner ? <Inbox ctx={ctx} notify={notify} /> : <><SocialLinks className="mb-3" /><Conversation ctx={ctx} threadId={null} /></>}
     </div>
   );
 }

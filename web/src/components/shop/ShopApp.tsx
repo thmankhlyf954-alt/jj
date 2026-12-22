@@ -21,6 +21,7 @@ import { loadUnread, SUPPORT_EVENT } from "@/lib/support";
 import { CONFIRMED_EVENT, createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, subscriptionState, switchToLira, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { accountName, signInEmail } from "@/lib/staff-login";
 import { needsTodayRate } from "@/lib/cash-book";
+import { SocialLinks } from "@/components/public/SocialLinks";
 import { canManage, StaffSheet, subscriptionLine } from "./ShopAdmin";
 import { ScanSell } from "./ScanSell";
 import { canCloseTill, canReturn } from "./roles";
@@ -1025,6 +1026,7 @@ function Login({ notify, onIn, lang, setLang }: { notify: Notify; onIn: () => vo
         {mode === "in" && <button type="button" onClick={() => void forgot()} className="w-full text-center text-[14px] font-semibold text-[var(--p-royal)]">{tr("نسيت كلمة المرور؟", "Forgot password?")}</button>}
         </>)}
       </form>
+      <SocialLinks className="mt-4" />
     </AuthFrame>
   );
 }
