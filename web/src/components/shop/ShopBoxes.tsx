@@ -29,11 +29,8 @@ function readSaved(org: string, cur: string): { boxes: ShopBoxes; at: number } |
   } catch { return null; }
 }
 
-/** العام comes after 4 + n tiles: it fills what is left of the last row of three (alone, a full row). */
-function generalSpan(otherBoxes: number): 1 | 2 | 3 {
-  const used = (4 + otherBoxes) % 3;
-  return used === 0 ? 3 : used === 1 ? 2 : 1;
-}
+/** One calm colour per box (light and dark): white small text on each has a contrast of 4.5 or more. */
+const TONE = { stock: "#3876CC", profit: "#AD6400", cash: "#12855F", other: "#147F89", general: "#655DC4", debts: "#C0513A", loss: "#C23A58" };
 
 export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t: Tab) => void; reloadKey: number }) {
   const tr = useTr();
@@ -77,18 +74,16 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
   const stale = !fresh && boxes !== null;
   const [open, setOpen] = useState(false);
 
-  // One small tile per box: icon and name, the amount, and its dollar value under it. Tapping opens its screen.
-  const tile = (key: string, label: React.ReactNode, icon: React.ReactNode, v: bigint, cur: string, bg: string, onClick: () => void, foot?: React.ReactNode, span: 1 | 2 | 3 = 1) => (
-    <button type="button" onClick={onClick} data-box={key} key={key}
-      className={`relative flex min-w-0 flex-col justify-between gap-0.5 rounded-xl px-2 py-1.5 text-start text-white shadow-sm ${span === 3 ? "col-span-3" : span === 2 ? "col-span-2" : ""}`} style={{ background: bg }}>
-      <div className="flex min-w-0 items-center gap-1 text-[10.5px] font-bold text-white/95">
-        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-white/20">{icon}</span>
-        <span className="min-w-0 leading-tight">{label}</span>
-      </div>
-      <div className="min-w-0">
-        <TileAmount ctx={ctx} minor={v} currency={cur} />
-        {foot}
-      </div>
+  // One short tile per box, all the same size: the icon beside the name, the amount and its dollar
+  // value. Two to a row; a last one left alone sits in the middle (on a computer: five in one row). Tapping opens its screen.
+  const tile = (key: string, label: React.ReactNode, icon: React.ReactNode, v: bigint, cur: string, bg: string, onClick: () => void, opt: { foot?: React.ReactNode; alone?: boolean; expanded?: boolean } = {}) => (
+    <button type="button" onClick={onClick} data-box={key} key={key} aria-expanded={opt.expanded}
+      className={`flex min-h-[54px] min-w-0 items-center gap-2 rounded-xl px-2 py-1 text-start text-white transition active:scale-[0.98] ${opt.alone ? "col-span-2 w-[calc(50%-3px)] justify-self-center lg:col-span-1 lg:w-full" : ""}`} style={{ background: bg }}>
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/15">{icon}</span>
+      <span className="block min-w-0 flex-1">
+        <span className="block text-[11px] font-semibold leading-[14px]">{label}</span>
+        <TileAmount ctx={ctx} minor={v} currency={cur} foot={opt.foot} />
+      </span>
     </button>
   );
 
@@ -114,33 +109,26 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
                 : failed === "bad" ? tr("أرقام الصناديق لا تتطابق، فلم تُعرض. افتح «فحص البيانات» من الإعدادات.", "The box figures do not add up, so they are not shown. Open the data check in settings.")
                 : tr("تعذر تحميل الصناديق. اضغط زر التحديث.", "Could not load the boxes. Tap refresh.")}
             </p>
-          : <div className="grid grid-cols-3 gap-1.5" aria-hidden>{[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="h-[62px] animate-pulse rounded-xl bg-[var(--p-surface-2,#F1F5F9)]" />)}</div>
+          : <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-5 lg:gap-2.5" aria-hidden>{[0, 1, 2, 3, 4].map((i) => <div key={i} className={`h-[54px] animate-pulse rounded-xl bg-[var(--p-surface-2,#F1F5F9)] ${i === 4 ? "col-span-2 w-[calc(50%-3px)] justify-self-center lg:col-span-1 lg:w-full" : ""}`} />)}</div>
       ) : (
         <>
-          <div className="grid min-w-0 grid-cols-3 gap-1.5">
-            {tile("cash", boxes.cash < 0n ? tr("الصندوق (بالسالب)", "Cash (below zero)") : tr("الصندوق", "Cash"), <Wallet className="h-3.5 w-3.5" />, boxes.cash, boxes.currency,
-              boxes.cash < 0n ? "linear-gradient(135deg,#E0245E,#B91C47)" : "linear-gradient(135deg,#10B981,#047857)", () => go("cash"))}
-            {boxes.otherCash.map((o) => tile(`cash-${o.currency}`, tr(`صندوق ${o.currency}`, `${o.currency} box`), <Wallet className="h-3.5 w-3.5" />, o.minor, o.currency,
-              o.minor < 0n ? "linear-gradient(135deg,#E0245E,#B91C47)" : "linear-gradient(135deg,#14B8A6,#0F766E)", () => go("cash")))}
-            {tile("stock", tr("البضاعة", "Goods"), <Package className="h-3.5 w-3.5" />, boxes.stock, boxes.currency, "linear-gradient(135deg,#3B82F6,#1D4ED8)", () => go("stock"))}
-            {tile("collected", boxes.profit < 0n ? tr("الخسارة", "Loss") : tr("ربح محصّل", "Collected"), <PiggyBank className="h-3.5 w-3.5" />, boxes.collected, boxes.currency,
-              boxes.profit < 0n ? "linear-gradient(135deg,#E0245E,#9F1239)" : "linear-gradient(135deg,#F59E0B,#B45309)", () => go("reports"),
-              <div className="mt-0.5 flex items-center gap-1">
-                <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-white/25" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
-                  aria-label={tr("نسبة الربح المحصّل", "Share of profit collected")}>
-                  {/* Inline colour: the app's dark mode remaps the white utility classes. */}
-                  <div className="h-full rounded-full" style={{ width: `${pct}%`, background: "#FFFFFF" }} />
-                </div>
-                <span className="num text-[9px] font-bold leading-none" dir="ltr">{pct}%</span>
-              </div>)}
-            {tile("pending", boxes.pending < 0n ? tr("خسارة في الديون", "Loss in debts") : tr("ربح في الديون", "Profit in debts"), <HandCoins className="h-3.5 w-3.5" />, boxes.pending, boxes.currency, "linear-gradient(135deg,#FB923C,#C2410C)", () => go("debts"))}
-            {/* العام: what the shop is worth; tap for what it is made of. Wider when it would stand alone. */}
+          <div className="grid min-w-0 grid-cols-2 gap-1.5 lg:grid-cols-5 lg:gap-2.5">
+            {tile("stock", tr("البضاعة", "Goods"), <Package className="h-4 w-4" />, boxes.stock, boxes.currency, TONE.stock, () => go("stock"))}
+            {tile("collected", boxes.profit < 0n ? tr("الخسارة", "Loss") : tr("ربح محصّل", "Collected"), <PiggyBank className="h-4 w-4" />, boxes.collected, boxes.currency,
+              boxes.profit < 0n ? TONE.loss : TONE.profit, () => go("reports"),
+              { foot: <span className="num" dir="ltr"><span className="sr-only">{tr("نسبة الربح المحصّل", "Share of profit collected")} </span>{pct}%</span> })}
+            {tile("cash", boxes.cash < 0n ? tr("الصندوق (بالسالب)", "Cash (below zero)") : tr("الصندوق", "Cash"), <Wallet className="h-4 w-4" />, boxes.cash, boxes.currency,
+              boxes.cash < 0n ? TONE.loss : TONE.cash, () => go("cash"))}
+            {/* العام: what the shop is worth; tap for what it is made of. */}
             {tile("general", <span className="flex items-center gap-1">{tr("العام", "Overall")}<ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden /></span>,
-              <Landmark className="h-3.5 w-3.5" />, boxes.worth, boxes.currency, "linear-gradient(135deg,#6366F1,#4338CA 55%,#312E81)", () => setOpen((o) => !o),
-              undefined, generalSpan(boxes.otherCash.length))}
+              <Landmark className="h-4 w-4" />, boxes.worth, boxes.currency, TONE.general, () => setOpen((o) => !o), { expanded: open })}
+            {boxes.otherCash.map((o) => tile(`cash-${o.currency}`, tr(`صندوق ${o.currency}`, `${o.currency} box`), <Wallet className="h-4 w-4" />, o.minor, o.currency,
+              o.minor < 0n ? TONE.loss : TONE.other, () => go("cash")))}
+            {tile("pending", boxes.pending < 0n ? tr("خسارة في الديون", "Loss in debts") : tr("ربح في الديون", "Profit in debts"), <HandCoins className="h-4 w-4" />, boxes.pending, boxes.currency,
+              boxes.pending < 0n ? TONE.loss : TONE.debts, () => go("debts"), { alone: boxes.otherCash.length % 2 === 0 })}
           </div>
           {open && (
-            <div className="min-w-0 overflow-hidden rounded-3xl text-white shadow-md" style={{ background: "linear-gradient(135deg,#6366F1,#4338CA 55%,#312E81)" }} data-box="general-detail">
+            <div className="min-w-0 overflow-hidden rounded-2xl text-white" style={{ background: TONE.general }} data-box="general-detail">
               <dl className="space-y-1 px-3.5 py-3 text-[12.5px]">
                 <Line label={tr("الصندوق", "Cash")} sign="+" v={boxes.cash} ctx={ctx} cur={boxes.currency} />
                 <Line label={tr("البضاعة", "Goods")} sign="+" v={boxes.stock} ctx={ctx} cur={boxes.currency} />
@@ -172,7 +160,7 @@ function Line({ label, sign, v, ctx, cur }: { label: string; sign: string; v: bi
 /** A box's amount and, under it, its value in the other currency (the dollar). The type gets
  *  smaller as the figure gets longer and the currency code may move to its own line, so a whole
  *  figure always fits a small square; nothing is cut or rounded. */
-function TileAmount({ ctx, minor, currency }: { ctx: ShopContext; minor: bigint; currency: string }) {
+function TileAmount({ ctx, minor, currency, foot }: { ctx: ShopContext; minor: bigint; currency: string; foot?: React.ReactNode }) {
   const dual = useDual(ctx);
   const cur = currency.toUpperCase();
   const own = cur === ctx.currency.toUpperCase();
@@ -181,20 +169,21 @@ function TileAmount({ ctx, minor, currency }: { ctx: ShopContext; minor: bigint;
   const text = (neg ? "−" : "") + formatMinor(abs, own ? ctx.decimals : decimalsOf(cur, dual.decimals));
   const o = otherOf(ctx, dual, abs, cur);
   const oText = o ? (neg ? "−" : "") + formatMinor(o.minor, o.decimals) : "";
-  const big = text.length <= 7 ? "text-[15px]" : text.length <= 10 ? "text-[13.5px]" : text.length <= 13 ? "text-[12px]" : "text-[11px]";
-  const small = oText.length <= 10 ? "text-[10.5px]" : oText.length <= 13 ? "text-[9.5px]" : "text-[8.5px]";
+  const big = text.length <= 10 ? "text-[16px]" : text.length <= 13 ? "text-[13.5px]" : "text-[12px]";
+  const small = oText.length <= 13 ? "text-[11px]" : "text-[9.5px]";
   return (
-    <div className="min-w-0 leading-tight">
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-1 font-extrabold" dir="ltr">
+    <span className="block min-w-0 leading-tight">
+      <span className="flex min-w-0 flex-wrap items-baseline justify-end gap-x-1 font-extrabold" dir="ltr">
         <span className={`num ${big}`}><Breakable text={text} /></span>
-        {!own && <span className="text-[9px] font-bold opacity-90">{cur}</span>}
-      </div>
-      {o && (
-        <div className={`mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1 font-bold text-white/85 ${small}`} dir="ltr">
-          <span className="num">≈ <Breakable text={oText} /></span><span>{symbolOf(o.currency)}</span>
-        </div>
+        {!own && <span className="text-[9.5px] font-bold">{cur}</span>}
+      </span>
+      {(o || foot) && (
+        <span className={`flex min-w-0 flex-wrap items-baseline justify-end gap-x-2 font-semibold ${small}`} dir="ltr">
+          {foot}
+          {o && <span className="num min-w-0">≈ <Breakable text={oText} /> {symbolOf(o.currency)}</span>}
+        </span>
       )}
-    </div>
+    </span>
   );
 }
 

@@ -155,26 +155,26 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
       {/* The shop's name on top, compact: name, exchange rate, and today's sales and net profit in one line. */}
-      <section className="p-welcome p-rise !p-3.5" aria-label={ctx.orgName}>
+      <section className="p-welcome p-rise !rounded-2xl !px-3 !py-2.5" aria-label={ctx.orgName}>
         <div className="relative z-[1]">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2.5">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/20 ring-1 ring-white/30"><Store className="h-5 w-5" /></span>
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/20 ring-1 ring-white/30"><Store className="h-5 w-5" /></span>
               <div className="min-w-0">
                 <div className="text-[11.5px] font-medium text-white/80">{greeting(tr)}{version && <span className="num ms-2 opacity-80" dir="auto">{version}</span>}</div>
-                <h1 className="truncate text-[21px] font-extrabold leading-tight tracking-tight">{ctx.orgName}</h1>
+                <h1 className="truncate text-[18px] font-extrabold leading-tight tracking-tight">{ctx.orgName}</h1>
               </div>
             </div>
             {fxLine && (
-              <span className="shrink-0 rounded-xl px-2.5 py-1 text-center text-[#1E3A8A] shadow-lg" style={{ background: "#FFFFFF" }} title={tr("سعر الصرف", "Exchange rate")}>
+              <span className="shrink-0 rounded-xl px-2.5 py-1 text-center text-[#1E3A8A]" style={{ background: "#FFFFFF" }} title={tr("سعر الصرف", "Exchange rate")}>
                 <span className="block text-[9.5px] font-bold opacity-70">{tr("سعر الصرف", "Exchange rate")}</span>
                 <span className="num block text-[13.5px] font-extrabold" dir="ltr">{fxLine}</span>
               </span>
             )}
           </div>
-          <div className="mt-2.5 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/20 pt-2 text-[12px]">
+          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/20 pt-1.5 text-[12px]">
             <span className="flex min-w-0 items-center gap-1.5">
               <TrendingUp className="h-3.5 w-3.5 shrink-0 text-white/85" />
               <span className="text-white/85">{tr("مبيعات اليوم", "Sales today")}</span>
@@ -195,7 +195,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
       {boxes}
 
       {/* Smart shortcuts: ranked by this user's own habits */}
-      <section className="p-card p-rise p-4" aria-label={tr("اختصاراتك الذكية", "Your smart shortcuts")}>
+      <section className="p-card p-rise p-3.5" aria-label={tr("اختصاراتك الذكية", "Your smart shortcuts")}>
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="p-card-title"><Icon3D name="crown" size={24} />{tr("اختصاراتك الذكية", "Your smart shortcuts")}</div>
           <span className="text-[12px] text-[var(--p-muted)]">{learned ? tr("مرتّبة حسب استخدامك", "Ranked by your use") : tr("تتعلّم من استخدامك", "Learns from your use")}</span>
@@ -203,7 +203,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           {shortcuts.map((a, i) => (
             <button key={a.id} type="button" onClick={a.run}
-              className={`p-tile !min-h-[88px] !flex-row !justify-start !gap-3 !px-3 text-start ${i === 0 ? "!border-[var(--p-royal)] ring-1 ring-[var(--p-royal)]" : ""}`}>
+              className={`p-tile !min-h-[76px] !flex-row !justify-start !gap-2.5 !px-2.5 !py-2 text-start ${i === 0 ? "!border-[var(--p-royal)] ring-1 ring-[var(--p-royal)]" : ""}`}>
               <Icon3D name={a.icon} tile={a.tile} size={44} />
               <span className="min-w-0">
                 <span className="block text-[14.5px] font-bold leading-snug">{tr(a.ar, a.en)}</span>
