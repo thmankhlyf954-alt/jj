@@ -156,7 +156,7 @@ select is(
     '-1000',null,'damaged item write-off',current_date,'ops-stock-adjust-out'
   )->>'qty_after_milli',
   '4000',
-  'stock decrease uses moving weighted average and leaves 4 units'
+  'stock decrease leaves 4 units'
 );
 select is(
   (select unit_cost_minor::text from public.stock_movements
@@ -164,8 +164,8 @@ select is(
      and product_id=current_setting('test.stock_product_id')::uuid
      and branch_id=current_setting('test.branch_id')::uuid
    order by id desc limit 1),
-  '220',
-  'stock decrease records the branch moving weighted-average cost'
+  '100',
+  'stock decrease records the cost of the oldest units'
 );
 select is(
   (select sum(jl.debit)::text from public.journal_lines jl
@@ -174,7 +174,7 @@ select is(
    where je.org_id=current_setting('test.org_id')::uuid
      and je.memo='Inventory adjustment: damaged item write-off'
      and a.code='5000'),
-  '220',
+  '100',
   'stock write-off posts matching COGS debit'
 );
 select throws_ok(
@@ -219,7 +219,7 @@ select is(
 );
 
 -- Fractional moving-average adjustment: 3 units @ 101 + 2 units @ 102,
--- then write off 2.5 units. Exact carrying value is 254 minor units, not 253.
+-- then write off 2.5 units. The oldest units leave: 2.5 x 101 = 252.5, rounded to 253.
 select lives_ok(
  $query$select public.barcode_stock_in(
    current_setting('test.org_id')::uuid,current_setting('test.branch_id')::uuid,
@@ -245,8 +245,8 @@ select is(
    current_setting('test.rounding_product_id')::uuid,'-2500',null,
    'fractional weighted-average write-off',current_date,'ops-adjust-avg-out'
  )->>'value_minor',
- '254',
- 'stock write-off rounds the exact moving-average carrying value'
+ '253',
+ 'stock write-off rounds the exact FIFO value once'
 );
 select is(
  (select sum(sm.qty_milli::numeric*sm.unit_cost_minor)::text
@@ -255,7 +255,7 @@ select is(
     and sm.product_id=current_setting('test.rounding_product_id')::uuid
     and sm.branch_id=current_setting('test.branch_id')::uuid
     and sm.qty_milli<0),
- '-254000',
+ '-253000',
  'adjustment movement value exactly equals the write-off journal amount'
 );
 select throws_ok(
@@ -285,7 +285,7 @@ select is(
   where jl.entry_id=current_setting('test.adjustment_entry_id')::uuid
     and jl.account_id=(select inventory_account_id from public.org_settings where org_id=current_setting('test.org_id')::uuid)
     and jl.currency='USD'),
- '-254',
+ '-253',
  'inventory GL credit exactly matches the adjustment carrying value'
 );
 select is(
@@ -294,7 +294,7 @@ select is(
   where sm.org_id=current_setting('test.org_id')::uuid
     and sm.product_id=current_setting('test.rounding_product_id')::uuid
     and sm.branch_id=current_setting('test.branch_id')::uuid),
- '253000',
+ '254000',
  'remaining stock carries exactly the GL inventory balance after write-off'
 );
 select throws_ok(
@@ -320,7 +320,7 @@ select is(
   where sm.org_id=current_setting('test.org_id')::uuid
     and sm.product_id=current_setting('test.rounding_product_id')::uuid
     and sm.branch_id=current_setting('test.branch_id')::uuid),
- '253000',
+ '254000',
  'changing the product master cost does not alter historical inventory carrying value'
 );
 
@@ -362,8 +362,8 @@ select is(
   (select unit_cost_minor::text from public.inventory_transfers
    where org_id=current_setting('test.org_id')::uuid
      and idempotency_key='ops-inventory-transfer-1'),
-  '220',
-  'branch transfer preserves source moving-average unit cost'
+  '100',
+  'branch transfer moves the oldest unit at its own cost'
 );
 select is(
   public.transfer_inventory_between_branches(
@@ -406,7 +406,7 @@ select is(
    where sm.org_id=current_setting('test.org_id')::uuid
      and sm.product_id=current_setting('test.stock_product_id')::uuid
      and sm.branch_id in (current_setting('test.branch_id')::uuid,current_setting('test.target_branch_id')::uuid)),
-  '880000',
+  '1000000',
   'internal branch transfer preserves total inventory carrying value'
 );
 select is(
@@ -416,8 +416,8 @@ select is(
   'internal inventory transfer creates no revenue, expense, or journal entry'
 );
 
--- Fractional transfer: after the write-off above, 2.5 units carry 253 minor
--- units. Moving 1.25 units transfers 127 minor units (half rounds away).
+-- Fractional transfer: after the write-off above, 2.5 units carry 254 minor
+-- units. Moving 1.25 units (0.5 x 101 + 0.75 x 102 = 127) transfers 127 minor units.
 select is(
  public.transfer_inventory_between_branches(
    current_setting('test.org_id')::uuid,
@@ -434,8 +434,8 @@ select is(
   where sm.transfer_id=(select id from public.inventory_transfers
    where org_id=current_setting('test.org_id')::uuid
      and idempotency_key='ops-transfer-avg-1')),
- '4',
- 'fractional branch transfer records paired two-layer movements'
+ '6',
+ 'fractional branch transfer records its cost layers in pairs'
 );
 select is(
  (select sum(sm.qty_milli::numeric*sm.unit_cost_minor)::text
@@ -463,7 +463,7 @@ select is(
   where sm.org_id=current_setting('test.org_id')::uuid
     and sm.product_id=current_setting('test.rounding_product_id')::uuid
     and sm.branch_id in (current_setting('test.branch_id')::uuid,current_setting('test.target_branch_id')::uuid)),
- '253000',
+ '254000',
  'fractional branch transfer preserves total carrying value exactly'
 );
 select throws_ok(

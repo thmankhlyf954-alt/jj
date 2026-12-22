@@ -422,7 +422,7 @@ export function InventoryView({ orgId, role, branches, currencies, defaultCurren
         <form onSubmit={submitInventoryTransfer} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
           <div>
             <h3 className="font-bold text-sm">تحويل مخزون بين الفروع</h3>
-            <p className="text-[11px] text-slate-400 mt-1">الفرع المحدد أعلاه هو المصدر. يستقبل الفرع الآخر الكمية بالتكلفة المتوسطة نفسها؛ لا يتم تسجيل إيراد أو مصروف أو تغيير إجمالي قيمة المخزون.</p>
+            <p className="text-[11px] text-slate-400 mt-1">الفرع المحدد أعلاه هو المصدر. يستقبل الفرع الآخر الكمية بتكلفتها نفسها (الأقدم أولاً)؛ لا يتم تسجيل إيراد أو مصروف أو تغيير إجمالي قيمة المخزون.</p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2">
             <select required value={transferProductId} disabled={inventoryOperationPending} onChange={(e) => setTransferProductId(e.target.value)} className="px-3 py-2 text-sm border">

@@ -1528,8 +1528,8 @@ export function unitName(id: string | null | undefined): string {
 }
 
 /**
- * valueMinor: the stock's carrying value from the purchases actually recorded (moving average,
- * the dashboard's formula), null on a database without 0061, where the card cost is the estimate.
+ * valueMinor: the stock's carrying value from the purchases actually recorded (what the
+ * FIFO layers left on the shelf cost, 0089; the dashboard's formula), null on a database without 0061, where the card cost is the estimate.
  */
 export type StockItem = ShopProduct & {
   qtyMilli: bigint; valueMinor: bigint | null;
@@ -1544,7 +1544,7 @@ type StockSum = { qty: bigint; value: bigint | null; ownQty: bigint; ownValue: b
 
 /**
  * Sums per product: qty/value = the shop's branch plus unassigned legacy rows (what the screen
- * shows, as before); ownQty/ownValue = the branch's rows only (what the server averages).
+ * shows, as before); ownQty/ownValue = the branch's rows only.
  */
 export function stockByProduct(rows: StockRow[], branchId: string): Map<string, StockSum> {
   const out = new Map<string, StockSum>();

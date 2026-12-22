@@ -133,6 +133,7 @@ CHECK_SQL="select
   (select count(*)::text from public.invoices) || '|' || $(hash_expr public.invoices) || '|' ||
   (select count(*)::text from public.invoice_lines) || '|' || $(hash_expr public.invoice_lines) || '|' ||
   (select count(*)::text from public.stock_movements) || '|' || $(hash_expr public.stock_movements) || '|' ||
+  (select count(*)::text from public.stock_cost_layers) || '|' || $(hash_expr public.stock_cost_layers) || '|' ||
   (select count(*)::text from public.contacts) || '|' || $(hash_expr public.contacts) || '|' ||
   (select count(*)::text from public.contact_transactions) || '|' || $(hash_expr public.contact_transactions) || '|' ||
   (select count(*)::text from public.contact_allocations) || '|' || $(hash_expr public.contact_allocations) || '|' ||

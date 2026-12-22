@@ -157,7 +157,7 @@ select public.cancel_purchase(current_setting('t.org')::uuid, (public.record_sho
   null, 'SYP', public.line_034(1, 1000), '1000', current_setting('t.cb')::uuid, 'k034-buy-10', current_date)->>'invoice_id')::uuid, 'k034-cancel-10', current_date + 9);
 select is((select max(e.entry_date) from public.journal_entries e where e.idempotency_key = 'k034-cancel-10:ledger'), current_date, 'a far-off device date falls back to today');
 
--- 9. Moving average: buy 10 at 100, 10 at 200, sell 10 (cost 1500), cancel the first purchase.
+-- 9. FIFO (0089): buy 10 at 100, 10 at 200, sell 10 (cost 1000), cancel the first purchase.
 select set_config('t.q1', (public.record_shop_trade(current_setting('t.org')::uuid, current_setting('t.br')::uuid, 'purchase', null, 'SYP',
   '[{"product_id":"f3400000-0000-0000-0000-000000000002","qty_milli":"10000","unit_minor":"100"}]', '1000', current_setting('t.cb')::uuid, 'k034-buy-q1', current_date)->>'invoice_id'), true);
 select public.record_shop_trade(current_setting('t.org')::uuid, current_setting('t.br')::uuid, 'purchase', null, 'SYP',
@@ -169,8 +169,8 @@ select set_config('t.cogs9', public.acct_034('5000')::text, true);
 select lives_ok($$select public.cancel_purchase(current_setting('t.org')::uuid, current_setting('t.q1')::uuid, 'k034-cancel-q1')$$, 'the older purchase is cancelled');
 select is((select sum(qty_milli) from public.stock_movements where product_id = 'f3400000-0000-0000-0000-000000000002'), 0::numeric, 'no units left');
 select is((select sum(qty_milli::numeric * unit_cost_minor) from public.stock_movements where product_id = 'f3400000-0000-0000-0000-000000000002'), 0::numeric, 'and no value left behind');
-select is(public.acct_034('1300') - current_setting('t.inv9')::numeric, -1500::numeric, 'inventory drops by the value that left (1500)');
-select is(public.acct_034('5000') - current_setting('t.cogs9')::numeric, 500::numeric, 'the goods sold really cost 2000: cost of goods rises by 500');
+select is(public.acct_034('1300') - current_setting('t.inv9')::numeric, -2000::numeric, 'inventory drops by the value that left (the 10 units at 200)');
+select is(public.acct_034('5000') - current_setting('t.cogs9')::numeric, 1000::numeric, 'the goods sold really cost 2000: cost of goods rises by 1000');
 select is(public.acct_034('1300'), (select round(sum(qty_milli::numeric * unit_cost_minor) / 1000) from public.stock_movements
   where org_id = current_setting('t.org')::uuid), 'inventory account equals stock value');
 
