@@ -43,8 +43,8 @@ insert into org_settings(org_id, receivable_account_id, sales_account_id, tax_ac
 insert into products(id, org_id, sku, name, currency, price_minor, cost_minor, tax_bp, track_stock) values
  ('f6300000-0000-0000-0000-000000000002','a6300000-0000-0000-0000-000000000001','D-2','Rice','SYP',100000,80000,0,true);
 insert into contacts(id, org_id, name, kind, currency, created_by, creation_key, request_hash)
-select ('96300000-0000-0000-0000-00000000000' || i)::uuid, 'a6300000-0000-0000-0000-000000000001', 'Customer ' || i, 'customer', 'SYP',
-       'c6300000-0000-0000-0000-000000000001', 'fixture-' || i, '\x00' from generate_series(1, 8) i;
+select ('96300000-0000-0000-0000-' || lpad(i::text, 12, '0'))::uuid, 'a6300000-0000-0000-0000-000000000001', 'Customer ' || i, 'customer', 'SYP',
+       'c6300000-0000-0000-0000-000000000001', 'fixture-' || i, '\x00' from generate_series(1, 10) i;
 
 create temp table r(k text primary key, v jsonb);
 grant all on r to authenticated;
@@ -72,7 +72,7 @@ begin
 end $$;
 create function pg_temp.rate(p text) returns void language sql as $$
   select public.set_exchange_rate('a6300000-0000-0000-0000-000000000001', 'USD', 'SYP', p, current_date, 'manual') $$;
-create function pg_temp.c(i int) returns uuid language sql as $$ select ('96300000-0000-0000-0000-00000000000' || i)::uuid $$;
+create function pg_temp.c(i int) returns uuid language sql as $$ select ('96300000-0000-0000-0000-' || lpad(i::text, 12, '0'))::uuid $$;
 -- A credit sale of n kilos at 1,000 that cost 800 each.
 create function pg_temp.sell(i int, n int, k text) returns uuid language sql as $$
   select (public.record_shop_trade('a6300000-0000-0000-0000-000000000001', 'e6300000-0000-0000-0000-000000000001', 'sales', pg_temp.c(i), 'SYP',
@@ -183,6 +183,67 @@ select pg_temp.earlier();
 select pg_temp.rate('90');
 select is(pg_temp.reval(8, 't89-reval-8'), '-100000', 'the 1,000,000 still owed loses 100,000');
 select is(pg_temp.moved(), '-100000/0', 'a loss in the debt, not in what was collected');
+
+-- 4d. The same, returned in two goes: the second return finds a sale with nothing left of its worth.
+select pg_temp.rate('100');
+select pg_temp.link(10);
+select pg_temp.sell(10, 20, 't89-sale-10');
+select pg_temp.earlier();
+insert into r select 'sale11', to_jsonb(pg_temp.sell(10, 20, 't89-sale-11'));
+select pg_temp.earlier();
+select pg_temp.rate('90');
+select is(pg_temp.reval(10, 't89-reval-9'), '-400000', '400,000 lost on 4,000,000');
+select is(pg_temp.moved(), '400000/0', '800,000 profit less 400,000');
+select pg_temp.earlier();
+select pg_temp.back((select (v#>>'{}')::uuid from r where k='sale11'), 19, '0', 't89-back-4');
+select is(pg_temp.moved(), '-380000/0', '19 of 20 come back');
+select pg_temp.earlier();
+select pg_temp.back((select (v#>>'{}')::uuid from r where k='sale11'), 1, '0', 't89-back-5');
+select is(pg_temp.moved(), '-20000/0', 'and the last one: nobody paid, nothing collected');
+
+-- 4e. A customer whose old loss is settled; a sale of two goods with different profits, half paid, one
+-- good returned: what is owed is only the later sale, with its own profit.
+reset role;
+insert into products(id, org_id, sku, name, currency, price_minor, cost_minor, tax_bp, track_stock) values
+ ('f6300000-0000-0000-0000-000000000003','a6300000-0000-0000-0000-000000000001','D-3','Oil','SYP',100000,30000,0,true);
+insert into stock_movements(org_id, product_id, branch_id, qty_milli, unit_cost_minor, created_by) values
+ ('a6300000-0000-0000-0000-000000000001','f6300000-0000-0000-0000-000000000003','e6300000-0000-0000-0000-000000000001',100000,30000,'c6300000-0000-0000-0000-000000000001');
+select public.test_as('c6300000-0000-0000-0000-000000000001');
+select pg_temp.rate('100');
+select pg_temp.link(9);
+select pg_temp.sell(9, 1, 't89-sale-12');
+select pg_temp.earlier();
+select pg_temp.rate('90');
+select pg_temp.reval(9, 't89-reval-10');
+select pg_temp.earlier();
+select pg_temp.pay(9, '90000', 't89-pay-8');
+select pg_temp.earlier();
+select pg_temp.moved();
+insert into r select 'mixed', public.record_shop_trade('a6300000-0000-0000-0000-000000000001', 'e6300000-0000-0000-0000-000000000001', 'sales', pg_temp.c(9), 'SYP',
+  '[{"product_id":"f6300000-0000-0000-0000-000000000002","qty_milli":"5000","unit_minor":"100000"},{"product_id":"f6300000-0000-0000-0000-000000000003","qty_milli":"5000","unit_minor":"100000"}]', '0', null, 't89-sale-13', current_date);
+select pg_temp.earlier();
+select pg_temp.sell(9, 1, 't89-sale-14');
+select pg_temp.earlier();
+select pg_temp.pay(9, '500000', 't89-pay-9');
+select pg_temp.earlier();
+select public.record_sales_return('a6300000-0000-0000-0000-000000000001', (select (v->>'invoice_id')::uuid from r where k='mixed'),
+  jsonb_build_array(jsonb_build_object('invoice_line_id', (select il.id from public.invoice_lines il where il.invoice_id = (select (v->>'invoice_id')::uuid from r where k='mixed') and il.product_id = 'f6300000-0000-0000-0000-000000000002'), 'qty_milli', '5000')),
+  '0', 'f6310000-0000-0000-0000-000000000001', 't89-back-6');
+select is(pg_temp.moved(), '20000/350000', '500,000 paid for oil that cost 150,000; 20,000 profit still owed');
+select pg_temp.earlier();
+select pg_temp.pay(9, '100000', 't89-pay-10');
+select is(pg_temp.moved(), '-20000/20000', 'and paid');
+
+-- 4f. Half paid, everything returned for cash, then the payment is cancelled: a debt without a profit.
+select pg_temp.earlier();
+insert into r select 'sale15', to_jsonb(pg_temp.sell(9, 10, 't89-sale-15'));
+select pg_temp.earlier();
+insert into r select 'pay11', to_jsonb(pg_temp.pay(9, '500000', 't89-pay-11'));
+select pg_temp.earlier();
+select pg_temp.back((select (v#>>'{}')::uuid from r where k='sale15'), 10, '1000000', 't89-back-7');
+select pg_temp.earlier();
+select public.cancel_contact_payment('a6300000-0000-0000-0000-000000000001', (select (v#>>'{}')::uuid from r where k='pay11'), 't89-cancel-3');
+select is(pg_temp.moved(), '0/0', 'sold, returned and unpaid again: no profit anywhere');
 
 -- 5. The loss and the payment of one linked receipt carry the same moment: the loss comes first.
 select pg_temp.rate('100');

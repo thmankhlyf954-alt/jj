@@ -247,9 +247,10 @@ declare
   v_total numeric := 0;
   v_inv uuid[]; v_worth numeric[]; v_cost numeric[]; n int; v_head int;  -- the queue of sources
   v_unpaid numeric[]; v_kept numeric[];  -- of a sale, at its own prices: not paid yet; not returned yet
+  v_back numeric[]; v_back_cost numeric[]; -- of a sale: goods returned for cash, and what they cost
   v_from int[]; v_took numeric[]; v_took_cost numeric[]; v_took_unpaid numeric[]; v_top int;       -- what payments took, last on top
   v_mul numeric; v_open numeric; v_ahead numeric;                         -- owed now; paid beyond the debt
-  v_pay numeric; v_lost numeric; x numeric; d numeric; v_now numeric; i int;
+  v_pay numeric; v_lost numeric; v_move numeric; x numeric; d numeric; v_now numeric; i int;
   e record;
 begin
   select cogs_account_id into v_cogs from public.org_settings where org_id = p_org;
@@ -294,11 +295,11 @@ begin
     if v_contact is distinct from e.contact_id then
       for k in 1 .. coalesce(n, 0) loop v_total := v_total + v_worth[k] * v_mul - v_cost[k]; end loop;
       v_contact := e.contact_id;
-      v_inv := '{}'; v_worth := '{}'; v_cost := '{}'; v_unpaid := '{}'; v_kept := '{}'; n := 0; v_head := 1;
+      v_inv := '{}'; v_worth := '{}'; v_cost := '{}'; v_unpaid := '{}'; v_kept := '{}'; v_back := '{}'; v_back_cost := '{}'; n := 0; v_head := 1;
       v_from := '{}'; v_took := '{}'; v_took_cost := '{}'; v_took_unpaid := '{}'; v_top := 0;
       v_mul := 1; v_open := 0; v_ahead := 0;
     end if;
-    v_pay := 0; v_lost := 0;
+    v_pay := 0; v_lost := 0; v_move := 0;
 
     if e.direction = 1 then
       x := e.amount;
@@ -311,6 +312,11 @@ begin
           v_worth[i] := v_worth[i] + round(d / v_mul, 45); v_cost[i] := v_cost[i] + v_now;
           v_open := v_open + d; x := x - d; v_head := least(v_head, i);
           v_now := round(v_took_unpaid[v_top] * d / v_took[v_top], 30);
+          if v_back[i] > 0 then
+            -- Goods that already came back for cash are owed again, without a profit.
+            v_cost[i] := v_cost[i] + round((greatest(v_unpaid[i] + v_now - v_kept[i], 0) - greatest(v_unpaid[i] - v_kept[i], 0))
+                                           * (v_back[i] - v_back_cost[i]) / v_back[i], 30);
+          end if;
           v_unpaid[i] := v_unpaid[i] + v_now;
           if v_took[v_top] - d <= c_tiny then v_top := v_top - 1;
           else
@@ -325,7 +331,7 @@ begin
         v_inv[n] := e.invoice_id;
         v_worth[n] := round(x / v_mul, 45);
         v_cost[n] := case when e.src = 'fx_revaluation' then 0 else coalesce(e.sale_cost, x) end;
-        v_unpaid[n] := x; v_kept[n] := x;
+        v_unpaid[n] := x; v_kept[n] := x; v_back[n] := 0; v_back_cost[n] := 0;
         v_open := v_open + x;
         v_pay := v_ahead; v_ahead := 0;
       end if;
@@ -338,7 +344,10 @@ begin
       if i is not null then
         d := greatest(v_unpaid[i] - (v_kept[i] - e.amount), 0) - greatest(v_unpaid[i] - v_kept[i], 0);
         v_kept[i] := v_kept[i] - e.amount;
-        if v_worth[i] * v_mul > c_tiny then v_cost[i] := v_cost[i] + round(d * (e.back_total - e.back_cost) / e.back_total, 30); end if;
+        v_back[i] := v_back[i] + e.amount;
+        v_back_cost[i] := v_back_cost[i] + round(e.back_cost * e.amount / e.back_total, 30);
+        x := round(d * (e.back_total - e.back_cost) / e.back_total, 30);
+        if v_worth[i] * v_mul > c_tiny then v_cost[i] := v_cost[i] + x; else v_move := x; end if;
       end if;
 
     else
@@ -348,22 +357,26 @@ begin
         v_kept[i] := v_kept[i] - e.amount;
         x := least(v_pay, v_unpaid[i]);
         v_now := round(v_worth[i] * v_mul, 30);
-        if x > c_tiny and v_now > c_tiny then
+        if x > c_tiny then
           d := least(x, v_now);
           v_cost[i] := v_cost[i] - round(e.back_cost * x / e.back_total, 30);
           v_unpaid[i] := v_unpaid[i] - x;
           v_open := v_open - d; v_pay := v_pay - x; v_lost := x - d;
           if v_now - d > c_tiny then v_worth[i] := v_worth[i] - round(d / v_mul, 45);
           else
-            -- The sale is closed; a cost it still has (its goods came back for less) stays with the open debts.
-            x := v_cost[i];
+            -- Nothing is left of the sale. If part of it was still unpaid (its price had fallen), what that
+            -- part cost stays with the open debts; otherwise the difference belongs to what was paid.
+            if v_unpaid[i] > c_tiny or v_now <= c_tiny then v_move := v_cost[i]; end if;
             v_worth[i] := 0; v_cost[i] := 0;
-            for k in v_head .. n loop
-              if v_worth[k] * v_mul > c_tiny then v_cost[k] := v_cost[k] + x; exit; end if;
-            end loop;
           end if;
         end if;
       end if;
+    end if;
+
+    if v_move <> 0 then
+      for k in v_head .. n loop
+        if v_worth[k] * v_mul > c_tiny then v_cost[k] := v_cost[k] + v_move; exit; end if;
+      end loop;
     end if;
 
     if v_lost > c_tiny then
