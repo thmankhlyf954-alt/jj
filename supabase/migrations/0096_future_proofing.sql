@@ -1,4 +1,4 @@
--- 0094: mistakes that had not happened yet, but would have.
+-- 0096: mistakes that had not happened yet, but would have.
 --   1. An item first typed during a SALE was created without stock counting, and a later purchase of it
 --      was booked as an expense: no stock, and a false loss. Nobody had decided that; such items are
 --      now marked (stock_undecided), and the first purchase starts counting them. Editing such an item
@@ -15,7 +15,7 @@
 begin;
 set local lock_timeout = '10s';
 
-create function pg_temp.patch_0094(p_fn text, p_old text, p_new text, p_times int default 1) returns void language plpgsql as $$
+create function pg_temp.patch_0096(p_fn text, p_old text, p_new text, p_times int default 1) returns void language plpgsql as $$
 declare f text; n int;
 begin
   select pg_get_functiondef(oid) into strict f from pg_proc where pronamespace = 'public'::regnamespace and proname = p_fn;
@@ -26,19 +26,19 @@ end $$;
 
 -- 1.
 alter table public.products add column stock_undecided boolean not null default false;
-comment on column public.products.stock_undecided is 'Created by typing a name or scanning a code in a sale: the first purchase starts counting its stock (0094).';
+comment on column public.products.stock_undecided is 'Created by typing a name or scanning a code in a sale: the first purchase starts counting its stock (0096).';
 update public.products p set stock_undecided = true
   where not p.track_stock and not exists (select 1 from public.stock_movements m where m.product_id = p.id)
     and exists (select 1 from public.invoice_lines l join public.invoices i on i.id = l.invoice_id where l.product_id = p.id and i.kind = 'sales');
-select pg_temp.patch_0094('upsert_barcode_product', $o$insert into public.products(org_id, sku, name, currency, price_minor, cost_minor, track_stock)
+select pg_temp.patch_0096('upsert_barcode_product', $o$insert into public.products(org_id, sku, name, currency, price_minor, cost_minor, track_stock)
     values (p_org, btrim(p_sku), btrim(p_name), upper(p_currency), v_price, v_cost, coalesce(p_track_stock, false))$o$,
   $n$insert into public.products(org_id, sku, name, currency, price_minor, cost_minor, track_stock, stock_undecided)
     values (p_org, btrim(p_sku), btrim(p_name), upper(p_currency), v_price, v_cost, coalesce(p_track_stock, false), not coalesce(p_track_stock, false))$n$);
-select pg_temp.patch_0094('upsert_quick_product', $o$insert into public.products(org_id,sku,name,currency,price_minor,cost_minor,track_stock)
+select pg_temp.patch_0096('upsert_quick_product', $o$insert into public.products(org_id,sku,name,currency,price_minor,cost_minor,track_stock)
     values(p_org,v_sku,btrim(p_name),upper(p_currency),v_price,v_cost,coalesce(p_track_stock,false))$o$,
   $n$insert into public.products(org_id,sku,name,currency,price_minor,cost_minor,track_stock,stock_undecided)
     values(p_org,v_sku,btrim(p_name),upper(p_currency),v_price,v_cost,coalesce(p_track_stock,false),not coalesce(p_track_stock,false))$n$);
-select pg_temp.patch_0094('post_purchase_invoice', $o$      and p.id in (select product_id from public.invoice_lines where invoice_id=p_invoice)
+select pg_temp.patch_0096('post_purchase_invoice', $o$      and p.id in (select product_id from public.invoice_lines where invoice_id=p_invoice)
     order by p.id for update;
 $o$, $n$      and p.id in (select product_id from public.invoice_lines where invoice_id=p_invoice)
     order by p.id for update;
@@ -48,7 +48,7 @@ $o$, $n$      and p.id in (select product_id from public.invoice_lines where inv
 $n$);
 
 -- 2.
-select pg_temp.patch_0094('post_journal_entry', $o$    return v_old_id;
+select pg_temp.patch_0096('post_journal_entry', $o$    return v_old_id;
   end if;
 $o$, $n$    return v_old_id;
   end if;
@@ -56,13 +56,13 @@ $o$, $n$    return v_old_id;
     raise exception 'the date is in the future' using errcode = '22023';
   end if;
 $n$);
-select pg_temp.patch_0094('set_exchange_rate', $o$  if v_rate <= 0 then raise exception 'invalid exchange rate' using errcode = '22023'; end if;
+select pg_temp.patch_0096('set_exchange_rate', $o$  if v_rate <= 0 then raise exception 'invalid exchange rate' using errcode = '22023'; end if;
 $o$, $n$  if v_rate <= 0 then raise exception 'invalid exchange rate' using errcode = '22023'; end if;
   if p_date > public.shop_today() + 1 then raise exception 'the date is in the future' using errcode = '22023'; end if;
 $n$);
 
-select pg_temp.patch_0094('cancel_date', $o$coalesce(p_not_before, '-infinity'::date)$o$, $n$least(coalesce(p_not_before, '-infinity'::date), public.shop_today() + 1)$n$);
-select pg_temp.patch_0094('reverse_journal_entry', $o$
+select pg_temp.patch_0096('cancel_date', $o$coalesce(p_not_before, '-infinity'::date)$o$, $n$least(coalesce(p_not_before, '-infinity'::date), public.shop_today() + 1)$n$);
+select pg_temp.patch_0096('reverse_journal_entry', $o$
 begin
 $o$, $n$
 begin
@@ -70,29 +70,29 @@ begin
 $n$);
 
 -- 3.
-select pg_temp.patch_0094('close_books', $o$p_through > public.shop_today() then
+select pg_temp.patch_0096('close_books', $o$p_through > public.shop_today() then
     raise exception 'closing date must be today or earlier'$o$, $n$p_through >= public.shop_today() then
     raise exception 'closing date must be before today'$n$);
 
 -- 4.
-select pg_temp.patch_0094('barcode_stock_in', $o$if v_settings.inventory_account_id is null or v_settings.payable_account_id is null then
+select pg_temp.patch_0096('barcode_stock_in', $o$if v_settings.inventory_account_id is null or v_settings.payable_account_id is null then
         raise exception 'inventory or payable account is not configured'$o$, $n$if v_settings.inventory_account_id is null then
         raise exception 'inventory account is not configured'$n$);
-select pg_temp.patch_0094('barcode_stock_in', $o$jsonb_build_object('account_id',v_settings.payable_account_id,$o$, $n$jsonb_build_object('account_id',public.owner_equity_account(p_org),$n$);
+select pg_temp.patch_0096('barcode_stock_in', $o$jsonb_build_object('account_id',v_settings.payable_account_id,$o$, $n$jsonb_build_object('account_id',public.owner_equity_account(p_org),$n$);
 
 -- 5.
-select pg_temp.patch_0094('list_journal_entries_page', $o$  v_total bigint;
+select pg_temp.patch_0096('list_journal_entries_page', $o$  v_total bigint;
 $o$, $n$  v_total bigint;
   v_accounts uuid[];
 $n$);
-select pg_temp.patch_0094('list_journal_entries_page', $o$          select 1 from public.journal_lines sl
+select pg_temp.patch_0096('list_journal_entries_page', $o$          select 1 from public.journal_lines sl
           join public.accounts sa on sa.id=sl.account_id and sa.org_id=sl.org_id
           where sl.entry_id=e.id and sl.org_id=e.org_id
             and (sa.name ilike '%'||btrim(p_search)||'%' or sa.code ilike '%'||btrim(p_search)||'%')
 $o$, $n$          select 1 from public.journal_lines sl
           where sl.entry_id=e.id and sl.account_id=any(v_accounts)
 $n$, 2);
-select pg_temp.patch_0094('list_journal_entries_page', $o$  with filtered as (
+select pg_temp.patch_0096('list_journal_entries_page', $o$  with filtered as (
     select e.id,e.entry_date,e.memo,e.created_at
     from public.journal_entries e
     where e.org_id=p_org
@@ -183,7 +183,7 @@ revoke all on function public.save_product(uuid, uuid, text, text, text, text, t
 grant execute on function public.save_product(uuid, uuid, text, text, text, text, text, text, text, boolean, text, text) to authenticated, service_role;
 
 -- 8.
-select pg_temp.patch_0094('get_operation_result', $o$  return v;
+select pg_temp.patch_0096('get_operation_result', $o$  return v;
 $o$, $n$  if v is null then
     select jsonb_build_object('journal_entry_id', e.id) into v from public.journal_entries e
     where e.org_id = p_org and (e.idempotency_key = p_key or starts_with(e.idempotency_key, p_key || ':')) limit 1;

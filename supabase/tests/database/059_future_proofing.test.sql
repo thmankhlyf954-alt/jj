@@ -1,4 +1,4 @@
--- 0094: items first typed in a sale, wrong phone dates, closing the books, stock without a supplier.
+-- 0096: items first typed in a sale, wrong phone dates, closing the books, stock without a supplier.
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
