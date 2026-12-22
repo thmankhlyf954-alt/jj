@@ -76,6 +76,11 @@ select is(pg_temp.stock(current_setting('t.quick')::uuid) || '/' || pg_temp.stoc
 select is(pg_temp.gl('4') || '/' || pg_temp.gl('5'), '14000/0', 'its cost is stock, not a loss');
 select pg_temp.trade('sales', current_setting('t.quick')::uuid, '1000', 'fp-sale-03');
 select is(pg_temp.stock(current_setting('t.quick')::uuid) || '/' || pg_temp.gl('5'), '9000/700', 'the next sale takes from it at its cost');
+-- Correcting the price of an item typed in a sale does not bring the false loss back.
+select set_config('t.quick2', public.upsert_quick_product('a7400000-0000-0000-0000-000000000001', 'Typed too', 'SYP', '1000', '0', false)->>'id', true);
+select public.save_product('a7400000-0000-0000-0000-000000000001', current_setting('t.quick2')::uuid, 'Typed too', null, null, null, 'SYP', '1100', '0', false, null);
+select pg_temp.trade('purchase', current_setting('t.quick2')::uuid, '1', 'fp-buy-04');
+select is(pg_temp.stock(current_setting('t.quick2')::uuid), 10000::numeric, 'its purchase is stock');
 -- «Not counted» chosen by the owner stays.
 select set_config('t.service', public.save_product('a7400000-0000-0000-0000-000000000001', null, 'Service', null, null, null, 'SYP', '500', '0', false, null)::text, true);
 select pg_temp.trade('purchase', current_setting('t.service')::uuid, '100', 'fp-buy-03');
@@ -85,6 +90,11 @@ select is(pg_temp.stock(current_setting('t.service')::uuid) || '/' || pg_temp.gl
 select lives_ok($$select pg_temp.trade('sales', current_setting('t.quick')::uuid, '1000', 'fp-date-01', public.shop_today() + 1)$$, 'a phone a few hours ahead');
 select throws_ok($$select pg_temp.trade('sales', current_setting('t.quick')::uuid, '1000', 'fp-date-02', public.shop_today() + 2)$$, '22023', null, 'a phone with a wrong date is refused');
 select throws_ok($$select public.set_exchange_rate('a7400000-0000-0000-0000-000000000001', 'USD', 'SYP', '150', public.shop_today() + 30)$$, '22023', null, 'so is a rate of next month');
+
+select throws_ok($$select public.reverse_journal_entry((select journal_entry_id from public.invoices where org_id = 'a7400000-0000-0000-0000-000000000001' limit 1), 'fp-rev-01', null, public.shop_today() + 5)$$, '22023', null, 'and a reversal');
+reset role;
+select is(public.cancel_date(null, public.shop_today() + 90), public.shop_today() + 1, 'an old purchase dated far ahead can still be cancelled');
+select public.test_as('c7400000-0000-0000-0000-000000000001');
 
 -- Stock by barcode without a supplier.
 select set_config('t.ap', pg_temp.gl('6')::text, true);

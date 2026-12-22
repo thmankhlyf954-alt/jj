@@ -5,7 +5,7 @@
 import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, KeyRound, LogOut, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
-import { AUTH_KEY, isSupabaseConfigured, supabase } from "@/lib/supabase";
+import { AUTH_KEY, OPENED_FOR_RECOVERY, isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { localizeErrorText } from "@/lib/rpc-errors";
 import { ShopBoxesCard } from "./ShopBoxes";
 import { withBasePath } from "@/lib/base-path";
@@ -125,12 +125,20 @@ function warmUp() {
 
 // CTX_KEY lives in fast-start.ts with the other device copies (all cleared on sign-out).
 /** Sign out and forget the shop context saved for offline use on this device. */
+const SIGN_OUT_EVENT = "sama-sign-out";
 function signOutClean() {
   clearDeviceCaches();
+  // The sign-in screen shows at once. With an expired token and no connection the library would first
+  // try to renew it for half a minute, so that token is simply dropped.
+  window.dispatchEvent(new Event(SIGN_OUT_EVENT));
+  const kept = storedSession(AUTH_KEY);
+  if (kept && (kept.expires_at ?? 0) * 1000 < Date.now()) { try { localStorage.removeItem(AUTH_KEY); } catch { /* the library removes it */ } }
   // This device, whatever the connection: the plain sign-out keeps the session when the server
   // cannot be reached, and the next person would open this account.
   return supabase.auth.signOut({ scope: "local" });
 }
+/** A «new password» link is open: the shop waits until the password is saved. */
+let recovering = OPENED_FOR_RECOVERY;
 const BRANCH_KEY = "sama-branch:";
 // The journal/accounts, warehouses and company sections of ProWorkspace have no tab any more,
 // so a link inside ProWorkspace to one of them goes nowhere (see onSection below).
@@ -321,9 +329,16 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
 
   useEffect(() => {
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
-      if (event === "PASSWORD_RECOVERY") setPhase("recovery");
-      else if (event === "SIGNED_OUT") { generation.current++; clearDeviceCaches(); setCtx(null); setPhase("login"); }
+      if (event === "PASSWORD_RECOVERY") { recovering = true; generation.current++; setPhase("recovery"); }
+      else if (event === "SIGNED_OUT") signedOut();
     });
+    const signedOut = () => { recovering = false; generation.current++; clearDeviceCaches(); setCtx(null); setPhase("login"); };
+    window.addEventListener(SIGN_OUT_EVENT, signedOut);
+    const leave = () => { sub.subscription.unsubscribe(); window.removeEventListener(SIGN_OUT_EVENT, signedOut); };
+    if (recovering) {
+      void supabase.auth.getSession().then(({ data }) => setPhase(data.session ? "recovery" : "login"));
+      return leave;
+    }
     // With a saved shop for the user signed in on this device the app
     // opens at once and the server check runs behind it; otherwise it waits for the server.
     const open = (userId: string | undefined) => {
@@ -336,9 +351,10 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       const opened = open(kept);
       const { data } = await supabase.auth.getSession();
       if (!data.session) { setCtx(null); setPhase("login"); return; }
+      if (recovering) return;
       void refresh(opened || open(data.session.user.id));
     });
-    return () => sub.subscription.unsubscribe();
+    return leave;
   }, [refresh]);
 
   // Production error log (0062): unexpected errors of a signed-in session, once each.
@@ -549,7 +565,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         {toast}
         {phase === "loading" && <div className="grid min-h-screen place-items-center"><div className="flex flex-col items-center gap-4"><SamaLogo size={56} /><span className="text-[var(--p-muted)]">{tr("جارِ التحميل…", "Loading…")}</span></div></div>}
         {phase === "login" && <Login notify={notify} onIn={() => void refresh()} lang={lang} setLang={setLang} />}
-        {phase === "recovery" && <AuthFrame lang={lang} setLang={setLang}><NewPassword notify={notify} onDone={() => void refresh()} /></AuthFrame>}
+        {phase === "recovery" && <AuthFrame lang={lang} setLang={setLang}><NewPassword notify={notify} onDone={() => { recovering = false; void refresh(); }} /></AuthFrame>}
         {phase === "setup" && <AuthFrame lang={lang} setLang={setLang}><Setup notify={notify} onDone={() => void refresh()} /></AuthFrame>}
         {phase === "chooseOrg" && ctx && (
           <AuthFrame lang={lang} setLang={setLang}>

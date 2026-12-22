@@ -375,7 +375,7 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
         )}
         <div className="tile p-3">
           <label className="flex items-center justify-between gap-3">
-            <span><span className="block font-semibold">{tr("عدّ الكمية في المخزون", "Track stock quantity")}</span><span className="text-xs text-[var(--muted)]">{tr("أوقفه للخدمات أو ما لا يُعدّ.", "Turn off for services or things you don't count.")}</span></span>
+            <span><span className="block font-semibold">{tr("عدّ الكمية في المخزون", "Track stock quantity")}</span><span className="text-xs text-[var(--muted)]">{item && !item.track_stock ? tr("الصنف الذي أُضيف أثناء البيع يبدأ عدّه عند أول شراء له.", "An item added during a sale starts being counted at its first purchase.") : tr("أوقفه للخدمات أو ما لا يُعدّ.", "Turn off for services or things you don't count.")}</span></span>
             <input type="checkbox" className="h-6 w-6 accent-[var(--primary)]" checked={track} disabled={!!item?.track_stock} onChange={(e) => setTrack(e.target.checked)} />
           </label>
           {track && (

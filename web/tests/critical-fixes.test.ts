@@ -428,7 +428,7 @@ test("a key that does not fit in the storage lasts until the app is closed", () 
 
 test("signing out without a connection signs out", async () => {
   const src = readFileSync(new URL("../src/components/shop/ShopApp.tsx", import.meta.url), "utf8");
-  assert.match(src.slice(src.indexOf("function signOutClean"), src.indexOf("function signOutClean") + 500), /signOut\(\{ scope: "local" \}\)/);
+  assert.match(src.slice(src.indexOf("function signOutClean"), src.indexOf("function signOutClean") + 1300), /signOut\(\{ scope: "local" \}\)/);
   if (!library) return;
   const kv = new Map<string, string>([["sb-x-auth-token", JSON.stringify({ access_token: "a.b.c", refresh_token: "r", expires_at: Math.floor(Date.now() / 1000) + 3600, expires_in: 3600, token_type: "bearer", user: { id: "u1" } })]]);
   const sb = library.createClient("https://x.supabase.co", "anon", {

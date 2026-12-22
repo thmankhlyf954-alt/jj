@@ -21,6 +21,9 @@ export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseKey);
 /** Where the library keeps the sign-in (its own default name). */
 export const AUTH_KEY = `sb-${new URL(supabaseUrl || "https://placeholder.supabase.co").hostname.split(".")[0]}-auth-token`;
 
+/** Opened from a «new password» link. Read now: the client takes the link out of the address at once. */
+export const OPENED_FOR_RECOVERY = typeof location !== "undefined" && /[#?&]type=recovery\b/.test(location.hash + location.search);
+
 export const supabase = createClient(
   supabaseUrl || "https://placeholder.supabase.co",
   supabaseKey || "placeholder-key",

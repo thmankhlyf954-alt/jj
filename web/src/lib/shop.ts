@@ -257,10 +257,11 @@ function offlineFailure(e: unknown): boolean {
 /**
  * True when an operation failed only for want of a connection, before anything was recorded (or,
  * for LOST_CONNECTION, when a queued copy takes over the same key): it can be kept on the device.
+ * So can one that arrived with a token still being renewed.
  */
 export function canKeepOffline(e: unknown): boolean {
   const m = e instanceof Error ? e.message : String(e ?? "");
-  return m.includes(LOST_CONNECTION) || m.includes(LOCAL_PENDING) || offlineFailure(e);
+  return m.includes(LOST_CONNECTION) || /jwt expired/i.test(m) || m.includes(LOCAL_PENDING) || offlineFailure(e);
 }
 
 /** The lines and contact a failed recordTrade had already resolved (same fingerprint when queued). */

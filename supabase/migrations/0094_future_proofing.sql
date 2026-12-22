@@ -1,8 +1,8 @@
 -- 0094: mistakes that had not happened yet, but would have.
 --   1. An item first typed during a SALE was created without stock counting, and a later purchase of it
 --      was booked as an expense: no stock, and a false loss. Nobody had decided that; such items are
---      now marked (stock_undecided), and the first purchase starts counting them. An item its owner
---      saved as «not counted» stays so.
+--      now marked (stock_undecided), and the first purchase starts counting them. Editing such an item
+--      (its price, its barcode) is not a decision either; an item created as «not counted» stays so.
 --   2. A date after tomorrow (a phone with a wrong clock) is refused for entries and exchange rates.
 --   3. The books are closed through yesterday at most: closing today refused every sale until midnight.
 --   4. Stock received by barcode without a supplier was booked as a debt to nobody, which could never be
@@ -28,7 +28,8 @@ end $$;
 alter table public.products add column stock_undecided boolean not null default false;
 comment on column public.products.stock_undecided is 'Created by typing a name or scanning a code in a sale: the first purchase starts counting its stock (0094).';
 update public.products p set stock_undecided = true
-  where not p.track_stock and p.sku like 'QK-%' and not exists (select 1 from public.stock_movements m where m.product_id = p.id);
+  where not p.track_stock and not exists (select 1 from public.stock_movements m where m.product_id = p.id)
+    and exists (select 1 from public.invoice_lines l join public.invoices i on i.id = l.invoice_id where l.product_id = p.id and i.kind = 'sales');
 select pg_temp.patch_0094('upsert_barcode_product', $o$insert into public.products(org_id, sku, name, currency, price_minor, cost_minor, track_stock)
     values (p_org, btrim(p_sku), btrim(p_name), upper(p_currency), v_price, v_cost, coalesce(p_track_stock, false))$o$,
   $n$insert into public.products(org_id, sku, name, currency, price_minor, cost_minor, track_stock, stock_undecided)
@@ -57,6 +58,14 @@ $o$, $n$    return v_old_id;
 $n$);
 select pg_temp.patch_0094('set_exchange_rate', $o$  if v_rate <= 0 then raise exception 'invalid exchange rate' using errcode = '22023'; end if;
 $o$, $n$  if v_rate <= 0 then raise exception 'invalid exchange rate' using errcode = '22023'; end if;
+  if p_date > public.shop_today() + 1 then raise exception 'the date is in the future' using errcode = '22023'; end if;
+$n$);
+
+select pg_temp.patch_0094('cancel_date', $o$coalesce(p_not_before, '-infinity'::date)$o$, $n$least(coalesce(p_not_before, '-infinity'::date), public.shop_today() + 1)$n$);
+select pg_temp.patch_0094('reverse_journal_entry', $o$
+begin
+$o$, $n$
+begin
   if p_date > public.shop_today() + 1 then raise exception 'the date is in the future' using errcode = '22023'; end if;
 $n$);
 
@@ -123,7 +132,7 @@ declare r record; f text; org text; n int;
 begin
   for r in select p.oid, p.proname from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in (
     'barcode_stock_in', 'cancel_contact_payment', 'cancel_purchase', 'create_contact', 'post_contact_payment', 'post_journal_entry_safe',
-    'post_purchase_invoice', 'post_sales_invoice_pro', 'post_smart_debt_in', 'post_smart_expense', 'receive_linked_payment', 'record_cash_count',
+    'post_purchase_invoice', 'post_sales_invoice_pro', 'post_smart_debt_in', 'post_smart_expense', 'receive_linked_payment', 'set_exchange_rate', 'record_cash_count',
     'record_inventory_adjustment', 'record_opening_stock', 'record_owner_funded_purchase', 'record_purchase_return', 'record_sales_return',
     'record_shop_trade', 'reverse_journal_entry', 'switch_shop_to_lira', 'transfer_cashbox_balance', 'transfer_inventory_between_branches') loop
     org := case r.proname
