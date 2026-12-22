@@ -2,7 +2,7 @@
 // All money is bigint in minor units; a figure that is not a whole number is refused, never guessed.
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-export type DebtAccount = { currency: string; decimals: number; total: bigint; paid: bigint; left: bigint; opening: bigint; returned: bigint; byRate: boolean };
+export type DebtAccount = { currency: string; decimals: number; total: bigint; paid: bigint; left: bigint; opening: bigint; returned: bigint; refunded: bigint; byRate: boolean };
 export type DebtItem = { name: string; qty: bigint; price: bigint; discountBp: number; taxBp: number; returned: bigint };
 export type DebtInvoice = { number: string; date: string; currency: string; total: bigint; paid: bigint; returned: bigint; items: DebtItem[] };
 export type DebtPayment = { date: string; currency: string; amount: bigint; cancelled: boolean };
@@ -31,7 +31,7 @@ export function parseDebtPage(raw: unknown): DebtPage | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Row;
   const accounts = list(o.accounts).map((a) => {
-    const x = { currency: String(a.currency), decimals: Number(a.decimals), total: big(a.total), paid: big(a.paid), left: big(a.left), opening: big(a.opening), returned: big(a.returned), byRate: a.by_rate === true };
+    const x = { currency: String(a.currency), decimals: Number(a.decimals), total: big(a.total), paid: big(a.paid), left: big(a.left), opening: big(a.opening), returned: big(a.returned), refunded: big(a.refunded ?? "0"), byRate: a.by_rate === true };
     if (x.total !== x.paid + x.left) throw new Error("bad figure");
     return x;
   });

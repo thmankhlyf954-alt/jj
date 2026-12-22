@@ -77,6 +77,7 @@ export function DebtPageView() {
           </dl>
           {a.opening !== 0n && <p className="mt-2 text-[12.5px] text-[var(--p-muted)]">{tr("منها دين سابق بلا تفاصيل أغراض:", "Includes an earlier debt with no item details:")} <b>{money(a.opening, a.currency)}</b></p>}
           {a.returned !== 0n && <p className="mt-1 text-[12.5px] text-[var(--p-muted)]">{tr("خُصم منها ثمن أغراض أرجعتها:", "Less the items you returned:")} <b>{money(a.returned, a.currency)}</b></p>}
+          {a.refunded !== 0n && <p className="mt-1 text-[12.5px] text-[var(--p-muted)]">{tr("أُعيد لك نقداً، ومطروح من المسدد:", "Given back to you in cash, taken off what you settled:")} <b>{money(a.refunded, a.currency)}</b></p>}
           {a.byRate && <p className="mt-1 text-[12.5px] text-[var(--p-muted)]">{tr("هذا الدين يتبع سعر الصرف، فيتغير الباقي مع السعر.", "This debt follows the exchange rate, so what is left changes with it.")}</p>}
         </section>
       ))}

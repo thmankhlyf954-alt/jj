@@ -60,6 +60,7 @@ reset role;
 insert into lines47 select l.* from journal_lines l where org_id = current_setting('t.org')::uuid and not exists (select 1 from lines47 x where x.id = l.id);
 select public.test_as('c4700000-0000-0000-0000-000000000001');
 
+select set_config('t.link', public.contact_debt_link(current_setting('t.org')::uuid, 'd4700000-0000-0000-0000-000000000001')->>'token', true);
 create temp table res47 as select public.switch_shop_to_lira(current_setting('t.org')::uuid, '153') as r;
 select is((select r->>'switched' from res47), 'true', 'the shop is switched');
 select is((select default_currency from organizations where id = current_setting('t.org')::uuid), 'SYP', 'it now sells in lira');
@@ -73,6 +74,7 @@ create temp table boxes47 as select public.get_shop_boxes(current_setting('t.org
 select is((select b->>'cash_minor' from boxes47), '214200', 'the cash is the same money in lira');
 select is((select b->>'stock_minor' from boxes47), '193851', 'the goods keep their cost');
 select is((select b->>'receivable_minor' from boxes47), '91800', 'the customer owes the same debt in lira');
+select is((select (p->'accounts'->0->>'currency') || '/' || (p->'accounts'->0->>'left') || '/' || jsonb_array_length(p->'accounts') from public.debt_page(current_setting('t.link')) p), 'SYP/91800/1', 'and the debt link the customer already holds says the same (0094)');
 select is((select sum(t.amount_minor * t.direction)::bigint from contact_transactions t join contacts c on c.id = t.contact_id where c.org_id = current_setting('t.org')::uuid and c.name = 'Abu Ali' and c.is_active and t.currency = 'SYP'), 91800::bigint, 'on his own name');
 select is((select coalesce(sum(t.amount_minor * t.direction), 0)::bigint from contact_transactions t where t.org_id = current_setting('t.org')::uuid and t.currency = 'USD'), 0::bigint, 'and nothing in dollars');
 select is((select is_active::text || '/' || currency from products where org_id = current_setting('t.org')::uuid and sku = 'A-3'), 'false/SYP', 'an archived item''s goods are converted and it stays archived');

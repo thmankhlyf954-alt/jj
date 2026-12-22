@@ -2,6 +2,8 @@
 //   key       the public key a browser needs to accept alerts (public by design)
 //   register  a phone, with the one-time code the owner's app made; answers with a first test alert
 //   notify    the signed-in user's messages that were not announced yet
+// Publish it with JWT verification off (supabase/config.jsonc): the alerts page has no session, and
+// notify checks the signed-in user itself.
 // The database decides everything; this function only encrypts and sends.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { parseRequest } from "./helpers.ts";
@@ -37,7 +39,8 @@ Deno.serve(async (request) => {
     const send = async (devices: Device[], alert: Alert) => {
       const keys = await keyPair();
       const results = await Promise.all(devices.map(async (d) => {
-        const r = await sendAlert(d, alert, keys, url);
+        let r = await sendAlert(d, alert, keys, url);
+        if (r === "failed") { await new Promise((ok) => setTimeout(ok, 1500)); r = await sendAlert(d, alert, keys, url); }
         if (r === "gone") await admin.rpc("support_alert_drop", { p_endpoint: d.endpoint });
         return r;
       }));
@@ -62,8 +65,12 @@ Deno.serve(async (request) => {
     const job = await admin.rpc("support_push_job", { p_user: who.user.id, p_org: req.orgId });
     if (job.error) throw new Error(job.error.message);
     if (!job.data) return json({ ok: true, sent: 0 });
-    const j = job.data as { thread: string; count: number; text: string; shop: string; devices: Device[] };
+    const j = job.data as { thread: string; count: number; ids: number[]; text: string; shop: string; devices: Device[] };
     const sent = await send(j.devices, { title: `دعم: ${j.shop}`, body: j.count > 1 ? `(${j.count}) ${j.text}` : j.text, tag: `sama-support-${j.thread}` });
+    if (sent === 0 && j.devices.length > 0) {
+      const undo = await admin.rpc("support_push_failed", { p_ids: j.ids });
+      if (undo.error) console.error("support_push_failed", undo.error.message);
+    }
     return json({ ok: true, sent });
   } catch (e) {
     console.error("support-notify failed", e instanceof Error ? e.message : String(e));

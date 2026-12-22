@@ -112,6 +112,19 @@ end $$;
 select is((p->'accounts'->0->>'total') || '/' || (p->'accounts'->0->>'paid') || '/' || (p->'accounts'->0->>'left') || '/' || (p->'accounts'->0->>'returned'), '200000/50000/150000/100000', 'a returned piece leaves the debt') from v;
 select is(p->'invoices'->0->'items'->0->>'returned', '1000', 'and shows on its item') from v;
 
+-- Omar pays all, then returns one piece for cash: what he got back counts neither as debt nor as paid.
+insert into l select 'omar', public.contact_debt_link('a9400000-0000-0000-0000-000000000001','99400000-0000-0000-0000-000000000002')->>'token';
+select public.post_contact_payment('99400000-0000-0000-0000-000000000002','receivable','e9400000-0000-0000-0000-000000000001','f9410000-0000-0000-0000-000000000001','SYP','900000',current_date,'t94-pay-omar');
+do $$
+declare v_inv uuid; v_line bigint;
+begin
+  select i.id, il.id into v_inv, v_line from public.invoices i join public.invoice_lines il on il.invoice_id = i.id
+    where i.contact_id = '99400000-0000-0000-0000-000000000002';
+  perform public.record_sales_return('a9400000-0000-0000-0000-000000000001', v_inv, jsonb_build_array(jsonb_build_object('invoice_line_id', v_line, 'qty_milli', '1000')), '100000', 'f9410000-0000-0000-0000-000000000001', 't94-ret-omar', current_date);
+end $$;
+select is((a->>'total') || '/' || (a->>'paid') || '/' || (a->>'left') || '/' || (a->>'returned') || '/' || (a->>'refunded'), '800000/800000/0/100000/100000', 'a cash refund leaves both the debt and the settled amount')
+from (select public.debt_page((select t from l where k='omar'))->'accounts'->0 as a) q;
+
 -- A dollar-linked debt shows today's value.
 select public.set_exchange_rate('a9400000-0000-0000-0000-000000000001','USD','SYP','100', current_date, 'manual');
 select public.set_contact_debt_link('a9400000-0000-0000-0000-000000000001','99400000-0000-0000-0000-000000000001','USD',null);
@@ -126,6 +139,16 @@ select is(public.contact_debt_link('a9400000-0000-0000-0000-000000000001','99400
 select is(public.debt_page((select t from l where k='new')), null, 'a stopped link does not open');
 select is(public.contact_debt_link('a9400000-0000-0000-0000-000000000001','99400000-0000-0000-0000-000000000001')->>'token', null, 'opening the sheet does not switch it on again');
 
+-- A dollar shop moves to lira: the link already sent follows the debt to the customer's new record.
 reset role;
+insert into organizations(id, name, base_currency) values ('a9400000-0000-0000-0000-000000000009', 'Dollar shop', 'USD');
+insert into organization_currencies(org_id, currency_code, enabled) values ('a9400000-0000-0000-0000-000000000009','USD',true),('a9400000-0000-0000-0000-000000000009','SYP',true) on conflict do nothing;
+insert into contacts(id, org_id, name, kind, currency, created_by, creation_key, request_hash) values
+ ('99400000-0000-0000-0000-000000000009','a9400000-0000-0000-0000-000000000009','Sami','customer','USD','c9400000-0000-0000-0000-000000000001','fixture-sami','\x00');
+insert into contact_debt_links(contact_id, org_id, token, created_by) values ('99400000-0000-0000-0000-000000000009','a9400000-0000-0000-0000-000000000009', repeat('a', 32),'c9400000-0000-0000-0000-000000000001');
+insert into contacts(id, org_id, name, kind, currency, created_by, creation_key, request_hash) values
+ ('99400000-0000-0000-0000-000000000010','a9400000-0000-0000-0000-000000000009','Sami','customer','SYP','c9400000-0000-0000-0000-000000000001','lira:a9400000-0000-0000-0000-000000000009:name:99400000-0000-0000-0000-000000000009','\x00');
+select is((select contact_id from contact_debt_links where token = repeat('a', 32)), '99400000-0000-0000-0000-000000000010'::uuid, 'the link follows the customer into lira');
+
 select * from finish();
 rollback;

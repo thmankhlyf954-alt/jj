@@ -231,7 +231,7 @@ end $$;
 -- The user's messages not announced yet, taken once, with the phones to tell. null: nothing to send.
 create function public.support_push_job(p_user uuid, p_org uuid) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
-declare v_thread uuid; v_text text; v_n int;
+declare v_thread uuid; v_text text; v_n int; v_ids bigint[];
 begin
   select id into v_thread from public.support_threads where org_id = p_org and user_id = p_user;
   if v_thread is null then return null; end if;
@@ -239,13 +239,19 @@ begin
     update public.support_messages set pushed_at = now()
     where thread_id = v_thread and not from_support and pushed_at is null
     returning id, body
-  ) select count(*), (array_agg(body order by id desc))[1] into v_n, v_text from taken;
+  ) select count(*), (array_agg(body order by id desc))[1], array_agg(id) into v_n, v_text, v_ids from taken;
   if v_n = 0 then return null; end if;
-  return jsonb_build_object('thread', v_thread, 'count', v_n, 'text', left(v_text, 300),
+  return jsonb_build_object('thread', v_thread, 'count', v_n, 'ids', to_jsonb(v_ids), 'text', left(v_text, 300),
     'shop', (select name from public.organizations where id = p_org),
     'devices', coalesce((select jsonb_agg(jsonb_build_object('endpoint', d.endpoint, 'p256dh', d.p256dh, 'auth', d.auth))
       from public.support_alert_devices d join public.platform_owners po on po.user_id = d.user_id), '[]'::jsonb));
 end $$;
+
+-- No phone could be reached: the messages go out with the next alert instead of being lost.
+create function public.support_push_failed(p_ids bigint[]) returns void
+language sql security definer set search_path = public, pg_temp as $$
+  update public.support_messages set pushed_at = null where id = any(p_ids) and not from_support
+$$;
 
 -- A phone that no longer accepts alerts (the browser was removed or the permission withdrawn).
 create function public.support_alert_drop(p_endpoint text) returns void
@@ -256,10 +262,10 @@ $$;
 revoke all on function public.support_send(uuid, text, uuid, text), public.support_reply(uuid, text, uuid), public.support_inbox(),
   public.support_thread(uuid, uuid), public.support_unread(uuid), public.support_alert_code(), public.support_alert_state(boolean),
   public.support_push_key_pair(text, text), public.support_alert_register(text, text, text, text),
-  public.support_push_job(uuid, uuid), public.support_alert_drop(text) from public, anon, authenticated;
+  public.support_push_job(uuid, uuid), public.support_push_failed(bigint[]), public.support_alert_drop(text) from public, anon, authenticated;
 grant execute on function public.support_send(uuid, text, uuid, text), public.support_reply(uuid, text, uuid), public.support_inbox(),
   public.support_thread(uuid, uuid), public.support_unread(uuid), public.support_alert_code(), public.support_alert_state(boolean) to authenticated;
 grant execute on function public.support_push_key_pair(text, text), public.support_alert_register(text, text, text, text),
-  public.support_push_job(uuid, uuid), public.support_alert_drop(text) to service_role;
+  public.support_push_job(uuid, uuid), public.support_push_failed(bigint[]), public.support_alert_drop(text) to service_role;
 
 commit;

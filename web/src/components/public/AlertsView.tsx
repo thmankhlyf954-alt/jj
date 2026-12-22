@@ -21,7 +21,7 @@ function bytes(key: string): Uint8Array<ArrayBuffer> {
 }
 const same = (a: ArrayBuffer | null | undefined, b: Uint8Array) => !!a && a.byteLength === b.length && new Uint8Array(a).every((x, i) => x === b[i]);
 
-type State = "loading" | "ready" | "unsupported" | "nocode" | "busy" | "done" | "denied" | "expired" | "failed";
+type State = "loading" | "ready" | "unsupported" | "nocode" | "busy" | "done" | "denied" | "expired" | "failed" | "unsent";
 
 export function AlertsView() {
   const tr = useTr();
@@ -52,7 +52,7 @@ export function AlertsView() {
         return;
       }
       window.history.replaceState(null, "", window.location.pathname);
-      setState("done");
+      setState(Number((r.data as { sent?: number } | null)?.sent ?? 0) > 0 ? "done" : "unsent");
     } catch { setState("failed"); }
   }
 
@@ -65,6 +65,7 @@ export function AlertsView() {
         : state === "nocode" ? <Notice title={tr("رسائل الدعم", "Support messages")} body={tr("الرسائل والردود داخل التطبيق، في قسم «الدعم».", "Messages and answers are in the app, under Support.")}>{back}{web}</Notice>
         : state === "done" ? <Notice title={tr("تم التفعيل ✓", "Turned on ✓")} body={tr("وصلك الآن إشعار تجربة. ستصلك رسائل الدعم على هذا الهاتف حتى والتطبيق مغلق. إن لم يصل الإشعار، فاسمح لإشعارات المتصفح من إعدادات الهاتف.", "A test notification was sent. Support messages will reach this phone even when the app is closed. If none came, allow the browser's notifications in the phone's settings.")}>{back}{web}</Notice>
         : state === "denied" ? <Notice title={tr("الإشعارات ممنوعة", "Notifications are blocked")} body={tr("اضغط على القفل بجانب عنوان الصفحة، ثم الأذونات، واسمح بالإشعارات، ثم أعد المحاولة.", "Tap the lock beside the address, open Permissions, allow notifications, then try again.")}><button type="button" className="btn btn-primary w-full" onClick={() => void enable()}>{tr("إعادة المحاولة", "Try again")}</button></Notice>
+        : state === "unsent" ? <Notice title={tr("لم يصل إشعار التجربة", "The test notification was not sent")} body={tr("ارجع إلى التطبيق واضغط «تفعيل إشعارات الهاتف» مرة أخرى.", "Go back to the app and tap “Turn on phone alerts” again.")}>{back}</Notice>
         : state === "expired" ? <Notice title={tr("انتهت صلاحية الرابط", "The link has expired")} body={tr("ارجع إلى التطبيق واضغط «تفعيل إشعارات الهاتف» من جديد.", "Go back to the app and tap “Turn on phone alerts” again.")}>{back}</Notice>
         : (
           <Notice title={tr("إشعارات الدعم على هذا الهاتف", "Support alerts on this phone")} body={state === "failed" ? tr("لم يكتمل التفعيل. تحقق من الإنترنت ثم أعد المحاولة.", "It did not finish. Check the connection and try again.") : tr("اضغط الزر ثم اختر «سماح». بعدها تصلك رسالة كل مستخدم يكتب للدعم، كإشعارات واتساب.", "Tap the button and choose Allow. Every message users send to support will then reach you.")}>

@@ -22,6 +22,22 @@ create index contact_debt_links_created_by_idx on public.contact_debt_links(crea
 alter table public.contact_debt_links enable row level security; -- no policies: through the functions only
 revoke all on public.contact_debt_links from public, anon, authenticated;
 
+-- Moving a shop to lira (0086) opens a new record for a customer with history and closes the old one
+-- at zero. The link moves along, so the one already sent keeps showing what is really owed.
+create function public.move_debt_link_to_lira_contact() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  update public.contact_debt_links l set contact_id = new.id, updated_at = now()
+  from public.contacts prev
+  where prev.id = l.contact_id and prev.org_id = new.org_id and l.org_id = new.org_id
+    and new.creation_key = 'lira:' || new.org_id::text || ':name:' || prev.id::text
+    and prev.name = new.name and prev.currency <> new.currency;
+  return null;
+end $$;
+revoke all on function public.move_debt_link_to_lira_contact() from public, anon, authenticated;
+create trigger contacts_move_debt_link after insert on public.contacts
+  for each row when (new.creation_key like 'lira:%') execute function public.move_debt_link_to_lira_contact();
+
 -- 'open'  the current link, made on first use (whoever may sell); a stopped link stays stopped
 -- 'renew' a new link; the old one stops working (owner, admin, accountant)
 -- 'stop'  no link (owner, admin, accountant)
@@ -63,7 +79,8 @@ grant execute on function public.contact_debt_link(uuid, uuid, text) to authenti
 
 -- One customer's page. null for a wrong, stopped or replaced link (never says which).
 -- For every currency:  total = paid + left.
---   paid  payments (at the sale and later), less the payments the shop cancelled
+--   paid  payments (at the sale and later), less the payments the shop cancelled and the cash given
+--         back for returned items (a cash refund is on the return, not in the customer's ledger)
 --   left  the ledger's balance; for a dollar-linked debt, its value at today's rate
 create function public.debt_page(p_token text) returns jsonb
 language plpgsql stable security definer set search_path = public, extensions, pg_temp as $$
@@ -90,7 +107,7 @@ begin
 
   select * into s from public.linked_debt_state(v_org, v_contact);
 
-  with sums as (
+  with ledger as (
     select t.currency,
       sum(t.direction::numeric * t.amount_minor) as balance,
       sum(case when t.kind = 'receipt' or t.source_type = 'payment_cancel' then -t.direction::numeric * t.amount_minor else 0 end) as paid,
@@ -99,6 +116,15 @@ begin
     from public.contact_transactions t
     where t.org_id = v_org and t.contact_id = v_contact and t.account_side = 'receivable'
     group by t.currency
+  ), refunds as (
+    select r.currency, sum(r.refund_minor)::numeric as refunded
+    from public.sales_returns r join public.invoices i on i.id = r.invoice_id and i.org_id = r.org_id
+    where r.org_id = v_org and i.contact_id = v_contact
+    group by r.currency
+  ), sums as (
+    select b.currency, b.balance, b.paid - coalesce(f.refunded, 0) as paid, b.opening,
+      b.returned + coalesce(f.refunded, 0) as returned, coalesce(f.refunded, 0) as refunded
+    from ledger b left join refunds f on f.currency = b.currency
   ), shown as (
     select x.*, s.link_currency is not null and s.due is not null and x.currency = s.shop_currency as linked,
       case when s.link_currency is not null and s.due is not null and x.currency = s.shop_currency then s.due::numeric else x.balance end as left_now
@@ -107,7 +133,7 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object(
       'currency', y.currency, 'decimals', cur.decimals,
       'total', (y.paid + y.left_now)::bigint::text, 'paid', y.paid::bigint::text, 'left', y.left_now::bigint::text,
-      'opening', y.opening::bigint::text, 'returned', y.returned::bigint::text,
+      'opening', y.opening::bigint::text, 'returned', y.returned::bigint::text, 'refunded', y.refunded::bigint::text,
       'by_rate', y.linked) order by (y.currency = s.shop_currency) desc, y.currency), '[]'::jsonb)
   into v_accounts
   from shown y join public.currencies cur on cur.code = y.currency

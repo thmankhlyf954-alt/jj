@@ -68,6 +68,8 @@ select ok(not public.support_alert_register((select v from k where n='code'), 'h
 insert into k select 'job', public.support_push_job('c9500000-0000-0000-0000-000000000001', 'a9500000-0000-0000-0000-000000000001')::text;
 select is((select (v::jsonb->>'shop') || '/' || (v::jsonb->>'text') || '/' || jsonb_array_length(v::jsonb->'devices') from k where n='job'), 'Shop A/The app shows an error/1', 'the alert names the shop and the message');
 select is(public.support_push_job('c9500000-0000-0000-0000-000000000001', 'a9500000-0000-0000-0000-000000000001'), null, 'and is prepared once');
+select public.support_push_failed(array(select jsonb_array_elements_text(v::jsonb->'ids')::bigint from k where n='job'));
+select is(public.support_push_job('c9500000-0000-0000-0000-000000000001', 'a9500000-0000-0000-0000-000000000001')->>'text', 'The app shows an error', 'unless no phone could be reached');
 reset role;
 delete from platform_owners where user_id = 'c9500000-0000-0000-0000-000000000009';
 insert into support_messages(thread_id, from_support, body, client_key) select v::uuid, false, 'later', gen_random_uuid() from k where n='t';
