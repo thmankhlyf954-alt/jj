@@ -8,7 +8,7 @@ import { supabase } from "@/lib/supabase";
 import { Money as FxMoney } from "@/components/premium/fx";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
 import { clock, dialCodeFor, normalizePhone, qtyText, whatsappLink } from "@/lib/share";
-import { getLinkedDebt, setDebtLink, type ShopContext } from "@/lib/shop";
+import { endDebtLink, getLinkedDebt, type ShopContext } from "@/lib/shop";
 import type { LinkedDebt } from "@/lib/linked-debt";
 import {
   filterInvoices, invoiceRemaining, invoiceReturned, loadStatement, movementLabel, parseIssueDate, statementText, sumInvoices,
@@ -106,12 +106,12 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
       .finally(() => { if (live) setLinkChecked(true); });
     return () => { live = false; };
   }, [canLink, ctx, contact.id, reload, version]);
-  const toggleLink = async () => {
+  // Debts are in lira. A link made by an earlier version can only be ended.
+  const unlink = async () => {
     setLinkBusy(true);
     try {
-      await setDebtLink(supabase, ctx, contact.id, linked ? null : "USD");
-      notify("ok", linked ? tr("أُلغي ربط الدَّين؛ بقي الرصيد بقيمته بسعر اليوم.", "Unlinked; the balance stays at today's value.")
-        : tr("صار الدَّين يتبع سعر الصرف من اليوم.", "The debt is now linked to the dollar at today's rate."));
+      await endDebtLink(supabase, ctx, contact.id);
+      notify("ok", tr("أُلغي ربط الدَّين؛ بقي الرصيد بقيمته بسعر اليوم.", "Unlinked; the balance stays at today's value."));
       setReload((n) => n + 1);
     } catch (e) { notify("err", e instanceof Error ? e.message : tr("حدث خطأ", "Something went wrong")); }
     setLinkBusy(false);
@@ -211,10 +211,8 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
                 <Money ctx={ctx} value={balance} className="mt-0.5 block text-[15px] font-bold" style={{ color: balanceColor }} />
               </div>
             </div>
-            {canLink && (linked || mayLink) && (
-              <div className="stmt-card mt-3 rounded-xl border px-3 py-2.5 text-sm" style={{ borderColor: linked ? GREEN : LINE, background: SURFACE }}>
-                {linked ? (
-                  <>
+            {canLink && linked && (
+              <div className="stmt-card mt-3 rounded-xl border px-3 py-2.5 text-sm" style={{ borderColor: GREEN, background: SURFACE }}>
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="font-semibold" style={{ color: GREEN }}>{tr("دَين يتبع سعر الصرف", "Dollar-linked debt")}</span>
                       <FxMoney ctx={ctx} minor={linked.linked} currency="USD" className="text-lg font-bold" />
@@ -225,13 +223,9 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
                         <Money ctx={ctx} value={linked.due} className="font-bold" style={{ color: GOLD_TEXT }} />
                       </div>
                     )}
-                  </>
-                ) : (
-                  <p className="text-xs leading-5" style={{ color: MUTED }}>{tr("اجعل دَين هذا الزبون يتبع سعر الصرف حتى لا تخسر إن تغيّر سعر الصرف قبل أن يدفع.", "Link this customer's debt to the dollar so you don't lose if the rate changes before they pay.")}</p>
-                )}
                 {mayLink && (
-                  <button type="button" className="stmt-noprint btn btn-soft mt-2 w-full !min-h-9 text-sm" disabled={linkBusy} onClick={() => void toggleLink()}>
-                    {linkBusy ? "…" : linked ? tr("أوقف تتبّع سعر الصرف", "Unlink from the dollar") : tr("اجعل الدَّين يتبع سعر الصرف", "Link the debt to the dollar")}
+                  <button type="button" className="stmt-noprint btn btn-soft mt-2 w-full !min-h-9 text-sm" disabled={linkBusy} onClick={() => void unlink()}>
+                    {linkBusy ? "…" : tr("أوقف تتبّع سعر الصرف", "Unlink from the dollar")}
                   </button>
                 )}
               </div>

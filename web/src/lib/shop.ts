@@ -1148,13 +1148,8 @@ export async function receiveLinkedPayment(
   return { replayed: reused || r.replayed === true, revaluation: BigInt(r.revaluation_minor ?? "0"), dueLeft: BigInt(r.due_left_minor ?? "0") };
 }
 
-/** Links a customer's debt to the dollar (currency "USD") or unlinks it (null, revalued first). */
-export async function setDebtLink(sb: SupabaseClient, ctx: ShopContext, contactId: string, currency: "USD" | null): Promise<void> {
-  if (currency) {
-    const { error } = await sb.rpc("set_contact_debt_link", { p_org: ctx.orgId, p_contact: contactId, p_currency: currency, p_key: null });
-    if (error) fail("لم يُربط الدَّين بالدولار", error.message);
-    return;
-  }
+/** Ends a dollar link made by an earlier version; the debt stays at today's value in lira. */
+export async function endDebtLink(sb: SupabaseClient, ctx: ShopContext, contactId: string): Promise<void> {
   await keyed(ctx, `unlink:${ctx.orgId}:${contactId}`, { contact: contactId }, "shop-unlink", (key) => sb.rpc("set_contact_debt_link", {
     p_org: ctx.orgId, p_contact: contactId, p_currency: null, p_key: key,
   }), "لم يُلغَ ربط الدَّين");
