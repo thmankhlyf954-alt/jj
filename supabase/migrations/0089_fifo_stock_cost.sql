@@ -6,8 +6,8 @@
 --
 -- How it is kept:
 --   * stock_cost_layers holds what is left of each receipt (quantity and exact value), per
---     organization, item and branch. A trigger on stock_movements is its only writer, so every
---     path that moves stock, present or future, keeps it right.
+--     organization, item and branch. A trigger on stock_movements keeps it, so every path that
+--     moves stock, present or future, keeps it right (a transfer only adds where its goods came from).
 --   * fifo_plan() says which layers the next N units come from; issue_stock_fifo() writes the
 --     outgoing movements from that plan and returns the value for the ledger.
 --   * Each issue is worth a whole number of minor units, so the inventory account keeps equalling
@@ -18,7 +18,7 @@
 --
 --   * Customer returns go to the head of the queue at the cost they left with (as if not sold).
 --   * Returning or cancelling a purchase takes back that purchase's own goods first.
---   * A branch transfer carries its layers to the other branch.
+--   * A branch transfer carries its layers to the other branch, with their age and their purchase.
 begin;
 
 create table public.stock_cost_layers (
@@ -27,21 +27,22 @@ create table public.stock_cost_layers (
   product_id uuid not null,
   branch_id uuid,
   movement_id bigint unique references public.stock_movements(id),  -- null: the opening layer of 0089
-  invoice_id uuid,                                                  -- the purchase it came from, if any
+  -- The purchase it came from, if any; follows the goods between branches. No foreign key: the movement
+  -- has it, and re-checking it here would lock the purchase in the middle of a sale (deadlock with a cancel).
+  invoice_id uuid,
   queue_no smallint not null default 1 check (queue_no in (0, 1)),  -- 0: back from a customer, leaves first
+  age_no bigint not null,                                           -- the movement that first brought the goods in: oldest first
   qty_milli bigint not null check (qty_milli > 0),
   remaining_milli bigint not null check (remaining_milli between 0 and qty_milli),
   remaining_value numeric not null check (remaining_value >= 0),    -- quantity (milli) x cost (minor), exact
   created_at timestamptz not null default now(),
   check (remaining_milli > 0 or remaining_value = 0),
   foreign key (product_id, org_id) references public.products(id, org_id),
-  foreign key (branch_id, org_id) references public.branches(id, org_id),
-  foreign key (invoice_id, org_id) references public.invoices(id, org_id)
+  foreign key (branch_id, org_id) references public.branches(id, org_id)
 );
 create index stock_cost_layers_product_idx on public.stock_cost_layers (product_id, org_id);
 create index stock_cost_layers_branch_idx on public.stock_cost_layers (branch_id, org_id);
-create index stock_cost_layers_invoice_idx on public.stock_cost_layers (invoice_id, org_id);
-create index stock_cost_layers_open_idx on public.stock_cost_layers (org_id, product_id, branch_id, queue_no, id) where remaining_milli > 0;
+create index stock_cost_layers_open_idx on public.stock_cost_layers (org_id, product_id, branch_id, queue_no, age_no, id) where remaining_milli > 0;
 
 alter table public.stock_cost_layers enable row level security;
 revoke all on public.stock_cost_layers from public, anon, authenticated;
@@ -49,42 +50,42 @@ grant select on public.stock_cost_layers to authenticated;
 create policy stock_cost_layers_read on public.stock_cost_layers for select to authenticated
   using (org_id in (select public.member_org_ids(array['owner','admin','accountant','cashier','viewer']::public.member_role[])));
 comment on table public.stock_cost_layers is
-  'FIFO cost layers: what is left of each stock receipt. Written only by the stock_movements trigger.';
+  'FIFO cost layers: what is left of each stock receipt. Kept by the stock_movements trigger.';
 
 -- Which layers the next p_qty units come from. p_first_invoice: that purchase's own goods first.
 -- One or two rows per layer, with whole unit costs; together worth a whole number of minor units
 -- unless they empty the shelf (then exactly what is left).
 create function public.fifo_plan(p_org uuid, p_product uuid, p_branch uuid, p_qty bigint, p_first_invoice uuid)
-returns table(seq int, qty_milli bigint, unit_cost_minor bigint)
+returns table(seq int, qty_milli bigint, unit_cost_minor bigint, from_invoice uuid, from_queue smallint, from_age bigint)
 language plpgsql stable set search_path = pg_catalog, public, extensions, pg_temp as $$
 declare
   l record;
   need bigint := p_qty;
   q bigint[] := '{}'; v numeric[] := '{}';
+  inv uuid[] := '{}'; que smallint[] := '{}'; age bigint[] := '{}';
   n int := 0;
   total numeric := 0;
-  spare numeric := 0;       -- value of the layer that will take the rounding, null when nothing is left
+  shelf numeric;      -- value of everything on the shelf
   has_rest boolean := false;
-  whole numeric;
-  d numeric;
+  d numeric; take numeric;
   unit numeric; rem bigint;
 begin
   if p_qty is null or p_qty <= 0 then raise exception 'invalid stock quantity' using errcode = '22023'; end if;
   for l in
-    select c.remaining_milli, c.remaining_value from public.stock_cost_layers c
+    select c.remaining_milli, c.remaining_value, c.invoice_id, c.queue_no, c.age_no from public.stock_cost_layers c
     where c.org_id = p_org and c.product_id = p_product and c.branch_id is not distinct from p_branch and c.remaining_milli > 0
-    order by (p_first_invoice is not null and c.invoice_id is not distinct from p_first_invoice) desc, c.queue_no, c.id
+    order by (p_first_invoice is not null and c.invoice_id is not distinct from p_first_invoice) desc, c.queue_no, c.age_no, c.id
   loop
     if need = 0 then
-      spare := l.remaining_value; has_rest := true; exit;  -- the layer after the last one emptied
+      has_rest := true; exit;
     end if;
-    n := n + 1;
+    n := n + 1; inv[n] := l.invoice_id; que[n] := l.queue_no; age[n] := l.age_no;
     if l.remaining_milli <= need then
       q[n] := l.remaining_milli; v[n] := l.remaining_value;
       need := need - l.remaining_milli;
     else
       q[n] := need; v[n] := round(l.remaining_value * need / l.remaining_milli);
-      spare := l.remaining_value - v[n]; has_rest := true;
+      has_rest := true;
       need := 0;
     end if;
     total := total + v[n];
@@ -93,18 +94,26 @@ begin
   if need > 0 then raise exception 'insufficient stock' using errcode = '23514'; end if;
 
   if has_rest and mod(total, 1000) <> 0 then
-    -- Half away from zero like the rest of the books; the other way when the goods left behind (or
-    -- the last slice) are worth less than the rounding itself.
-    foreach whole in array array[round(total / 1000), floor(total / 1000), ceil(total / 1000)] loop
-      d := whole * 1000 - total;
-      if v[n] + d >= 0 and d <= spare then v[n] := v[n] + d; exit; end if;
-    end loop;
+    -- Half away from zero like the rest of the books; down when the shelf is not worth that much.
+    select sum(c.remaining_value) into shelf from public.stock_cost_layers c
+      where c.org_id = p_org and c.product_id = p_product and c.branch_id is not distinct from p_branch and c.remaining_milli > 0;
+    d := round(total / 1000) * 1000 - total;
+    if total + d > shelf then d := floor(total / 1000) * 1000 - total; end if;
+    if d > 0 then
+      v[n] := v[n] + d;
+    else
+      for i in reverse n..1 loop  -- never below zero: what the last slice cannot give, the one before gives
+        take := least(-d, v[i]); v[i] := v[i] - take; d := d + take;
+        exit when d = 0;
+      end loop;
+    end if;
   end if;
 
   for i in 1..n loop
     unit := floor(v[i] / q[i]);
     rem := (v[i] - unit * q[i])::bigint;
     if unit >= 9223372036854775807 then raise exception 'stock unit cost is out of range' using errcode = '22003'; end if;
+    from_invoice := inv[i]; from_queue := que[i]; from_age := age[i];
     if q[i] - rem > 0 then
       seq := i * 2 - 1; qty_milli := q[i] - rem; unit_cost_minor := unit::bigint; return next;
     end if;
@@ -139,7 +148,7 @@ begin
   return v_value;
 end $$;
 
--- The only writer of stock_cost_layers.
+-- Keeps stock_cost_layers equal to the movements.
 create function public.stock_movement_layers() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, extensions, pg_temp as $$
 declare
@@ -148,11 +157,25 @@ declare
   worth numeric := -new.qty_milli::numeric * new.unit_cost_minor;
   first_invoice uuid := new.invoice_id;
   take numeric;
+  residue numeric := 0;
 begin
   if new.qty_milli > 0 then
-    insert into public.stock_cost_layers(org_id, product_id, branch_id, movement_id, invoice_id, queue_no, qty_milli, remaining_milli, remaining_value, created_at)
-      values (new.org_id, new.product_id, new.branch_id, new.id, new.invoice_id, case when new.sales_return_id is null then 1 else 0 end,
-              new.qty_milli, new.qty_milli, new.qty_milli::numeric * new.unit_cost_minor, new.created_at);
+    -- Sales before 0034 rounded the unit cost, so an empty shelf of that time may still be worth a
+    -- fraction (or less than nothing). The next receipt takes it in, as the moving average did.
+    if not exists (select 1 from public.stock_cost_layers c where c.org_id = new.org_id and c.product_id = new.product_id
+                   and c.branch_id is not distinct from new.branch_id and c.remaining_milli > 0) then
+      for i in 1..2 loop  -- once to look, once more under the item's lock when there is something to take
+        select coalesce(sum(m.qty_milli::numeric * m.unit_cost_minor), 0) into residue from public.stock_movements m
+          where m.org_id = new.org_id and m.product_id = new.product_id and m.branch_id is not distinct from new.branch_id and m.id < new.id;
+        exit when residue = 0 or i = 2;
+        perform 1 from public.products where id = new.product_id and org_id = new.org_id for update;
+      end loop;
+      if residue <> 0 and exists (select 1 from public.stock_cost_layers c where c.org_id = new.org_id and c.product_id = new.product_id
+                   and c.branch_id is not distinct from new.branch_id and c.remaining_milli > 0) then residue := 0; end if;
+    end if;
+    insert into public.stock_cost_layers(org_id, product_id, branch_id, movement_id, invoice_id, queue_no, age_no, qty_milli, remaining_milli, remaining_value, created_at)
+      values (new.org_id, new.product_id, new.branch_id, new.id, new.invoice_id, case when new.sales_return_id is null then 1 else 0 end, new.id,
+              new.qty_milli, new.qty_milli, greatest(new.qty_milli::numeric * new.unit_cost_minor + residue, 0), new.created_at);
     return null;
   end if;
 
@@ -164,7 +187,7 @@ begin
   for l in
     select c.id, c.remaining_milli, c.remaining_value from public.stock_cost_layers c
     where c.org_id = new.org_id and c.product_id = new.product_id and c.branch_id is not distinct from new.branch_id and c.remaining_milli > 0
-    order by (first_invoice is not null and c.invoice_id is not distinct from first_invoice) desc, c.queue_no, c.id
+    order by (first_invoice is not null and c.invoice_id is not distinct from first_invoice) desc, c.queue_no, c.age_no, c.id
     for update
   loop
     if need = 0 then
@@ -197,12 +220,12 @@ lock table public.stock_movements in share row exclusive mode;
 do $$
 begin
   if exists (select 1 from public.stock_movements group by org_id, product_id, branch_id
-             having sum(qty_milli) < 0 or sum(qty_milli::numeric * unit_cost_minor) < 0) then
+             having sum(qty_milli) < 0 or (sum(qty_milli) > 0 and sum(qty_milli::numeric * unit_cost_minor) < 0)) then
     raise exception 'negative stock or carrying value exists; review it before switching to FIFO';
   end if;
 end $$;
-insert into public.stock_cost_layers(org_id, product_id, branch_id, qty_milli, remaining_milli, remaining_value)
-  select org_id, product_id, branch_id, sum(qty_milli), sum(qty_milli), sum(qty_milli::numeric * unit_cost_minor)
+insert into public.stock_cost_layers(org_id, product_id, branch_id, age_no, qty_milli, remaining_milli, remaining_value)
+  select org_id, product_id, branch_id, max(id), sum(qty_milli), sum(qty_milli), sum(qty_milli::numeric * unit_cost_minor)
   from public.stock_movements group by org_id, product_id, branch_id having sum(qty_milli) > 0
   order by org_id, product_id, branch_id;
 create trigger stock_movements_layers after insert on public.stock_movements
@@ -944,6 +967,8 @@ declare
   v_unit_cost bigint;
   v_value numeric;
   v_plan jsonb;
+  v_piece record;
+  v_move bigint;
   v_transfer_id uuid;
   v_result jsonb;
 begin
@@ -1051,13 +1076,13 @@ begin
     and sm.product_id=p_product
     and sm.branch_id=p_destination_branch;
 
-  if v_destination_onhand < 0 or v_destination_value < 0
-     or (v_destination_onhand = 0 and v_destination_value <> 0) then
+  -- An empty shelf may carry a fraction left by sales before 0034; the arriving goods take it in.
+  if v_destination_onhand < 0 or (v_destination_onhand > 0 and v_destination_value < 0) then
     raise exception 'destination branch has a negative or inconsistent inventory balance' using errcode = '23514';
   end if;
 
   -- The oldest goods of the source branch move, each at what it cost (0089).
-  select jsonb_agg(jsonb_build_object('q', f.qty_milli, 'c', f.unit_cost_minor) order by f.seq),
+  select jsonb_agg(to_jsonb(f) order by f.seq),
          round(sum(f.qty_milli::numeric * f.unit_cost_minor) / 1000)
     into v_plan, v_value
   from public.fifo_plan(p_org, p_product, p_source_branch, v_qty, null) f;
@@ -1081,12 +1106,18 @@ begin
     p_date,btrim(p_reason),btrim(p_key),encode(v_request_hash,'hex'),auth.uid()
   );
 
-  -- The same cost layers leave one branch and arrive, in the same order, at the other.
-  insert into public.stock_movements(org_id,product_id,branch_id,qty_milli,unit_cost_minor,created_by,transfer_id)
-    select p_org, p_product, m.branch, m.sign * (e->>'q')::bigint, (e->>'c')::bigint, auth.uid(), v_transfer_id
-    from (values (p_source_branch, -1), (p_destination_branch, 1)) as m(branch, sign),
-         jsonb_array_elements(v_plan) with ordinality as x(e, n)
-    order by m.sign, x.n;
+  -- The same cost layers leave one branch and arrive at the other, with their age and their purchase.
+  for v_piece in
+    select * from jsonb_to_recordset(v_plan) as x(seq int, qty_milli bigint, unit_cost_minor bigint, from_invoice uuid, from_queue smallint, from_age bigint) order by seq
+  loop
+    insert into public.stock_movements(org_id,product_id,branch_id,qty_milli,unit_cost_minor,created_by,transfer_id)
+      values (p_org,p_product,p_source_branch,-v_piece.qty_milli,v_piece.unit_cost_minor,auth.uid(),v_transfer_id);
+    insert into public.stock_movements(org_id,product_id,branch_id,qty_milli,unit_cost_minor,created_by,transfer_id)
+      values (p_org,p_product,p_destination_branch,v_piece.qty_milli,v_piece.unit_cost_minor,auth.uid(),v_transfer_id)
+      returning id into v_move;
+    update public.stock_cost_layers set invoice_id = v_piece.from_invoice, queue_no = v_piece.from_queue, age_no = v_piece.from_age
+      where movement_id = v_move;
+  end loop;
 
   insert into public.audit_logs(org_id,actor,action,entity,entity_id,data)
   values (
