@@ -147,6 +147,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
 
   const Chevron = lang === "ar" ? ChevronLeft : ChevronRight;
   const visibleSections = SECTIONS.filter((s) => !s.full || fullAccess);
+  const more = visibleSections.filter((s) => !shortcuts.some((a) => a.id === s.tab)).slice(0, 6);
   const profitToday = today?.profit ?? null;
   const { fx } = useFx(ctx.orgId);
   let fxLine = "";
@@ -155,9 +156,9 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
   }
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-2 lg:space-y-3.5">
       {/* The shop's name on top, compact: name, exchange rate, and today's sales and net profit in one line. */}
-      <section className="p-welcome p-rise !rounded-2xl !px-3 !py-2.5" aria-label={ctx.orgName}>
+      <section className="p-welcome p-rise !rounded-2xl !px-2.5 !py-2" aria-label={ctx.orgName}>
         <div className="relative z-[1]">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -195,15 +196,15 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
       {boxes}
 
       {/* Smart shortcuts: ranked by this user's own habits */}
-      <section className="p-card p-rise p-3.5" aria-label={tr("اختصاراتك الذكية", "Your smart shortcuts")}>
-        <div className="mb-3 flex items-center justify-between gap-2">
+      <section className="p-card p-rise p-2 lg:p-3.5" aria-label={tr("اختصاراتك الذكية", "Your smart shortcuts")}>
+        <div className="mb-1.5 flex items-center justify-between gap-2 px-1 lg:mb-3">
           <div className="p-card-title"><Icon3D name="crown" size={24} />{tr("اختصاراتك الذكية", "Your smart shortcuts")}</div>
           <span className="text-[12px] text-[var(--p-muted)]">{learned ? tr("مرتّبة حسب استخدامك", "Ranked by your use") : tr("تتعلّم من استخدامك", "Learns from your use")}</span>
         </div>
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:gap-2.5">
           {shortcuts.map((a, i) => (
             <button key={a.id} type="button" onClick={a.run}
-              className={`p-tile !min-h-[76px] !flex-row !justify-start !gap-2.5 !px-2.5 !py-2 text-start ${i === 0 ? "!border-[var(--p-royal)] ring-1 ring-[var(--p-royal)]" : ""}`}>
+              className={`p-tile !min-h-[64px] !flex-row !justify-start !gap-2 !px-2 !py-1.5 text-start ${i === 0 ? "!border-[var(--p-royal)] ring-1 ring-[var(--p-royal)]" : ""}`}>
               <Icon3D name={a.icon} tile={a.tile} size={44} />
               <span className="min-w-0">
                 <span className="block text-[14.5px] font-bold leading-snug">{tr(a.ar, a.en)}</span>
@@ -216,11 +217,13 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
 
 
 
+      {/* Always full rows: four fit one row, otherwise three to a row and a shorter last row stretches. */}
       <section className="lg:hidden">
-        <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
-          {visibleSections.filter((s) => !shortcuts.some((a) => a.id === s.tab)).slice(0, 6).map((s, i) => (
-            <button key={s.tab} type="button" className={`p-tile p-rise p-rise-${(i % 4) + 1}`} onClick={() => go(s.tab)}>
-              <Icon3D name={s.icon} size={46} />
+        <div className={`grid gap-1.5 ${more.length === 4 ? "grid-cols-4" : "grid-cols-6"}`}>
+          {more.map((s, i) => (
+            <button key={s.tab} type="button" onClick={() => go(s.tab)}
+              className={`p-tile p-rise p-rise-${(i % 4) + 1} !text-[13px] leading-tight ${more.length === 4 ? "" : i < more.length - (more.length % 3) ? "col-span-2" : more.length % 3 === 2 ? "col-span-3" : "col-span-6"}`}>
+              <Icon3D name={s.icon} size={42} />
               <span>{tr(s.ar, s.en)}</span>
             </button>
           ))}

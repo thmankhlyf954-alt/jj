@@ -95,7 +95,7 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
   const place = (i: number, n: number) => (n % 3 === 2 && i === n - 2 ? "col-start-2 lg:col-start-auto" : n % 3 === 1 && i === n - 1 ? "col-start-3 lg:col-start-auto" : "");
 
   return (
-    <section className="min-w-0 space-y-2" aria-labelledby="boxes-title" data-testid="shop-boxes">
+    <section className="min-w-0 space-y-1 lg:space-y-2" aria-labelledby="boxes-title" data-testid="shop-boxes">
       <div className="flex min-w-0 items-center justify-between gap-2 px-1">
         <h2 id="boxes-title" className="truncate text-[15px] font-extrabold">{tr("صناديق المحل", "Shop boxes")}</h2>
         <div className="flex shrink-0 items-center gap-2">
