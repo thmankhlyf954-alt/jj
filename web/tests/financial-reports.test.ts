@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { balanceSheet, parseLedger, periodRange, profitAndLoss, trialBalance } from "../src/lib/financial-reports.ts";
+import {
+  balanceSheet, memoText, parseAccountStatement, parseCashFlow, parseLedger, parseUsd, periodRange, previousRange, profitAndLoss, profitUsd, reportText, trialBalance,
+} from "../src/lib/financial-reports.ts";
 
 // A small shop's ledger in USD minor units (and one SYP row that must be ignored).
 const raw = { accounts: [
@@ -47,7 +49,7 @@ test("trial balance: each account on its own side, totals equal, other currencie
   const tb = trialBalance(parseLedger(raw), "USD");
   assert.equal(tb.debitTotal, tb.creditTotal);
   assert.equal(tb.balanced, true);
-  assert.deepEqual(tb.rows.find((r) => r.code === "2100"), { code: "2100", name: "الذمم الدائنة", type: "liability", debit: 0n, credit: 25000n });
+  assert.deepEqual(tb.rows.find((r) => r.code === "2100"), { id: "", code: "2100", name: "الذمم الدائنة", type: "liability", debit: 0n, credit: 25000n });
   assert.equal(trialBalance(parseLedger(raw), "SYP").debitTotal, 999999n);
 });
 
@@ -76,4 +78,70 @@ test("periods", () => {
   assert.deepEqual(periodRange("month", "2026-12-08"), { from: "2026-12-01", to: "2026-12-08" });
   assert.deepEqual(periodRange("year", "2026-12-08"), { from: "2026-01-01", to: "2026-12-08" });
   assert.deepEqual(periodRange("custom", "2026-12-08", { from: "2026-03-01", to: "2026-03-31" }), { from: "2026-03-01", to: "2026-03-31" });
+});
+
+test("the period before: same days of last month or year, month ends included", () => {
+  assert.deepEqual(previousRange("today", { from: "2026-03-01", to: "2026-03-01" }), { from: "2026-02-28", to: "2026-02-28" });
+  assert.deepEqual(previousRange("month", { from: "2026-03-01", to: "2026-03-31" }), { from: "2026-02-01", to: "2026-02-28" });
+  assert.deepEqual(previousRange("month", { from: "2026-01-01", to: "2026-01-15" }), { from: "2025-12-01", to: "2025-12-15" });
+  assert.deepEqual(previousRange("year", { from: "2028-01-01", to: "2028-02-29" }), { from: "2027-01-01", to: "2027-02-28" });
+  assert.deepEqual(previousRange("custom", { from: "2026-03-10", to: "2026-03-14" }), { from: "2026-03-05", to: "2026-03-09" });
+});
+
+test("dollars at each day's rate: totals are the sums of the lines; a missing rate hides them all", () => {
+  const pl = profitAndLoss(parseLedger(raw), "USD");
+  const reply = { unrated: 0, accounts: [{ code: "4000", usd_minor: "680" }, { code: "5000", usd_minor: "350" }, { code: "6000", usd_minor: "70" }] };
+  const usd = profitUsd(pl, parseUsd(reply))!;
+  assert.deepEqual([usd.revenueTotal, usd.grossProfit, usd.net], [680n, 330n, 260n]);
+  assert.equal(parseUsd({ ...reply, unrated: 2 }), null);
+  assert.equal(parseUsd({ unrated: 0, accounts: [] }), null);
+  assert.equal(parseUsd(null), null);
+  assert.equal(profitUsd(pl, null), null);
+});
+
+test("cash flow: in and out by source, largest first, and it must add up", () => {
+  const g = (kind: string, i: string, o: string) => ({ kind, operations: 1, in_minor: i, out_minor: o, in_usd_minor: null, out_usd_minor: "5" });
+  const flow = { opening_minor: "100", closing_minor: "160", unrated: 0, groups: [g("collections", "20", "0"), g("sales", "90", "0"), g("purchases", "10", "50"), g("new-kind", "0", "10")] };
+  const c = parseCashFlow(flow);
+  assert.deepEqual(c.moneyIn.map((x) => x.kind), ["sales", "collections", "purchases"]);
+  assert.deepEqual(c.moneyOut.map((x) => [x.kind, x.amount, x.usd]), [["purchases", 50n, 5n], ["other", 10n, 5n]]);
+  assert.equal(c.balanced, true);
+  assert.equal(parseCashFlow({ ...flow, closing_minor: "161" }).difference, -1n);
+  assert.throws(() => parseCashFlow(null));
+  assert.throws(() => parseCashFlow({ groups: [] }));
+});
+
+test("account statement: what is owed reads positive for a supplier account", () => {
+  const line = { id: "7", date: "2026-05-01", at: "2026-05-01T10:00:00Z", memo: "x", debit_minor: "0", credit_minor: "30", balance_minor: "-80" };
+  const s = parseAccountStatement({ code: "2100", name: "الموردون", type: "liability", opening_minor: "-50", closing_minor: "-80", debit_minor: "0", credit_minor: "30", total: 1, lines: [line] });
+  assert.deepEqual([s.opening, s.closing, s.lines[0].balance, s.lines[0].credit], [50n, 80n, 80n, 30n]);
+  assert.throws(() => parseAccountStatement({}));
+});
+
+test("the server's memos are read in Arabic; typed ones stay", () => {
+  assert.equal(memoText("Sales return R2026-000001 of S2026-000007", "ar"), "مرتجع بيع R2026-000001 من S2026-000007");
+  assert.equal(memoText("Inventory adjustment: تالف", "ar"), "تسوية مخزون: تالف");
+  assert.equal(memoText("إيجار المحل", "ar"), "إيجار المحل");
+  assert.equal(memoText("Opening stock", "en"), "Opening stock");
+});
+
+test("a report as text", () => {
+  assert.equal(reportText("T", "P", [["a", 1n], null, ["b", -2n]], (v) => `${v}!`), "T\nP\n\na: 1!\n------------------------\nb: -2!");
+});
+
+test("an operation without a rate: no saved dollar value is mixed with today's", () => {
+  const c = parseCashFlow({ opening_minor: "0", closing_minor: "5", unrated: 1, groups: [{ kind: "sales", operations: 1, in_minor: "5", out_minor: "0", in_usd_minor: "9", out_usd_minor: "0" }] });
+  assert.equal(c.rated, false);
+  assert.equal(c.moneyIn[0].usd, null);
+});
+
+test("an account that is zero in pounds but not in dollars stays, so the dollar lines add up", () => {
+  const usd = parseUsd({ unrated: 0, accounts: [{ code: "4000", usd_minor: "200" }, { code: "6000", usd_minor: "5" }] });
+  const accs = parseLedger({ accounts: [
+    { code: "4000", name: "s", type: "revenue", currency: "SYP", debit: "40000", credit: "40000" },
+    { code: "6000", name: "e", type: "expense", currency: "SYP", debit: "1000", credit: "0" }] });
+  assert.equal(profitAndLoss(accs, "SYP").revenue.length, 0);
+  const pl = profitAndLoss(accs, "SYP", usd);
+  assert.equal(pl.revenue.length, 1);
+  assert.equal(profitUsd(pl, usd)!.net, 195n);
 });

@@ -229,13 +229,15 @@ export function Money({ ctx, minor, currency, sign, className = "", subClassName
   const mark = neg ? "−" : sign && abs !== 0n ? (sign === "+" ? "+" : "−") : "";
   const saved = equiv ? { ...equiv, minor: equiv.minor < 0n ? -equiv.minor : equiv.minor } : null;
   const o = saved ?? otherOf(ctx, dual, abs, cur);
+  // A saved equivalent has its own sign: over days with different rates a profit in pounds can be a loss in dollars.
+  const oMark = equiv && equiv.minor < 0n ? "−" : equiv && neg ? "" : mark;
   return (
     <span className={`whitespace-nowrap ${className}`}>
       <span className="num" dir="ltr">{mark}{formatMinor(abs, decimals)}</span>
       {code && <span className="cur-code ms-1.5 text-[0.72em] font-bold opacity-90">{cur}</span>}
       {o && (
         <span className={`${inline ? "ms-2 inline" : "block"} text-xs font-medium text-[var(--p-muted)] ${subClassName}`}>
-          <span className="num" dir="ltr">{mark ? "≈ " + mark : "≈ "}{formatMinor(o.minor, o.decimals)} {symbolOf(o.currency)}</span>
+          <span className="num" dir="ltr">{"≈ " + oMark}{formatMinor(o.minor, o.decimals)} {symbolOf(o.currency)}</span>
         </span>
       )}
     </span>

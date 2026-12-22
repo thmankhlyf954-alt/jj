@@ -102,3 +102,58 @@ test("a purchase receipt offers a return to the supplier, which calls the purcha
   await expect(page.getByText("اختر الكمية التي ترجعها للمورد")).toBeVisible();
   expect(calls.some((c) => c.fn === "purchase_return_context")).toBe(false); // routed above, not in the generic mock
 });
+
+test("cash flow by source, dollars at each day's rate, the period before, and an account's lines", async ({ page }) => {
+  const calls = await mockBackend(page);
+  const rpc = (fn: string, json: unknown) => page.route(`https://mock.supabase.co/rest/v1/rpc/${fn}`, (r) => {
+    calls.push({ fn, args: JSON.parse(r.request().postData() || "{}") });
+    return r.fulfill({ json });
+  });
+  await rpc("get_financial_summary", { ...LEDGER, accounts: LEDGER.accounts.map((a) => ({ ...a, account_id: `acc-${a.code}` })) });
+  await rpc("get_profit_loss_usd", { unrated: 0, accounts: [{ code: "4000", usd_minor: "990" }, { code: "5000", usd_minor: "400" }, { code: "6000", usd_minor: "90" }] });
+  await rpc("get_cash_flow", { currency: "SYP", opening_minor: "20000", closing_minor: "106000", unrated: 0, groups: [
+    { kind: "sales", operations: 3, in_minor: "100000", out_minor: "0", in_usd_minor: "900", out_usd_minor: "0" },
+    { kind: "expenses", operations: 1, in_minor: "0", out_minor: "14000", in_usd_minor: "0", out_usd_minor: "90" }] });
+  await rpc("get_account_statement", { code: "6000", name: "المصروفات", type: "expense", currency: "SYP", opening_minor: "0", closing_minor: "7000", debit_minor: "7000", credit_minor: "0", total: 1,
+    lines: [{ id: "1", entry_id: "e", date: "2026-05-13", at: "2026-05-13T10:00:00Z", memo: "إيجار المحل", debit_minor: "7000", credit_minor: "0", balance_minor: "7000" }] });
+  await openReports(page);
+
+  const pl = page.getByTestId("report-pl");
+  await expect(pl.getByText("≈ 5.00").last()).toBeVisible(); // 9.90 - 4.00 - 0.90
+  await expect(page.getByTestId("pl-usd-note")).toContainText("بسعر يوم كل عملية");
+  await expect(page.getByTestId("report-compare")).toBeVisible();
+
+  await pl.getByRole("button", { name: /المصروفات/ }).click();
+  const st = page.getByTestId("account-statement");
+  await expect(st.getByText("إيجار المحل")).toBeVisible();
+  expect(calls.find((c) => c.fn === "get_account_statement")?.args.p_account).toBe("acc-6000");
+  await page.keyboard.press("Escape");
+  await expect(st).toBeHidden();
+
+  await page.getByRole("tab", { name: "حركة الصندوق" }).click();
+  const cash = page.getByTestId("report-cash");
+  await expect(cash.getByText("مبيعات مقبوضة")).toBeVisible();
+  await expect(cash.getByText("1,060.00").last()).toBeVisible();
+  await expect(cash.getByText("≈ −0.90")).toHaveCount(2); // the expense and the total out
+  await expect(cash.locator("[data-balanced=yes]")).toBeVisible();
+  const w = await page.evaluate(() => ({ s: document.documentElement.scrollWidth, c: document.documentElement.clientWidth }));
+  expect(w.s).toBeLessThanOrEqual(w.c);
+});
+
+test("a cash flow that could not be read says so instead of showing zeros", async ({ page }) => {
+  await mockBackend(page);
+  await ledger(page);
+  await openReports(page);
+  await page.getByRole("tab", { name: "حركة الصندوق" }).click();
+  await expect(page.getByText("تعذر تحميل حركة الصندوق الآن")).toBeVisible();
+  await expect(page.getByTestId("report-cash")).toHaveCount(0);
+});
+
+test("a profit in pounds that is a loss in dollars shows its minus sign", async ({ page }) => {
+  await mockBackend(page);
+  await ledger(page);
+  await page.route("https://mock.supabase.co/rest/v1/rpc/get_profit_loss_usd", (r) => r.fulfill({ json: {
+    unrated: 0, accounts: [{ code: "4000", usd_minor: "500" }, { code: "5000", usd_minor: "400" }, { code: "6000", usd_minor: "425" }] } }));
+  await openReports(page);
+  await expect(page.getByTestId("report-pl").getByText("≈ −3.25").last()).toBeVisible();
+});
