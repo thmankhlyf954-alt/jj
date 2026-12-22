@@ -288,6 +288,89 @@ test("a second count with the same difference is a new count", async () => {
   assert.equal(new Set(calls.filter((c) => c.key).map((c) => c.key)).size, 2);
 });
 
+test("a queued sale refused for its date can be recorded today under the same key", async () => {
+  const { refusedForItsDate, retryDated } = await import("../src/lib/outbox.ts");
+  queueOfflineTrade(ctx, "sales", [line], 300n, null);
+  data.set(box, JSON.stringify(readOutbox(box).map((s) => ({ ...s, date: "2026-12-01" }))));
+  for (const message of ["books are closed through 2026-12-31", "the date is in the future"]) {
+    let closed = true;
+    const { sb, calls } = client(() => (closed ? json({ code: "55000", message }, 400) : json({ invoice_id: "i", number: "S1" })));
+    await syncOutbox(signedIn(sb, "u1"), ctx);
+    const [refused] = readOutbox(box);
+    assert.equal(refusedForItsDate(refused), true, refused.error);
+    data.set(box, JSON.stringify(retryDated(readOutbox(box), refused.key, "2027-01-01")));
+    assert.deepEqual(readOutbox(box).map((s) => [s.key, s.date, s.status]), [[refused.key, "2027-01-01", "pending"]]);
+    if (message.startsWith("books")) continue;
+    closed = false;
+    await syncOutbox(signedIn(sb, "u1"), ctx);
+    assert.equal(readOutbox(box).length, 0);
+    assert.equal(calls.at(-1)?.body.p_issue_date, "2027-01-01");
+  }
+});
+
+test("an expired sign-in does not lock the shop without a connection", async () => {
+  const { sessionWithoutNetwork } = await import("../src/lib/fast-start.ts");
+  const keep = (expires: number) => data.set("sb-x-auth-token", JSON.stringify({ user: { id: "u1" }, refresh_token: "r", expires_at: Math.floor(Date.now() / 1000) + expires }));
+  const none = { data: { session: null }, error: null };
+  const user = (r: { data: { session: unknown } }) => (r.data.session as { user: { id: string } } | null)?.user.id ?? null;
+  keep(-3600);
+  assert.equal(user(await sessionWithoutNetwork(async () => none, "sb-x-auth-token")()), "u1", "the renewal failed, the sign-in is kept");
+  assert.equal(user(await sessionWithoutNetwork(() => new Promise(() => {}), "sb-x-auth-token", 20)()), "u1", "a dead connection is not waited for");
+  assert.equal(user(await sessionWithoutNetwork(async () => { data.delete("sb-x-auth-token"); return none; }, "sb-x-auth-token")()), null, "a refused sign-in is a sign-out");
+  keep(3600);
+  assert.equal(user(await sessionWithoutNetwork(async () => ({ data: { session: { user: { id: "fresh" } } }, error: null }), "sb-x-auth-token")()), "fresh");
+});
+
+test("a kilo and a quarter is never 1,250 kilos", async () => {
+  const { parseQty, parseMinor } = await import("../src/lib/money.ts");
+  assert.equal(parseQty("1.25"), 1250n);
+  assert.equal(parseQty("١٫٢٥"), 1250n);
+  for (const t of ["1,250", "0,500", "1,5", "2."]) assert.throws(() => parseQty(t), t);
+  assert.throws(() => parseMinor("0,500", 2));
+  assert.equal(parseMinor("1,250", 2), 125000n);
+});
+
+test("a new item whose reply was lost is saved again under the same key", async () => {
+  const { saveProduct } = await import("../src/lib/shop.ts");
+  let lost = true;
+  const { sb, calls } = client(() => (lost ? new Response("", { status: 502 }) : json("item-1")));
+  const p = { id: null, name: "Tea", sku: "", category: "", unit: "unit", priceMinor: 5n, costMinor: 1n, trackStock: true, minQtyMilli: null } as never;
+  await assert.rejects(saveProduct(sb, ctx, p), /انقطع/);
+  lost = false;
+  let saved = "";
+  await saveProduct(sb, ctx, p, (id) => { saved = id; });
+  assert.equal(saved, "item-1");
+  assert.equal(new Set(calls.filter((c) => c.url.pathname.endsWith("save_product")).map((c) => c.key)).size, 1);
+});
+
+test("the same request long after a lost reply asks the server before it is sent again", async () => {
+  const slot = "sama-op:u1:trade:o1:sales";
+  const { sb } = client(() => new Response("", { status: 502 }));
+  await recordTrade(sb, ctx, "sales", [line], 300n, null).catch(() => undefined);
+  const old = JSON.parse(data.get(slot)!) as { key: string; at: number };
+  const age = () => data.set(slot, JSON.stringify({ ...old, at: Date.now() - 3_600_000 }));
+  for (const recorded of [true, false]) {
+    age();
+    const c = client(({ url }) => json(url.pathname.endsWith("get_operation_result") ? (recorded ? { number: "S1" } : null) : { invoice_id: "i", number: "S2" }));
+    const r = await recordTrade(c.sb, ctx, "sales", [line], 300n, null).then(() => "sent", (e: Error) => e.message);
+    const asked = c.calls.find((x) => x.url.pathname.endsWith("get_operation_result"));
+    assert.equal(asked?.key, old.key);
+    if (recorded) assert.match(r, /سُجّلت فعلاً/); else assert.equal(r, "sent");
+    assert.equal(c.calls.some((x) => x.url.pathname.endsWith("record_shop_trade")), !recorded);
+  }
+});
+
+test("a shop is never opened without its branch because one read failed", async () => {
+  const { loadContext } = await import("../src/lib/shop.ts");
+  const { sb } = client(({ url }) => {
+    const t = url.pathname.split("/").pop();
+    if (t === "branches") return json({ message: "canceling statement due to statement timeout", code: "57014" }, 500);
+    return json(t === "memberships" ? [{ org_id: "o1", role: "owner", organizations: { name: "n", base_currency: "SYP", default_currency: null } }] : t === "is_platform_owner" ? false : []);
+  });
+  const signed = { from: (sb as { from: unknown }).from.bind(sb), rpc: (sb as { rpc: { bind(x: unknown): unknown } }).rpc.bind(sb), auth: { getUser: async () => ({ data: { user: { id: "u1", email: "e" } }, error: null }) } } as never;
+  await assert.rejects(loadContext(signed), /تعذر تحميل بيانات المحل/);
+});
+
 test("a row pushed onto the next page counts once", async () => {
   let table = Array.from({ length: 1500 }, (_, i) => ({ product_id: many[i + 1], branch_id: "b1" }));
   const { data: rows } = await allRows(async (from, to) => {

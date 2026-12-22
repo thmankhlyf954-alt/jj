@@ -5,12 +5,12 @@
 import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, KeyRound, LogOut, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
-import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import { AUTH_KEY, isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { localizeErrorText } from "@/lib/rpc-errors";
 import { ShopBoxesCard } from "./ShopBoxes";
 import { withBasePath } from "@/lib/base-path";
 import type { Receipt } from "@/lib/share";
-import { clearDeviceCaches, readSavedContext, readSavedToday, sameContext, saveContext, saveToday } from "@/lib/fast-start";
+import { clearDeviceCaches, readSavedContext, readSavedToday, sameContext, saveContext, saveToday, storedSession } from "@/lib/fast-start";
 import { isNetworkError } from "@/lib/op-key";
 import { checkForUpdate, type UpdateInfo } from "@/lib/app-update";
 import { installErrorReporting } from "@/lib/error-report";
@@ -324,13 +324,19 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       if (event === "PASSWORD_RECOVERY") setPhase("recovery");
       else if (event === "SIGNED_OUT") { generation.current++; clearDeviceCaches(); setCtx(null); setPhase("login"); }
     });
-    // getSession reads this device only (no network). With a saved shop for the same user the app
+    // With a saved shop for the user signed in on this device the app
     // opens at once and the server check runs behind it; otherwise it waits for the server.
-    void supabase.auth.getSession().then(({ data }) => {
-      if (!data.session) { setPhase("login"); return; }
-      const saved = readSavedContext<ShopContext>(data.session.user.id);
-      if (saved) { setCtx(saved); setPhase("ready"); void refresh(true); }
-      else void refresh();
+    const open = (userId: string | undefined) => {
+      const saved = readSavedContext<ShopContext>(userId ?? "");
+      if (saved) { setCtx(saved); setPhase("ready"); }
+      return !!saved;
+    };
+    // The kept sign-in is read directly: an expired token must not hold the shop while it is renewed.
+    void Promise.resolve(storedSession(AUTH_KEY)?.user?.id).then(async (kept) => {
+      const opened = open(kept);
+      const { data } = await supabase.auth.getSession();
+      if (!data.session) { setCtx(null); setPhase("login"); return; }
+      void refresh(opened || open(data.session.user.id));
     });
     return () => sub.subscription.unsubscribe();
   }, [refresh]);
@@ -343,6 +349,16 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       p_message: r.message, p_stack: r.stack, p_path: r.path, p_build: r.build, p_org: org,
     }), process.env.NEXT_PUBLIC_APP_BUILD || null);
   }, [phase, ctx?.orgId]);
+  // Operations carry the phone's date: a clock that is days off would put them on the wrong day.
+  useEffect(() => {
+    if (phase !== "ready") return;
+    void supabase.rpc("shop_today").then(({ data }) => {
+      if (typeof data !== "string") return;
+      if (Math.abs(Date.parse(todayISO()) - Date.parse(data)) >= 2 * 86_400_000) {
+        notify("err", tr(`تاريخ هاتفك خاطئ: هو ${todayISO()} واليوم ${data}. صحّحه من إعدادات الهاتف قبل البيع.`, `Your phone's date is wrong: it says ${todayISO()} but today is ${data}. Correct it before selling.`));
+      }
+    });
+  }, [phase, notify, tr]);
   // Android app: a newer signed release (checked at launch and whenever the app comes back to the front).
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   useEffect(() => {

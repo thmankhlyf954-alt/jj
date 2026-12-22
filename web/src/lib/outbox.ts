@@ -306,7 +306,7 @@ export async function flushOutbox(items: OutboxItem[], send: (s: OutboxItem) => 
   const left: OutboxItem[] = [];
   let sent = 0, failed = 0, offline = false;
   const held = new Set<string>();
-  for (const s of [...items].sort((a, b) => a.createdAt - b.createdAt)) {
+  for (const s of items) { // in the order they were saved; the phone's clock may have moved
     if (offline || s.status === "failed") { left.push(s); continue; }
     if (held.size && waitsBehind(s, held)) { touches(s).forEach((k) => held.add(k)); left.push(s); continue; }
     const r = await send(s);
@@ -326,6 +326,19 @@ export async function flushOutbox(items: OutboxItem[], send: (s: OutboxItem) => 
 /** A failed operation can be retried after the cause is fixed (same key, so never duplicated). */
 export function retryFailed(items: OutboxItem[], key: string): OutboxItem[] {
   return items.map((s) => (s.key === key ? { ...s, status: "pending", error: undefined } : s));
+}
+
+/** Refused only for its date: the period was closed meanwhile, or the phone's date was wrong. */
+export function refusedForItsDate(s: OutboxItem): boolean {
+  return s.status === "failed" && /books are closed|the date is in the future|فترة مقفلة|تاريخ المستقبل/i.test(s.error ?? "");
+}
+
+/**
+ * Sends such an operation again dated `today`, with the same key: a refused operation was not recorded,
+ * and if it somehow was, the server refuses the key instead of recording it twice.
+ */
+export function retryDated(items: OutboxItem[], key: string, today: string): OutboxItem[] {
+  return retryFailed(items.map((s) => (s.key === key ? { ...s, date: today } : s)), key);
 }
 
 /** Signed effect on the cash box: money in is positive, money out negative. */

@@ -30,7 +30,7 @@ test("flush: sent ones leave, refusals are kept with the reason, a network failu
   const c = makeOfflineSale({ ...base, lines: [line], paidMinor: 1000n, totalMinor: 1000n, id: "c", now: 3 });
   const d = makeOfflineSale({ ...base, lines: [line], paidMinor: 1000n, totalMinor: 1000n, id: "d", now: 4 });
   const seen: string[] = [];
-  const r = await flushOutbox([d, c, b, a], async (s) => {
+  const r = await flushOutbox([a, b, c, d], async (s) => {
     seen.push(s.key);
     if (s.key.endsWith("b")) return { ok: false, network: false, message: "closed period" };
     if (s.key.endsWith("c")) return { ok: false, network: true, message: "offline" };

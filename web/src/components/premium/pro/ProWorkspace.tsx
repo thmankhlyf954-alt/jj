@@ -68,6 +68,7 @@ const ACC_TYPE_AR: Record<string, string> = {
   expense: "مصروفات",
 };
 
+const dayBefore = (iso: string) => new Date(Date.parse(`${iso}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 const todayISO = () => {
   const now = new Date();
   const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
@@ -151,7 +152,7 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
   ]);
 
   // Controls
-  const [closeDate, setCloseDate] = useState(todayISO());
+  const [closeDate, setCloseDate] = useState(() => dayBefore(`${todayISO().slice(0, 8)}01`));
   const [actCode, setActCode] = useState("");
 
   const activeOrg = orgs.find((o) => o.id === activeOrgId) ?? null;
@@ -1146,9 +1147,9 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
             <div className="grid md:grid-cols-2 gap-4">
               <form onSubmit={handleCloseBooks} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
                 <h2 className="font-bold text-sm flex items-center gap-2"><Lock className="w-4 h-4 text-amber-400" /> إقفال الفترة المحاسبية</h2>
-                <p className="text-xs text-slate-400">يمنع ترحيل أو عكس أي قيد بتاريخ يساوي أو يسبق تاريخ الإقفال.</p>
+                <p className="text-xs text-slate-400">يمنع ترحيل أو عكس أي قيد بتاريخ يساوي أو يسبق تاريخ الإقفال. تأكد أولاً أن كل هاتف أرسل عملياته المحفوظة.</p>
                 <div className="flex gap-2">
-                  <input type="date" value={closeDate} onChange={(e) => setCloseDate(e.target.value)} className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
+                  <input type="date" value={closeDate} max={dayBefore(todayISO())} onChange={(e) => setCloseDate(e.target.value)} className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
                   <button disabled={!canClose} className="bg-amber-600 hover:bg-amber-500 disabled:opacity-40 px-4 py-2 rounded-xl text-sm font-semibold">إقفال</button>
                 </div>
               </form>

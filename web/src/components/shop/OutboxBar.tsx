@@ -3,8 +3,8 @@
 import { useState } from "react";
 import { CloudOff, RefreshCw } from "lucide-react";
 import { Money } from "@/components/premium/fx";
-import { describeItem, outboxSummary, retryFailed, type OutboxItem } from "@/lib/outbox";
-import type { ShopContext } from "@/lib/shop";
+import { describeItem, outboxSummary, refusedForItsDate, retryDated, retryFailed, type OutboxItem } from "@/lib/outbox";
+import { todayISO, type ShopContext } from "@/lib/shop";
 import { useTr } from "@/components/premium/i18n";
 
 export function OutboxBar({ ctx, items, open, onToggle, onSync, onChange }: {
@@ -62,7 +62,7 @@ export function OutboxBar({ ctx, items, open, onToggle, onSync, onChange }: {
                 </div>
               ) : (
                 <div className="mt-1 flex gap-2">
-                  <button type="button" className="btn btn-soft !min-h-8 flex-1 text-xs" onClick={() => onChange((cur) => retryFailed(cur, x.key))}>{tr("أعد المحاولة", "Retry")}</button>
+                  <button type="button" className="btn btn-soft !min-h-8 flex-1 text-xs" onClick={() => onChange((cur) => (refusedForItsDate(x) ? retryDated(cur, x.key, todayISO()) : retryFailed(cur, x.key)))}>{refusedForItsDate(x) ? tr("سجّلها بتاريخ اليوم", "Record it with today's date") : tr("أعد المحاولة", "Retry")}</button>
                   <button type="button" className="btn btn-soft !min-h-8 text-xs" onClick={() => setConfirm(x.key)}>{tr("حذف", "Delete")}</button>
                 </div>
               ))}

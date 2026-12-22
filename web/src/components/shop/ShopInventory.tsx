@@ -1,9 +1,9 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Camera, Plus, Truck } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { codeKey, findByCode } from "@/lib/barcode";
-import { formatMinor, parseMinor } from "@/lib/money";
+import { formatMinor, parseMinor, parseQty } from "@/lib/money";
 import { qtyText } from "@/lib/share";
 import { useBarcodeScan } from "./BarcodeCamera";
 import { ItemPhotos } from "./ImageMatch";
@@ -283,23 +283,25 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
     try { const c = await skuScan.scan(); if (c) setSku(c); } catch (e) { notify("err", errText(e, tr)); }
   }
 
+  // Saved, but a later step (its quantity) failed: the next try goes on with this item.
+  const savedId = useRef<string | null>(null);
   async function save() {
     setBusy(true);
     try {
       const priceMinor = parseMinor(price || "0", ctx.decimals);
       const costMinor = parseMinor(cost || "0", ctx.decimals);
-      const qtyMilli = track && qty.trim() ? parseMinor(qty, 3) : null;
+      const qtyMilli = track && qty.trim() ? parseQty(qty) : null;
       if (qtyMilli !== null && qtyMilli > 0n && costMinor <= 0n && (!item || qtyMilli > item.qtyMilli) && !(item && averageCost(item))) {
         throw new Error(tr("اكتب سعر الشراء حتى تُحسب قيمة البضاعة وربحك بدقة.", "Enter the cost price so your stock value and profit are calculated accurately."));
       }
       // An item counted in cartons has no pieces-per-carton: its stock is already cartons.
       const pack = unit === "carton" ? null : parsePackSize(packSize);
       const id = await saveProduct(supabase, ctx, {
-        id: item?.id ?? null, name, sku, category, unit, priceMinor, costMinor, trackStock: track,
-        minQtyMilli: track && minQty.trim() ? parseMinor(minQty, 3) : null,
+        id: item?.id ?? savedId.current, name, sku, category, unit, priceMinor, costMinor, trackStock: track,
+        minQtyMilli: track && minQty.trim() ? parseQty(minQty) : null,
         followsRate: followsNow && canFollow && priceMinor > 0n ? true : wasFollowing ? false : undefined,
         packSize: pack === (item?.pack_size ?? null) ? undefined : pack,
-      });
+      }, (saved) => { savedId.current = saved; });
       if (track && qtyMilli !== null) {
         const wasTracked = item?.track_stock ?? false;
         if (!item || !wasTracked) {

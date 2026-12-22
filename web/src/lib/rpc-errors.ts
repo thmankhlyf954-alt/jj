@@ -17,6 +17,8 @@ const MESSAGES: Array<[RegExp, string]> = [
   [/purchase total must be positive/i, "مجموع الشراء صفر؛ اكتب الكمية والسعر."],
   [/purchase total does not match the owner funds/i, "لم يُسجَّل الشراء: المجموع لم يطابق. أعد المحاولة."],
   [/books are closed through/i, "هذا التاريخ ضمن فترة مقفلة؛ سجّل العملية بتاريخ بعد آخر إقفال."],
+  [/the date is in the future/i, "هذا التاريخ من المستقبل (تاريخ المستقبل غير مقبول). تأكد من تاريخ الهاتف ثم أعد المحاولة."],
+  [/closing date must be before today/i, "أقفل حتى أمس أو قبله؛ إقفال اليوم يوقف البيع."],
   [/books cannot be reopened/i, "لا يمكن إعادة فتح فترة مقفلة؛ اختر تاريخاً بعد آخر إقفال."],
   [/closing date must be today or earlier/i, "تاريخ الإقفال يجب أن يكون اليوم أو قبله."],
   [/only a posted purchase invoice of this organization can be returned/i, "يمكن إرجاع فواتير الشراء المسجّلة فقط. حدّث الشاشة."],
