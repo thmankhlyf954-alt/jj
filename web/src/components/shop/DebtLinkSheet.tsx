@@ -1,15 +1,16 @@
 "use client";
 // «رابط الديون»: the link and barcode of one customer's debt page, to send or to let them scan.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Image as ImageIcon, Link2Off, RefreshCw, Share2 } from "lucide-react";
+import { ChevronLeft, Copy, Image as ImageIcon, Link2Off, RefreshCw, Search, Share2 } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { contactDebtLink, debtPath } from "@/lib/debt-link";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
 import { dialCodeFor, normalizePhone, whatsappLink } from "@/lib/share";
 import { shareNodeAsImage } from "@/lib/share-image";
-import type { ShopContext } from "@/lib/shop";
+import { loadDebtsOnline, type Balance, type ShopContext } from "@/lib/shop";
 import { siteUrl } from "@/lib/site";
 import { supabase } from "@/lib/supabase";
+import { Money } from "@/components/premium/fx";
 import { useTr } from "@/components/premium/i18n";
 import { Sheet, type Notify } from "./ShopScreens";
 
@@ -96,6 +97,57 @@ export function DebtLinkSheet({ ctx, contact, notify, onClose }: { ctx: ShopCont
               <button type="button" className="flex min-h-11 items-center gap-1.5 text-[var(--p-red)]" onClick={() => setAsk("stop")}><Link2Off className="h-4 w-4" />{tr("إيقاف الرابط", "Stop link")}</button>
             </div>
           ))}
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+/** The home screen's shortcut: pick a customer who owes, and their link and barcode show at once. */
+export function DebtLinkPicker({ ctx, notify, onClose }: { ctx: ShopContext; notify: Notify; onClose: () => void }) {
+  const tr = useTr();
+  const [rows, setRows] = useState<Balance[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<Balance | null>(null);
+  const load = useCallback(async () => {
+    setFailed(false); setRows(null);
+    try { setRows((await loadDebtsOnline(supabase, ctx)).rows.filter((b) => b.side === "receivable" && b.amount > 0n)); }
+    catch { setFailed(true); }
+  }, [ctx]);
+  useEffect(() => { void load(); }, [load]);
+  if (picked) return <DebtLinkSheet ctx={ctx} contact={{ id: picked.contactId, name: picked.name, phone: picked.phone }} notify={notify} onClose={onClose} />;
+  const q = query.trim().toLowerCase();
+  const shown = (rows ?? []).filter((b) => !q || b.name.toLowerCase().includes(q) || (b.phone ?? "").includes(q));
+  return (
+    <Sheet title={tr("رابط ديون زبون", "A customer's debt link")} onClose={onClose}>
+      {failed ? (
+        <div className="py-8 text-center">
+          <p className="mb-3 font-semibold">{tr("تعذر تحميل الزبائن. الرابط يحتاج الإنترنت.", "Could not load the customers. The link needs the internet.")}</p>
+          <button type="button" className="btn btn-soft" onClick={() => void load()}>{tr("إعادة المحاولة", "Try again")}</button>
+        </div>
+      ) : !rows ? <p className="py-12 text-center text-[var(--p-muted)]" role="status">{tr("جارِ التحميل…", "Loading…")}</p>
+      : !rows.length ? <p className="py-10 text-center text-[14px] text-[var(--p-muted)]">{tr("لا زبون عليه دين الآن. لزبون سدّد دينه، افتح كشف حسابه.", "No customer owes now. For one who has settled, open their statement.")}</p>
+      : (
+        <div className="space-y-2 pb-2">
+          <label className="relative block">
+            <span className="sr-only">{tr("ابحث عن زبون", "Search for a customer")}</span>
+            <Search aria-hidden className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--p-muted)]" />
+            <input className="field !ps-9" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("ابحث بالاسم أو الهاتف", "Search by name or phone")} />
+          </label>
+          {shown.length ? (
+            <ul className="p-card divide-y divide-[var(--p-line)] overflow-hidden">
+              {shown.map((b) => (
+                <li key={b.contactId}>
+                  <button type="button" onClick={() => setPicked(b)} className="flex min-h-14 w-full items-center gap-3 px-3 py-2 text-start">
+                    <span className="min-w-0 flex-1"><b className="block truncate text-[15px]">{b.name}</b>{b.phone && <span className="block text-[12px] text-[var(--p-muted)]"><span className="num" dir="ltr">{b.phone}</span></span>}</span>
+                    <Money ctx={ctx} minor={b.amount} code={false} className="text-end text-[15px] font-bold" />
+                    <ChevronLeft className="h-4 w-4 shrink-0 text-[var(--p-muted)] ltr:rotate-180" aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="py-6 text-center text-[14px] text-[var(--p-muted)]">{tr("لا اسم يطابق البحث.", "No name matches.")}</p>}
         </div>
       )}
     </Sheet>
