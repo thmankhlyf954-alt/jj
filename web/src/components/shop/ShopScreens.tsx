@@ -28,8 +28,8 @@ import {
 } from "@/lib/share";
 import {
   cartTotal, categoriesOf, listContacts, getLinkedDebt, receiveLinkedPayment, LOST_CONNECTION, listProducts, recordExpense, recordTrade, settleBalance, syncOutbox,
-  queueOfflineTrade, queueOfflineExpense, queueOfflinePayment, applyQueued, saveBalancesCopy, loadBalancesCopy,
-  offlineProducts, offlineContacts, queueOfflineContact, addContactAnyway, canKeepOffline, resolvedTrade, queuedNow, loadDebtsOnline,
+  queueOfflineTrade, queueOfflineExpense, queueOfflinePayment, offlineBalances, saveBalancesCopy, loadBalancesCopy,
+  offlineProducts, offlineContacts, queueOfflineContact, addContactAnyway, canKeepOffline, resolvedTrade, loadDebtsOnline,
   type Balance, type CartLine, type ShopContact, type ShopContext, type ShopProduct, 
 } from "@/lib/shop";
 
@@ -657,10 +657,10 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
     let saved = false;
     try { saved = typeof localStorage !== "undefined" && localStorage.getItem(linkedIdsKey) !== null; } catch { /* no storage */ }
     setLinkedKnown(saved);
-    if (copy?.length) { setRows((cur) => (cur.length ? cur : applyQueued(copy, queuedNow(ctx)))); setState("ready"); }
+    if (copy?.length) { setRows((cur) => (cur.length ? cur : offlineBalances(ctx, copy))); setState("ready"); }
     const offlineCopy = () => {
       // A saved empty list is a real answer (no debts); only "never saved" needs a connection.
-      if (copy) { setRows(applyQueued(copy, queuedNow(ctx))); setState("ready"); return; }
+      if (copy) { setRows(offlineBalances(ctx, copy)); setState("ready"); return; }
       setState("failed");
       notify("ok", tr("لا يوجد اتصال، ولم تُحفظ الديون على هذا الجهاز بعد. افتح هذه الشاشة مرة مع الإنترنت.", "Offline, and debts were never saved on this device. Open this screen once while online."));
     };
@@ -676,7 +676,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
       setSavedLinked(new Set(l.keys()));
       setLinkedKnown(true);
       setLinksFresh(true);
-      setRows(applyQueued(b, queuedNow(ctx))); setLinked(l); setState("ready");
+      setRows(offlineBalances(ctx, b)); setLinked(l); setState("ready");
     } catch (e) {
       if (isNetworkError(e instanceof Error ? e.message : String(e))) offlineCopy();
       else { setState((cur) => (cur === "ready" ? cur : "failed")); notify("err", errText(e, tr)); }
