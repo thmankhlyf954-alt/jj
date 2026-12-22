@@ -653,14 +653,18 @@ test("boxes: asked in the shop's currency, small boxes with their dollar value",
   await expect(card.locator("[data-box=cash]")).toContainText("13,000.00");
   await expect(card.locator("[data-box=cash]")).toContainText("84.97"); // its dollar value at 153
   expect(asked[0]).toMatchObject({ p_org: "11111111-1111-1111-1111-111111111111", p_currency: "SYP" });
-  // Five short boxes of one size, two to a row and the last in the middle; nothing is wider than the screen.
+  // Five small boxes of one size and one type size: three, then two in the middle; nothing is wider than the screen.
   const b = (await card.locator("[data-box=stock]").boundingBox())!;
-  expect(b.height).toBeLessThan(62);
+  expect(b.height).toBeLessThan(66);
+  expect(b.width).toBeLessThan(120);
   expect((await card.boundingBox())!.height).toBeLessThan(230);
   const boxes = await card.locator("[data-box]").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), mid: r.x + r.width / 2 }; }));
   expect(boxes).toHaveLength(5);
   expect(new Set(boxes.map((x) => `${x.w}x${x.h}`)).size).toBe(1);
-  expect(Math.abs(boxes[4].mid - 180)).toBeLessThanOrEqual(1);
+  expect(Math.abs((boxes[3].mid + boxes[4].mid) / 2 - 180)).toBeLessThanOrEqual(1);
+  const type = await card.locator("[data-box] .font-extrabold > .num").evaluateAll((els) => els.map((e) => getComputedStyle(e).fontSize));
+  expect(type).toHaveLength(5);
+  expect(new Set(type).size).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 

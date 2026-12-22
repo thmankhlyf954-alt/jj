@@ -163,7 +163,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
             <div className="flex min-w-0 items-center gap-2.5">
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/20 ring-1 ring-white/30"><Store className="h-5 w-5" /></span>
               <div className="min-w-0">
-                <div className="text-[11.5px] font-medium text-white/80">{greeting(tr)}{version && <span className="num ms-2 opacity-80" dir="auto">{version}</span>}</div>
+                <div className="text-[11.5px] font-medium text-white/80">{greeting(tr)}{version && <span className="mx-1.5 opacity-80">· {version}</span>}</div>
                 <h1 className="truncate text-[18px] font-extrabold leading-tight tracking-tight">{ctx.orgName}</h1>
               </div>
             </div>
