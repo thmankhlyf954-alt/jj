@@ -134,6 +134,7 @@ test("cash flow by source, dollars at each day's rate, the period before, and an
   const cash = page.getByTestId("report-cash");
   await expect(cash.getByText("مبيعات مقبوضة")).toBeVisible();
   await expect(cash.getByText("1,060.00").last()).toBeVisible();
+  await expect(cash.getByText("≈ −0.90")).toHaveCount(2); // the expense and the total out
   await expect(cash.locator("[data-balanced=yes]")).toBeVisible();
   const w = await page.evaluate(() => ({ s: document.documentElement.scrollWidth, c: document.documentElement.clientWidth }));
   expect(w.s).toBeLessThanOrEqual(w.c);

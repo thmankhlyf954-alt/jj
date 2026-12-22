@@ -150,6 +150,7 @@ export function FinancialReports({ ctx, notify }: { ctx: ShopContext; notify: No
     );
   };
 
+  const minus = (v: bigint | null) => (v === null ? null : -v);
   const usdSum = (list: CashGroup[]) => (list.length && list.every((g) => g.usd !== null) ? list.reduce((t, g) => t + (g.usd ?? 0n), 0n) : null);
 
   const share = () => {
@@ -268,8 +269,8 @@ export function FinancialReports({ ctx, notify }: { ctx: ShopContext; notify: No
           {cash.moneyIn.length ? cash.moneyIn.map((g) => line(cashName(g, "in"), g.amount, { key: g.kind, usd: g.usd })) : empty}
           {line(tr("مجموع الداخل", "Total in"), cash.inTotal, { strong: true, color: GREEN, usd: usdSum(cash.moneyIn) })}
           <h3 className="mb-1 mt-4 font-bold">{tr("خرج من الصندوق", "Money out")}</h3>
-          {cash.moneyOut.length ? cash.moneyOut.map((g) => line(cashName(g, "out"), -g.amount, { key: g.kind, usd: g.usd })) : empty}
-          {line(tr("مجموع الخارج", "Total out"), -cash.outTotal, { strong: true, color: RED, usd: usdSum(cash.moneyOut) })}
+          {cash.moneyOut.length ? cash.moneyOut.map((g) => line(cashName(g, "out"), -g.amount, { key: g.kind, usd: minus(g.usd) })) : empty}
+          {line(tr("مجموع الخارج", "Total out"), -cash.outTotal, { strong: true, color: RED, usd: minus(usdSum(cash.moneyOut)) })}
           {line(tr("رصيد النهاية", "Closing balance"), cash.closing, { strong: true })}
           <Check ok={cash.balanced} okText={tr("مطابق: البداية + الداخل − الخارج = النهاية", "It adds up: opening + in − out = closing")}
             badText={tr("الحركة لا تطابق الرصيد؛ افتح «فحص البيانات» من الإعدادات", "It does not add up; open the data check in settings")} diff={cash.difference} ctx={ctx} />
