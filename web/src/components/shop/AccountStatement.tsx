@@ -6,15 +6,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { loadAccountStatement, type ShopContext } from "@/lib/shop";
-import { memoText, type AccountStatement } from "@/lib/financial-reports";
+import { memoText, usdAt, type AccountStatement } from "@/lib/financial-reports";
 import { formatMinor } from "@/lib/money";
 import { Money } from "@/components/premium/fx";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { dateText, LoadFailed } from "./ShopBits";
 import { Sheet } from "./ShopScreens";
 
-export function AccountStatementSheet({ ctx, account, from, to, onClose }: {
+export function AccountStatementSheet({ ctx, account, from, to, rates, onClose }: {
   ctx: ShopContext; account: { id: string; name: string }; from: string | null; to: string; onClose: () => void;
+  /** The rate on `to`, and on the day before `from`. */
+  rates?: { end: string | null; start: string | null };
 }) {
   const tr = useTr();
   const lang = useLang();
@@ -39,11 +41,14 @@ export function AccountStatementSheet({ ctx, account, from, to, onClose }: {
   const day = (iso: string) => dateText(new Date(`${iso}T00:00:00`), lang);
   // Shop currency only: past lines at today's dollar rate would mislead.
   const plain = (v: bigint) => <span className="num whitespace-nowrap" dir="ltr">{v < 0n ? "−" : ""}{formatMinor(v < 0n ? -v : v, ctx.decimals)}</span>;
-  const total = (label: string, v: bigint) => (
+  const total = (label: string, v: bigint, rate: string | null = null) => {
+    const usd = usdAt(v, ctx.currency, ctx.decimals, rate);
+    return (
     <div className="flex min-w-0 items-start justify-between gap-3 py-2 font-bold">
-      <span className="min-w-0 truncate">{label}</span><Money ctx={ctx} minor={v} className="shrink-0 text-end" />
+      <span className="min-w-0 truncate">{label}</span><Money ctx={ctx} minor={v} className="shrink-0 text-end" equiv={usd === null ? null : { minor: usd, currency: "USD", decimals: 2 }} />
     </div>
-  );
+    );
+  };
 
   return (
     <Sheet title={account.name} onClose={onClose}>
@@ -55,7 +60,7 @@ export function AccountStatementSheet({ ctx, account, from, to, onClose }: {
         {failed && <LoadFailed onRetry={() => void load(seen, st?.total)} busy={busy} />}
         {st && (
           <>
-            {total(tr("رصيد النهاية", "Closing balance"), st.closing)}
+            {total(tr("رصيد النهاية", "Closing balance"), st.closing, rates?.end)}
             {st.lines.length === 0 && <p className="py-4 text-center text-sm text-[var(--p-muted)]">{tr("لا حركات في هذه الفترة", "No entries in this period")}</p>}
             {st.lines.map((l) => (
               <div key={l.id} className="flex min-w-0 items-start justify-between gap-3 border-t border-[var(--p-line,#E5E7EB)] py-2 text-sm">
@@ -74,7 +79,7 @@ export function AccountStatementSheet({ ctx, account, from, to, onClose }: {
                 {busy ? "…" : tr(`عرض المزيد (${st.total - seen})`, `Show more (${st.total - seen})`)}
               </button>
             )}
-            {from && <div className="border-t border-[var(--p-line,#E5E7EB)]">{total(tr("رصيد البداية", "Opening balance"), st.opening)}</div>}
+            {from && <div className="border-t border-[var(--p-line,#E5E7EB)]">{total(tr("رصيد البداية", "Opening balance"), st.opening, rates?.start)}</div>}
           </>
         )}
       </div>

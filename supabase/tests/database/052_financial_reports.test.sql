@@ -102,8 +102,8 @@ select is(pg_temp.g(pg_temp.flow('2026-06-01', '2026-12-31'), 'purchases'), '200
 
 -- 3. Profit in dollars: April at 100, May at 200.
 select set_config('t.usd', public.get_profit_loss_usd('a7200000-0000-0000-0000-000000000001', 'SYP', '2026-04-01', '2026-05-31')::text, true);
-select is((select x->>'usd_minor' from jsonb_array_elements(current_setting('t.usd')::jsonb->'accounts') x where x->>'code' = '4000'), '735',
-  'sales: 30,000/100 + (60,000 + 30,000 - 3,000)/200 = 735');
+select is((select x->>'usd_minor' from jsonb_array_elements(current_setting('t.usd')::jsonb->'accounts') x where x->>'code' = '4000'), '720',
+  'sales: (30,000 - 3,000)/100 + (60,000 + 30,000)/200 = 720: the return counts at the rate of its sale (0091)');
 select is((select x->>'usd_minor' from jsonb_array_elements(current_setting('t.usd')::jsonb->'accounts') x where x->>'code' = '6000'), '35', 'expenses: 7,000/200');
 select is(current_setting('t.usd')::jsonb->>'unrated', '0', 'every entry has its rate');
 
