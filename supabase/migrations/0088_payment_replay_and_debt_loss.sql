@@ -7,7 +7,8 @@
 --    answers with it; the same key with different data is still refused (23505).
 -- 2. get_shop_boxes: a dollar revaluation loss is profit lost in the debt. It was spread like a payment,
 --    so "collected profit" dropped (even below zero) although nobody had paid. Read-only; total profit,
---    cash, goods, debts and the shop's worth are the same as before.
+--    cash, goods, debts and the shop's worth are the same as before. Customers who never had a loss are
+--    counted exactly as in 0084.
 --
 -- No table changes, no data changes. Function bodies are those of 0044, 0058 and 0084 otherwise.
 
@@ -224,6 +225,199 @@ end $$;
 revoke all on function public.receive_linked_payment(uuid, uuid, uuid, uuid, text, date, text) from public, anon;
 grant execute on function public.receive_linked_payment(uuid, uuid, uuid, uuid, text, date, text) to authenticated;
 
+-- Profit still in the debts of customers who had a dollar loss (internal; get_shop_boxes checks roles).
+--
+-- What a debt holds after a loss depends on the order of events, so each such customer's receivable
+-- items are replayed once, oldest first. The debt is a queue of sources; each has an amount and what
+-- it cost, and its profit is the difference:
+--   sale: its total and total less profit · revaluation gain: costs nothing · anything else: no profit;
+--   payment: takes from the oldest source first, profit in proportion;
+--   cancelled payment: puts back the last amounts taken, with the profit they had;
+--   return: takes the credited goods, amount and cost, off their own sale. Goods that had lost part of
+--   their worth are credited at the full price, so what is missing comes off the other debts as a loss;
+--   cash given back for goods never paid for: that part of the sale is still owed, without a profit;
+--   loss: every open source is worth less by the same share and costs what it did. One multiplier
+--   (v_mul: worth = stored × v_mul) does that for all of them, so thousands of losses stay quick.
+create function public.pending_profit_after_losses(p_org uuid, p_currency text) returns bigint
+language plpgsql stable security definer set search_path = public, extensions, pg_temp as $$
+declare
+  c_tiny constant numeric := 0.000001;
+  v_cogs uuid;
+  v_contact uuid;
+  v_total numeric := 0;
+  v_inv uuid[]; v_worth numeric[]; v_cost numeric[]; n int; v_head int;  -- the queue of sources
+  v_unpaid numeric[]; v_kept numeric[];  -- of a sale, at its own prices: not paid yet; not returned yet
+  v_back numeric[]; v_back_cost numeric[]; -- of a sale: goods returned for cash, and what they cost
+  v_from int[]; v_took numeric[]; v_took_cost numeric[]; v_took_unpaid numeric[]; v_top int;       -- what payments took, last on top
+  v_mul numeric; v_open numeric; v_ahead numeric;                         -- owed now; paid beyond the debt
+  v_pay numeric; v_lost numeric; v_move numeric; x numeric; d numeric; v_now numeric; i int;
+  e record;
+begin
+  select cogs_account_id into v_cogs from public.org_settings where org_id = p_org;
+  for e in
+    with who as (
+      select ct.contact_id from public.contact_transactions ct
+      where ct.org_id = p_org and ct.account_side = 'receivable' and ct.currency = p_currency
+      group by ct.contact_id
+      having sum(ct.amount_minor * ct.direction) > 0 and bool_or(ct.source_type = 'fx_revaluation' and ct.direction = -1)
+    ), tx as (
+      select ct.* from public.contact_transactions ct join who on who.contact_id = ct.contact_id
+      where ct.org_id = p_org and ct.account_side = 'receivable' and ct.currency = p_currency
+    ), back as (
+      select sr.id, sr.invoice_id, sr.refund_minor, sr.total_minor, sr.journal_entry_id, sr.created_at, i.contact_id
+      from public.sales_returns sr join public.invoices i on i.id = sr.invoice_id and i.org_id = sr.org_id
+      join who on who.contact_id = i.contact_id
+      where sr.org_id = p_org and sr.currency = p_currency
+    ), prof as (
+      select en.entry_id, sum(jl.credit - jl.debit) as p
+      from (select journal_entry_id as entry_id from tx where kind = 'sales_invoice' and journal_entry_id is not null
+            union select journal_entry_id from back) en
+      join public.journal_lines jl on jl.entry_id = en.entry_id join public.accounts a on a.id = jl.account_id
+      where a.type = 'revenue' or jl.account_id = v_cogs
+      group by en.entry_id
+    ), items as (
+      select tx.id, tx.contact_id, tx.created_at, tx.amount_minor::numeric as amount, tx.direction::int as direction, coalesce(tx.source_type, '') as src,
+             case when tx.kind = 'sales_invoice' then tx.source_id else back.invoice_id end as invoice_id,
+             case when tx.kind = 'sales_invoice' then tx.amount_minor - coalesce(sp.p, 0) end as sale_cost,
+             back.total_minor::numeric as back_total, back.total_minor + coalesce(bp.p, 0) as back_cost
+      from tx left join prof sp on tx.kind = 'sales_invoice' and sp.entry_id = tx.journal_entry_id
+      left join back on tx.source_type = 'sales_return' and back.id = tx.source_id
+      left join prof bp on bp.entry_id = back.journal_entry_id
+      union all
+      -- Cash given back writes no receivable row.
+      select back.id, back.contact_id, back.created_at, back.refund_minor, -2, 'refund', back.invoice_id, null, back.total_minor, back.total_minor + coalesce(bp.p, 0)
+      from back left join prof bp on bp.entry_id = back.journal_entry_id where back.refund_minor > 0 and back.total_minor > 0
+    )
+    select * from items
+    -- One operation writes all its rows at the same moment: a revaluation, then a debt, then its payment.
+    order by contact_id, created_at, (src = 'fx_revaluation') desc, direction desc, id
+  loop
+    if v_contact is distinct from e.contact_id then
+      for k in 1 .. coalesce(n, 0) loop v_total := v_total + v_worth[k] * v_mul - v_cost[k]; end loop;
+      v_contact := e.contact_id;
+      v_inv := '{}'; v_worth := '{}'; v_cost := '{}'; v_unpaid := '{}'; v_kept := '{}'; v_back := '{}'; v_back_cost := '{}'; n := 0; v_head := 1;
+      v_from := '{}'; v_took := '{}'; v_took_cost := '{}'; v_took_unpaid := '{}'; v_top := 0;
+      v_mul := 1; v_open := 0; v_ahead := 0;
+    end if;
+    v_pay := 0; v_lost := 0; v_move := 0;
+
+    if e.direction = 1 then
+      x := e.amount;
+      if e.src = 'payment_cancel' then
+        d := least(v_ahead, x); v_ahead := v_ahead - d; x := x - d;
+        while x > c_tiny and v_top > 0 loop
+          i := v_from[v_top];
+          d := least(v_took[v_top], x);
+          v_now := round(v_took_cost[v_top] * d / v_took[v_top], 30);
+          v_worth[i] := v_worth[i] + round(d / v_mul, 45); v_cost[i] := v_cost[i] + v_now;
+          v_open := v_open + d; x := x - d; v_head := least(v_head, i);
+          v_now := round(v_took_unpaid[v_top] * d / v_took[v_top], 30);
+          if v_back[i] > 0 then
+            -- Goods that already came back for cash are owed again, without a profit.
+            v_cost[i] := v_cost[i] + round((greatest(v_unpaid[i] + v_now - v_kept[i], 0) - greatest(v_unpaid[i] - v_kept[i], 0))
+                                           * (v_back[i] - v_back_cost[i]) / v_back[i], 30);
+          end if;
+          v_unpaid[i] := v_unpaid[i] + v_now;
+          if v_took[v_top] - d <= c_tiny then v_top := v_top - 1;
+          else
+            v_took_cost[v_top] := v_took_cost[v_top] * (1 - round(d / v_took[v_top], 30));
+            v_took_unpaid[v_top] := v_took_unpaid[v_top] - v_now;
+            v_took[v_top] := v_took[v_top] - d;
+          end if;
+        end loop;
+      end if;
+      if x > c_tiny then
+        n := n + 1;
+        v_inv[n] := e.invoice_id;
+        v_worth[n] := round(x / v_mul, 45);
+        v_cost[n] := case when e.src = 'fx_revaluation' then 0 else coalesce(e.sale_cost, x) end;
+        v_unpaid[n] := x; v_kept[n] := x; v_back[n] := 0; v_back_cost[n] := 0;
+        v_open := v_open + x;
+        v_pay := v_ahead; v_ahead := 0;
+      end if;
+
+    elsif e.src = 'fx_revaluation' then
+      v_lost := e.amount;
+
+    elsif e.src = 'refund' then
+      i := array_position(v_inv, e.invoice_id);
+      if i is not null then
+        d := greatest(v_unpaid[i] - (v_kept[i] - e.amount), 0) - greatest(v_unpaid[i] - v_kept[i], 0);
+        v_kept[i] := v_kept[i] - e.amount;
+        v_back[i] := v_back[i] + e.amount;
+        v_back_cost[i] := v_back_cost[i] + round(e.back_cost * e.amount / e.back_total, 30);
+        x := round(d * (e.back_total - e.back_cost) / e.back_total, 30);
+        if v_worth[i] * v_mul > c_tiny then v_cost[i] := v_cost[i] + x; else v_move := x; end if;
+      end if;
+
+    else
+      v_pay := e.amount;
+      i := case when e.back_total > 0 then array_position(v_inv, e.invoice_id) end;
+      if i is not null then
+        v_kept[i] := v_kept[i] - e.amount;
+        x := least(v_pay, v_unpaid[i]);
+        v_now := round(v_worth[i] * v_mul, 30);
+        if x > c_tiny then
+          d := least(x, v_now);
+          v_cost[i] := v_cost[i] - round(e.back_cost * x / e.back_total, 30);
+          v_unpaid[i] := v_unpaid[i] - x;
+          v_open := v_open - d; v_pay := v_pay - x; v_lost := x - d;
+          if v_now - d > c_tiny then v_worth[i] := v_worth[i] - round(d / v_mul, 45);
+          else
+            -- Nothing is left of the sale. If part of it was still unpaid (its price had fallen), what that
+            -- part cost stays with the open debts; otherwise the difference belongs to what was paid.
+            if v_unpaid[i] > c_tiny or v_now <= c_tiny then v_move := v_cost[i]; end if;
+            v_worth[i] := 0; v_cost[i] := 0;
+          end if;
+        end if;
+      end if;
+    end if;
+
+    if v_move <> 0 then
+      for k in v_head .. n loop
+        if v_worth[k] * v_mul > c_tiny then v_cost[k] := v_cost[k] + v_move; exit; end if;
+      end loop;
+    end if;
+
+    if v_lost > c_tiny then
+      if v_lost >= v_open - c_tiny then
+        -- Nothing is left of the debt: what it cost is lost for good.
+        v_ahead := v_ahead + greatest(v_lost - v_open, 0);
+        for k in v_head .. n loop v_worth[k] := 0; v_cost[k] := 0; end loop;
+        v_head := n + 1; v_mul := 1; v_open := 0;
+      else
+        v_mul := round(v_mul * (v_open - v_lost) / v_open, 60);
+        v_open := v_open - v_lost;
+        if v_mul < 0.000000000000001 then
+          for k in 1 .. n loop v_worth[k] := round(v_worth[k] * v_mul, 45); end loop;
+          v_mul := 1;
+        end if;
+      end if;
+    end if;
+
+    while v_pay > c_tiny loop
+      if v_head > n then v_ahead := v_ahead + v_pay; exit; end if;
+      v_now := round(v_worth[v_head] * v_mul, 30);
+      if v_now <= c_tiny then
+        v_open := v_open - v_now; v_worth[v_head] := 0; v_head := v_head + 1;
+        continue;
+      end if;
+      d := least(v_now, v_pay);
+      if v_now - d <= c_tiny then d := v_now; x := v_cost[v_head]; else x := round(v_cost[v_head] * d / v_now, 30); end if;
+      v_top := v_top + 1;
+      v_from[v_top] := v_head; v_took[v_top] := d; v_took_cost[v_top] := x;
+      v_took_unpaid[v_top] := round(v_unpaid[v_head] * d / v_now, 30);
+      v_unpaid[v_head] := v_unpaid[v_head] - v_took_unpaid[v_top];
+      v_cost[v_head] := v_cost[v_head] - x;
+      if d = v_now then v_worth[v_head] := 0; v_head := v_head + 1; else v_worth[v_head] := v_worth[v_head] - round(d / v_mul, 45); end if;
+      v_open := v_open - d; v_pay := v_pay - d;
+    end loop;
+  end loop;
+  for k in 1 .. coalesce(n, 0) loop v_total := v_total + v_worth[k] * v_mul - v_cost[k]; end loop;
+  return round(v_total)::bigint;
+end $$;
+revoke all on function public.pending_profit_after_losses(uuid, text) from public, anon, authenticated;
+
 create or replace function public.get_shop_boxes(p_org uuid, p_currency text) returns jsonb
 language plpgsql stable security definer set search_path = public, extensions, pg_temp as $$
 declare
@@ -268,15 +462,15 @@ begin
   --   a sales invoice (after returns) carries its own profit share (revenue less cost in its entry
   --   and its returns' entries) ÷ its total; a dollar revaluation gain is all profit; an opening
   --   balance is none. collected = profit − in debts, so it can never exceed what came in.
-  -- A dollar revaluation loss is not a payment: it shrinks the debt that was open at that moment and
-  -- the profit in it by the same amount. With kept = share of the debt left by all later losses, a
-  -- source of amount a and profit p counts as amount a×kept and profit p − a×(1 − kept).
+  -- Customers who had a dollar revaluation loss are left to pending_profit_after_losses: a loss is not
+  -- a payment, and what it took depends on when it came.
   with bal as (
     select ct.contact_id, sum(ct.amount_minor * ct.direction) as b
     from public.contact_transactions ct
     where ct.org_id = p_org and ct.account_side = 'receivable' and ct.currency = v_cur
     group by ct.contact_id
     having sum(ct.amount_minor * ct.direction) > 0
+       and not bool_or(coalesce(ct.source_type = 'fx_revaluation' and ct.direction = -1, false))
   ), sales as (
     select i.id, i.contact_id, i.created_at, i.journal_entry_id,
            i.total_minor - coalesce((select sum(r.total_minor) from public.sales_returns r where r.invoice_id = i.id), 0) as net_total
@@ -303,31 +497,15 @@ begin
     select ct.contact_id, ct.created_at, ct.id::text, ct.amount_minor, 0::numeric
     from public.contact_transactions ct join bal on bal.contact_id = ct.contact_id
     where ct.org_id = p_org and ct.account_side = 'receivable' and ct.currency = v_cur and ct.kind = 'opening_balance' and ct.direction = 1
-  ), losses as (
-    select l.contact_id, l.created_at,
-           greatest(least(1 - l.amount_minor::numeric / nullif((
-             select sum(t.amount_minor::numeric * t.direction) from public.contact_transactions t
-             where t.org_id = p_org and t.contact_id = l.contact_id and t.account_side = 'receivable' and t.currency = v_cur
-               and t.created_at < l.created_at), 0), 1), 0) as f
-    from public.contact_transactions l join bal on bal.contact_id = l.contact_id
-    where l.org_id = p_org and l.account_side = 'receivable' and l.currency = v_cur
-      and l.kind = 'adjustment' and l.source_type = 'fx_revaluation' and l.direction = -1
-  ), kept as (
-    select src.contact_id, src.created_at, src.sid, src.amount, src.profit,
-           coalesce((select case when bool_or(l.f = 0) then 0
-                                 else round(exp(sum(ln(round(nullif(l.f, 0), 40)))), 30) end
-                     from losses l where l.contact_id = src.contact_id and l.created_at > src.created_at), 1) as k
-    from sources src
   ), spread as (
     select src.amount, src.profit, bal.b,
            sum(src.amount) over (partition by src.contact_id order by src.created_at desc, src.sid desc
                                  rows between unbounded preceding and current row) - src.amount as newer
-    from (select contact_id, created_at, sid, amount * k as amount, profit - amount * (1 - k) as profit
-          from kept where k > 0) src
-    join bal on bal.contact_id = src.contact_id
+    from sources src join bal on bal.contact_id = src.contact_id
   )
   select coalesce(sum(round(profit * greatest(least(amount, b - newer), 0)::numeric / amount)), 0)::bigint into v_pending
   from spread;
+  v_pending := v_pending + public.pending_profit_after_losses(p_org, v_cur);
 
   return jsonb_build_object(
     'currency', v_cur,
