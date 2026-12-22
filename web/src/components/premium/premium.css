@@ -164,7 +164,7 @@ html[data-theme="dark"] .premium .p-sidebar { background: linear-gradient(180deg
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .premium .p-search:hover { border-color: color-mix(in srgb, var(--p-royal) 40%, var(--p-line)); }
-.premium .p-search kbd { margin-inline-start: auto; font-family: Inter, sans-serif; font-size: 11px; border: 1px solid var(--p-line); border-radius: 6px; padding: 1px 6px; color: var(--p-muted); }
+.premium .p-search kbd { margin-inline-start: auto; font-family: var(--font-sama); font-size: 11px; border: 1px solid var(--p-line); border-radius: 6px; padding: 1px 6px; color: var(--p-muted); }
 .premium .p-icon-btn {
   position: relative; display: inline-grid; place-items: center; flex-shrink: 0;
   width: 46px; height: 46px; border-radius: 14px;
@@ -176,7 +176,7 @@ html[data-theme="dark"] .premium .p-sidebar { background: linear-gradient(180deg
 .premium .p-badge {
   position: absolute; top: -4px; inset-inline-end: -4px; min-width: 20px; height: 20px; padding: 0 5px;
   display: grid; place-items: center; border-radius: 999px; background: var(--p-red); color: #fff;
-  font-size: 11px; font-weight: 700; border: 2px solid var(--p-bg); font-family: Inter, sans-serif;
+  font-size: 11px; font-weight: 700; border: 2px solid var(--p-bg); font-family: var(--font-sama);
 }
 .premium .p-pill {
   display: inline-flex; align-items: center; gap: 6px; height: 46px; padding-inline: 12px; border-radius: 14px;
@@ -227,7 +227,7 @@ html[data-theme="dark"] .premium .p-sidebar { background: linear-gradient(180deg
 .premium button.p-kpi:hover { transform: translateY(-2px); box-shadow: var(--p-shadow-lg); }
 .premium .p-kpi > * { position: relative; }
 .premium .p-kpi .p-kpi-value { font-size: clamp(20px, 2.1vw, 27px); font-weight: 700; line-height: 1.15; letter-spacing: -0.01em; }
-.premium .p-trend { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; font-family: Inter, sans-serif; }
+.premium .p-trend { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; font-family: var(--font-sama); }
 .premium .p-trend.is-up { color: var(--p-green); background: var(--p-green-soft); }
 .premium .p-trend.is-down { color: var(--p-red); background: var(--p-red-soft); }
 .premium .p-trend.is-flat { color: var(--p-muted); background: var(--p-surface-2); }
@@ -283,7 +283,7 @@ html[data-theme="dark"] .premium .p-seg button[aria-pressed="true"], html[data-t
   border: 4px solid var(--p-bg); transition: transform 0.15s ease;
 }
 .premium .p-fab:active { transform: scale(0.94); }
-.premium .p-fab-label { font-size: 11.5px; font-weight: 700; color: var(--p-royal); padding: 4px 6px; margin-top: 3px; text-align: center; }
+.premium .p-fab-label { white-space: nowrap; font-size: 11.5px; font-weight: 700; color: var(--p-royal); padding: 4px 6px; margin-top: 3px; text-align: center; }
 
 /* Sheets */
 .premium .p-sheet-backdrop { background: rgba(10, 18, 36, 0.5); backdrop-filter: blur(2px); }
@@ -388,3 +388,15 @@ html[data-theme="dark"] .premium .p-fab-label, .premium[data-theme="dark"] .p-fa
 html:not([data-theme="dark"]) .premium [class*="text-[var(--p-gold"] { color: #8A5A00; }
 /* White digits on the counter dot, light and dark. */
 .premium .p-badge { background: #C62A3B; color: #fff; }
+
+/* Phones: the screen is for the content. Narrow edges and small gaps on every screen; touch targets
+   keep their size. Rows that run to the screen's edge (-mx-4 px-4) follow the narrower edge. */
+@media (max-width: 1023px) {
+  .premium { --p-radius: 14px; }
+  .premium .p-topbar { padding: max(env(safe-area-inset-top), 5px) 10px 5px; }
+  .premium .p-content { padding: 8px 8px calc(112px + env(safe-area-inset-bottom)); }
+  .premium .p-content .-mx-4 { margin-inline: -8px; padding-inline: 8px; }
+  .premium .p-card-head { padding: 10px 12px 0; }
+  .premium .p-kpi { padding: 10px 12px; }
+  .premium .p-tile { min-height: 84px; padding: 8px 6px; gap: 5px; border-radius: 14px; }
+}

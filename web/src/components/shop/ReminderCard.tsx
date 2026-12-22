@@ -16,7 +16,7 @@ export type ReminderCardData = {
 export const ReminderCard = forwardRef<HTMLDivElement, { d: ReminderCardData }>(function ReminderCard({ d }, ref) {
   return (
     <div ref={ref} dir="rtl" style={{
-      width: 360, padding: 24, background: "#ffffff", color: "#0f172a", fontFamily: "'IBM Plex Sans Arabic', Inter, sans-serif",
+      width: 360, padding: 24, background: "#ffffff", color: "#0f172a", fontFamily: "var(--font-sama)",
       borderRadius: 20, border: "1px solid #e2e8f0", boxSizing: "border-box",
     }}>
       <div style={{ background: "linear-gradient(135deg,#1E3A8A,#2563EB)", color: "#fff", borderRadius: 14, padding: "14px 16px" }}>

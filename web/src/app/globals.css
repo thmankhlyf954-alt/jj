@@ -1,11 +1,8 @@
 @import "tailwindcss";
 
-/* Self-hosted brand fonts (IBM Plex Sans Arabic for Arabic, Inter for Latin and digits). */
+/* Self-hosted brand font: Cairo, for Arabic, Latin and digits alike. */
 :root {
-  --font-sama: "Inter", "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
-}
-:root[lang="ar"], [dir="rtl"] {
-  --font-sama: "IBM Plex Sans Arabic", "Inter", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+  --font-sama: "Cairo Variable", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
 }
 .sama-font, body {
   font-family: var(--font-sama);

@@ -1,6 +1,6 @@
 "use client";
 
-// «صناديق المحل»: the four boxes as the owner sees the money, exact, from the ledger.
+// «صناديق المحل»: the boxes as the owner sees the money, exact, from the ledger.
 //   الصندوق — the cash; البضاعة — the goods on the shelf at cost; الأرباح — collected and still
 //   in customers' debts (it comes in with each payment); العام — what the shop is worth.
 // The last figures are kept on the device, so the card shows them offline (marked as such).
@@ -74,21 +74,28 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
   const stale = !fresh && boxes !== null;
   const [open, setOpen] = useState(false);
 
-  // One short tile per box, all the same size: the icon beside the name, the amount and its dollar
-  // value. Two to a row; a last one left alone sits in the middle (on a computer: five in one row). Tapping opens its screen.
-  const tile = (key: string, label: React.ReactNode, icon: React.ReactNode, v: bigint, cur: string, bg: string, onClick: () => void, opt: { foot?: React.ReactNode; alone?: boolean; expanded?: boolean } = {}) => (
-    <button type="button" onClick={onClick} data-box={key} key={key} aria-expanded={opt.expanded}
-      className={`flex min-h-[54px] min-w-0 items-center gap-2 rounded-xl px-2 py-1 text-start text-white transition active:scale-[0.98] ${opt.alone ? "col-span-2 w-[calc(50%-3px)] justify-self-center lg:col-span-1 lg:w-full" : ""}`} style={{ background: bg }}>
-      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/15">{icon}</span>
-      <span className="block min-w-0 flex-1">
-        <span className="block text-[11px] font-semibold leading-[14px]">{label}</span>
-        <TileAmount ctx={ctx} minor={v} currency={cur} foot={opt.foot} />
-      </span>
-    </button>
-  );
+  // One small tile per box, all of one size and one type size: the icon and the name, the amount,
+  // its dollar value. Three to a row, and a shorter last row sits in the middle (on a computer:
+  // five to a row). Tapping opens its screen.
+  type Box = { key: string; label: string; icon: React.ReactNode; v: bigint; cur: string; bg: string; onClick: () => void; pct?: number; expanded?: boolean };
+  const list: Box[] = boxes ? [
+    { key: "stock", label: tr("البضاعة", "Goods"), icon: <Package className="h-3 w-3" />, v: boxes.stock, cur: boxes.currency, bg: TONE.stock, onClick: () => go("stock") },
+    { key: "collected", label: boxes.profit < 0n ? tr("الخسارة", "Loss") : tr("ربح محصّل", "Collected"), icon: <PiggyBank className="h-3 w-3" />, v: boxes.collected, cur: boxes.currency,
+      bg: boxes.profit < 0n ? TONE.loss : TONE.profit, onClick: () => go("reports"), pct },
+    { key: "cash", label: boxes.cash < 0n ? tr("الصندوق (بالسالب)", "Cash (below zero)") : tr("الصندوق", "Cash"), icon: <Wallet className="h-3 w-3" />, v: boxes.cash, cur: boxes.currency,
+      bg: boxes.cash < 0n ? TONE.loss : TONE.cash, onClick: () => go("cash") },
+    // العام: what the shop is worth; tap for what it is made of.
+    { key: "general", label: tr("العام", "Overall"), icon: <Landmark className="h-3 w-3" />, v: boxes.worth, cur: boxes.currency, bg: TONE.general, onClick: () => setOpen((o) => !o), expanded: open },
+    ...boxes.otherCash.map((o) => ({ key: `cash-${o.currency}`, label: tr(`صندوق ${o.currency}`, `${o.currency} box`), icon: <Wallet className="h-3 w-3" />, v: o.minor, cur: o.currency,
+      bg: o.minor < 0n ? TONE.loss : TONE.other, onClick: () => go("cash") })),
+    { key: "pending", label: boxes.pending < 0n ? tr("خسارة في الديون", "Loss in debts") : tr("ربح في الديون", "Profit in debts"), icon: <HandCoins className="h-3 w-3" />, v: boxes.pending, cur: boxes.currency,
+      bg: boxes.pending < 0n ? TONE.loss : TONE.debts, onClick: () => go("debts") },
+  ] : [];
+  const longest = Math.max(0, ...list.map((b) => formatMinor(b.v, b.cur.toUpperCase() === ctx.currency.toUpperCase() ? ctx.decimals : 2).length));
+  const place = (i: number, n: number) => (n % 3 === 2 && i === n - 2 ? "col-start-2 lg:col-start-auto" : n % 3 === 1 && i === n - 1 ? "col-start-3 lg:col-start-auto" : "");
 
   return (
-    <section className="min-w-0 space-y-2" aria-labelledby="boxes-title" data-testid="shop-boxes">
+    <section className="min-w-0 space-y-1 lg:space-y-2" aria-labelledby="boxes-title" data-testid="shop-boxes">
       <div className="flex min-w-0 items-center justify-between gap-2 px-1">
         <h2 id="boxes-title" className="truncate text-[15px] font-extrabold">{tr("صناديق المحل", "Shop boxes")}</h2>
         <div className="flex shrink-0 items-center gap-2">
@@ -109,23 +116,22 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
                 : failed === "bad" ? tr("أرقام الصناديق لا تتطابق، فلم تُعرض. افتح «فحص البيانات» من الإعدادات.", "The box figures do not add up, so they are not shown. Open the data check in settings.")
                 : tr("تعذر تحميل الصناديق. اضغط زر التحديث.", "Could not load the boxes. Tap refresh.")}
             </p>
-          : <div className="grid grid-cols-2 gap-1.5 lg:grid-cols-5 lg:gap-2.5" aria-hidden>{[0, 1, 2, 3, 4].map((i) => <div key={i} className={`h-[54px] animate-pulse rounded-xl bg-[var(--p-surface-2,#F1F5F9)] ${i === 4 ? "col-span-2 w-[calc(50%-3px)] justify-self-center lg:col-span-1 lg:w-full" : ""}`} />)}</div>
+          : <div className="grid grid-cols-6 gap-1.5 lg:grid-cols-5 lg:gap-2.5" aria-hidden>{[0, 1, 2, 3, 4].map((i) => <div key={i} className={`col-span-2 h-[60px] animate-pulse rounded-xl bg-[var(--p-surface-2,#F1F5F9)] lg:col-span-1 ${place(i, 5)}`} />)}</div>
       ) : (
         <>
-          <div className="grid min-w-0 grid-cols-2 gap-1.5 lg:grid-cols-5 lg:gap-2.5">
-            {tile("stock", tr("البضاعة", "Goods"), <Package className="h-4 w-4" />, boxes.stock, boxes.currency, TONE.stock, () => go("stock"))}
-            {tile("collected", boxes.profit < 0n ? tr("الخسارة", "Loss") : tr("ربح محصّل", "Collected"), <PiggyBank className="h-4 w-4" />, boxes.collected, boxes.currency,
-              boxes.profit < 0n ? TONE.loss : TONE.profit, () => go("reports"),
-              { foot: <span className="num" dir="ltr"><span className="sr-only">{tr("نسبة الربح المحصّل", "Share of profit collected")} </span>{pct}%</span> })}
-            {tile("cash", boxes.cash < 0n ? tr("الصندوق (بالسالب)", "Cash (below zero)") : tr("الصندوق", "Cash"), <Wallet className="h-4 w-4" />, boxes.cash, boxes.currency,
-              boxes.cash < 0n ? TONE.loss : TONE.cash, () => go("cash"))}
-            {/* العام: what the shop is worth; tap for what it is made of. */}
-            {tile("general", <span className="flex items-center gap-1">{tr("العام", "Overall")}<ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden /></span>,
-              <Landmark className="h-4 w-4" />, boxes.worth, boxes.currency, TONE.general, () => setOpen((o) => !o), { expanded: open })}
-            {boxes.otherCash.map((o) => tile(`cash-${o.currency}`, tr(`صندوق ${o.currency}`, `${o.currency} box`), <Wallet className="h-4 w-4" />, o.minor, o.currency,
-              o.minor < 0n ? TONE.loss : TONE.other, () => go("cash")))}
-            {tile("pending", boxes.pending < 0n ? tr("خسارة في الديون", "Loss in debts") : tr("ربح في الديون", "Profit in debts"), <HandCoins className="h-4 w-4" />, boxes.pending, boxes.currency,
-              boxes.pending < 0n ? TONE.loss : TONE.debts, () => go("debts"), { alone: boxes.otherCash.length % 2 === 0 })}
+          <div className="grid min-w-0 auto-rows-fr grid-cols-6 gap-1.5 lg:grid-cols-5 lg:gap-2.5">
+            {list.map((b, i) => (
+              <button type="button" key={b.key} data-box={b.key} onClick={b.onClick} aria-expanded={b.expanded}
+                className={`col-span-2 flex min-w-0 flex-col justify-center rounded-xl px-1.5 py-1.5 text-start text-white transition active:scale-[0.98] lg:col-span-1 ${place(i, list.length)}`} style={{ background: b.bg }}>
+                <span className="flex min-w-0 items-center gap-[3px] text-[10.5px] font-semibold leading-[14px]">
+                  <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-white/15">{b.icon}</span>
+                  <span className="min-w-0">{b.label}</span>
+                  {b.expanded !== undefined && <ChevronDown className={`h-3 w-3 shrink-0 transition-transform ${b.expanded ? "rotate-180" : ""}`} aria-hidden />}
+                  {b.pct !== undefined && <span className="num ms-auto text-[9px]" dir="ltr"><span className="sr-only">{tr("نسبة الربح المحصّل", "Share of profit collected")} </span>{b.pct}%</span>}
+                </span>
+                <TileAmount ctx={ctx} minor={b.v} currency={b.cur} longest={longest} />
+              </button>
+            ))}
           </div>
           {open && (
             <div className="min-w-0 overflow-hidden rounded-2xl text-white" style={{ background: TONE.general }} data-box="general-detail">
@@ -160,7 +166,7 @@ function Line({ label, sign, v, ctx, cur }: { label: string; sign: string; v: bi
 /** A box's amount and, under it, its value in the other currency (the dollar). The type gets
  *  smaller as the figure gets longer and the currency code may move to its own line, so a whole
  *  figure always fits a small square; nothing is cut or rounded. */
-function TileAmount({ ctx, minor, currency, foot }: { ctx: ShopContext; minor: bigint; currency: string; foot?: React.ReactNode }) {
+function TileAmount({ ctx, minor, currency, longest }: { ctx: ShopContext; minor: bigint; currency: string; longest: number }) {
   const dual = useDual(ctx);
   const cur = currency.toUpperCase();
   const own = cur === ctx.currency.toUpperCase();
@@ -169,20 +175,15 @@ function TileAmount({ ctx, minor, currency, foot }: { ctx: ShopContext; minor: b
   const text = (neg ? "−" : "") + formatMinor(abs, own ? ctx.decimals : decimalsOf(cur, dual.decimals));
   const o = otherOf(ctx, dual, abs, cur);
   const oText = o ? (neg ? "−" : "") + formatMinor(o.minor, o.decimals) : "";
-  const big = text.length <= 10 ? "text-[16px]" : text.length <= 13 ? "text-[13.5px]" : "text-[12px]";
-  const small = oText.length <= 13 ? "text-[11px]" : "text-[9.5px]";
+  // The size follows the longest figure of all the boxes, so every box has the same one.
+  const big = longest <= 10 ? "text-[15px]" : longest <= 12 ? "text-[13px]" : "text-[11.5px]";
   return (
-    <span className="block min-w-0 leading-tight">
+    <span className="mt-0.5 block min-w-0 leading-tight">
       <span className="flex min-w-0 flex-wrap items-baseline justify-end gap-x-1 font-extrabold" dir="ltr">
         <span className={`num ${big}`}><Breakable text={text} /></span>
-        {!own && <span className="text-[9.5px] font-bold">{cur}</span>}
+        {!own && <span className="text-[9px] font-bold">{cur}</span>}
       </span>
-      {(o || foot) && (
-        <span className={`flex min-w-0 flex-wrap items-baseline justify-end gap-x-2 font-semibold ${small}`} dir="ltr">
-          {foot}
-          {o && <span className="num min-w-0">≈ <Breakable text={oText} /> {symbolOf(o.currency)}</span>}
-        </span>
-      )}
+      {o && <span className="num block text-end text-[10.5px] font-semibold" dir="ltr">≈ <Breakable text={oText} /> {symbolOf(o.currency)}</span>}
     </span>
   );
 }
