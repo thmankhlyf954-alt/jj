@@ -127,7 +127,9 @@ function warmUp() {
 /** Sign out and forget the shop context saved for offline use on this device. */
 function signOutClean() {
   clearDeviceCaches();
-  return supabase.auth.signOut();
+  // This device, whatever the connection: the plain sign-out keeps the session when the server
+  // cannot be reached, and the next person would open this account.
+  return supabase.auth.signOut({ scope: "local" });
 }
 const BRANCH_KEY = "sama-branch:";
 // The journal/accounts, warehouses and company sections of ProWorkspace have no tab any more,

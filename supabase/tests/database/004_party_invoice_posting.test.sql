@@ -405,7 +405,7 @@ insert into public.stock_movements(
   'e2000000-0000-0000-0000-000000000001',2000,102,'c2000000-0000-0000-0000-000000000001');
 set local role authenticated;
 
-select public.post_journal_entry(
+select public.post_journal_entry_safe(
  'a2000000-0000-0000-0000-000000000001',
  'e2000000-0000-0000-0000-000000000001',
  current_date,'Opening weighted-average inventory','opening-wavg-stock-1',

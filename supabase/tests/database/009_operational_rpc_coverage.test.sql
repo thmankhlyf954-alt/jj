@@ -27,7 +27,7 @@ select lives_ok(
   $$select public.upsert_quick_product(current_setting('test.org_id')::uuid,'Quick Test Product','USD','1250','500',true)$$,
   'quick product RPC creates or updates an organization-scoped product'
 );
-select public.post_journal_entry(
+select public.post_journal_entry_safe(
   current_setting('test.org_id')::uuid,
   current_setting('test.branch_id')::uuid,
   current_date,
@@ -504,7 +504,7 @@ select set_config('test.cash_destination_box',(
   where org_id=current_setting('test.org_id')::uuid and name='Transfer Destination Box'
 ),true);
 
-select public.post_journal_entry(
+select public.post_journal_entry_safe(
   current_setting('test.org_id')::uuid,
   current_setting('test.branch_id')::uuid,
   current_date,
@@ -605,7 +605,7 @@ select is(
   'cashbox transfer is recorded once in the audit log'
 );
 select lives_ok(
-  $query$select public.post_journal_entry(
+  $query$select public.post_journal_entry_safe(
     current_setting('test.org_id')::uuid,
     current_setting('test.branch_id')::uuid,
     current_date,
@@ -671,7 +671,7 @@ insert into public.cashboxes(org_id,branch_id,name,currency,account_id) values
  (current_setting('test.org_id')::uuid,null,'General Source Box','USD','dc000000-0000-0000-0000-000000000004'),
  (current_setting('test.org_id')::uuid,null,'General Destination Box','USD','dc000000-0000-0000-0000-000000000005');
 
-select public.post_journal_entry(
+select public.post_journal_entry_safe(
  current_setting('test.org_id')::uuid,null,current_date,
  'Opening general cashbox balance','ops-global-cashbox-opening-1',
  jsonb_build_array(

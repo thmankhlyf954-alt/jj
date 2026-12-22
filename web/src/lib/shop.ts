@@ -4,7 +4,8 @@ import { normalizeRate } from "./fx.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { computeInvoice, roundDiv } from "./invoice.ts";
 import type { Receipt } from "./share.ts";
-import { operationKey, settleOperation, isNetworkError, pendingOperations } from "./op-key.ts";
+import { operationKey, settleOperation, isNetworkError, isRetry, isSignInLapse, pendingOperations } from "./op-key.ts";
+import { allRows } from "./all-rows.ts";
 import { resolveBranchSelection } from "./branch-selection.ts";
 import { localizeErrorText } from "./rpc-errors.ts";
 import { parseCashShift, type CashShift } from "./till.ts";
@@ -101,13 +102,14 @@ async function keyed<T>(
   try { res = await run(key, date); }
   catch (e) {
     const m = e instanceof Error ? e.message : String(e);
-    if (!isNetworkError(m)) settleOperation(slot);
+    if (!notNow(m)) settleOperation(slot);
     fail(failPrefix, isNetworkError(m) ? lost : m);
   }
   if (res.error) {
     // Only a transport failure may have committed on the server; a refusal never did, so the
-    // next attempt is a new operation with a fresh key and today's date.
-    if (!isNetworkError(res.error.message)) settleOperation(slot);
+    // next attempt is a new operation with a fresh key and today's date. A lapsed sign-in says
+    // nothing about an earlier attempt whose answer was lost: the key stays.
+    if (!notNow(res.error.message)) settleOperation(slot);
     fail(failPrefix, isNetworkError(res.error.message) ? lost : res.error.message);
   }
   settleOperation(slot);
@@ -405,8 +407,8 @@ function hasCache(key: string): boolean {
 }
 
 async function listProductsOnline(sb: SupabaseClient, ctx: ShopContext): Promise<ShopProduct[]> {
-  const query = (cols: string) => sb.from("v_products_safe").select(cols)
-    .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).order("name");
+  const query = (cols: string) => allRows((from, to) => sb.from("v_products_safe").select(cols)
+    .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).order("name").order("id").range(from, to));
   const missing = (e: { message: string; code?: string } | null, re: RegExp) => !!e && re.test(`${e.message} ${e.code ?? ""}`);
   let { data, error } = await query(`${PRODUCT_COLS}, list_currency, list_price_minor, pack_size`);
   // A database without 0060 has no carton size, and one without 0057 no list prices: items still load.
@@ -419,10 +421,10 @@ async function listProductsOnline(sb: SupabaseClient, ctx: ShopContext): Promise
 export async function listContacts(sb: SupabaseClient, ctx: ShopContext, kind: "customer" | "supplier"): Promise<ShopContact[]> {
   const key = cacheKey(kind === "customer" ? "customers" : "suppliers", ctx.orgId, ctx.currency);
   try {
-    const { data, error } = await sb.from("v_contacts_safe").select("id, name, kind, phone, currency")
-      .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).in("kind", [kind, "both"]).order("name");
+    const { data, error } = await allRows<ShopContact>((from, to) => sb.from("v_contacts_safe").select("id, name, kind, phone, currency")
+      .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).in("kind", [kind, "both"]).order("name").order("id").range(from, to));
     if (error) fail("تعذر تحميل الأسماء", error.message);
-    const list = (data ?? []) as ShopContact[];
+    const list = data ?? [];
     saveCache(key, list);
     // Names added offline and not sent yet stay visible until the server has them.
     return offlineContacts(ctx, kind, list);
@@ -457,7 +459,7 @@ export function queueOfflineContact(ctx: ShopContext, name: string, kind: "custo
     return same.localId;
   }
   const item = makeOfflineContact({ orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, name, kind, phone, date: todayISO() });
-  return enqueue(ctx, adoptPending(ctx, `contact:${ctx.orgId}`, contactPayload(ctx, name, kind, phone), "shop-contact", item)).localId;
+  return enqueue(ctx, `contact:${ctx.orgId}`, adoptPending(ctx, `contact:${ctx.orgId}`, contactPayload(ctx, name, kind, phone), "shop-contact", item)).localId;
 }
 
 /**
@@ -629,18 +631,19 @@ function realIdOf(ctx: Pick<ShopContext, "orgId" | "userId">, id: string | null)
   return id && isLocalId(id) ? readIdMap(idMapKey(ctx.orgId, ctx.userId)).get(id) ?? id : id;
 }
 
-/** Takes over a lost online attempt's key and date (if any), then frees the slot for the next operation. */
+/** Takes over a lost online attempt's key and date (if any). enqueue() frees the slot. */
 function adoptPending<T extends OutboxItem>(ctx: ShopContext, scope: string, payload: unknown, prefix: string, item: T): T {
   const slot = `${ctx.userId}:${scope}`;
   const pending = operationKey(slot, payload, prefix, item.date);
-  settleOperation(slot);
   // Its online attempt may have reached the server: in doubt from the start (attempts > 0).
   return pending.reused ? { ...item, key: pending.key, date: pending.date, attempts: Math.max(1, item.attempts), copiesUnsure: true } : item;
 }
 
-function enqueue<T extends OutboxItem>(ctx: ShopContext, item: T): T {
+/** Keeps the operation on the device, then frees its slot: if it cannot be kept, a retry still has the key. */
+function enqueue<T extends OutboxItem>(ctx: ShopContext, scope: string | null, item: T): T {
   const box = outboxKey(ctx.orgId, ctx.userId);
   writeOutbox(box, [...readOutbox(box), item]);
+  if (scope) settleOperation(`${ctx.userId}:${scope}`);
   return item;
 }
 
@@ -662,9 +665,9 @@ export function queueOfflineTrade(ctx: ShopContext, kind: "sales" | "purchase", 
     paidMinor, totalMinor: cartTotal(active), date: todayISO(),
   });
   // Only a trade of saved items and a known person can be the copy of a lost online attempt.
-  if (wire.some((w) => !w.product_id) || isLocalId(contactId)) return enqueue(ctx, trade);
+  if (wire.some((w) => !w.product_id) || isLocalId(contactId)) return enqueue(ctx, null, trade);
   const { payload } = tradePayload(ctx, kind, contactId, wire.map(({ name: _n, barcode: _b, ...w }) => w), paidMinor);
-  return enqueue(ctx, adoptPending(ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", trade));
+  return enqueue(ctx, `trade:${ctx.orgId}:${kind}`, adoptPending(ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", trade));
 }
 
 /** Kept for existing callers: a sale of saved items. */
@@ -676,7 +679,7 @@ export function queueOfflineExpense(ctx: ShopContext, amountMinor: bigint, what:
   if (!opts.force) checkOfflineCash(ctx, amountMinor);
   const memo = expenseMemo(what, note);
   const item = makeOfflineExpense({ orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, amountMinor, memo, date: todayISO() });
-  return enqueue(ctx, adoptPending(ctx, `expense:${ctx.orgId}`, expensePayload(ctx, amountMinor, memo), "shop-exp", item));
+  return enqueue(ctx, `expense:${ctx.orgId}`, adoptPending(ctx, `expense:${ctx.orgId}`, expensePayload(ctx, amountMinor, memo), "shop-exp", item));
 }
 
 /**
@@ -694,21 +697,33 @@ export function queueOfflinePayment(ctx: ShopContext, b: Balance, amountMinor: b
     // b.amount already includes what is queued when it comes from offlineBalances().
     availableMinor: b.amount, date: todayISO(),
   });
-  if (isLocalId(b.contactId)) return enqueue(ctx, item);
-  return enqueue(ctx, adoptPending(ctx, `pay:${ctx.orgId}:${b.contactId}`, paymentPayload(ctx, b, amountMinor), "shop-pay", item));
+  if (isLocalId(b.contactId)) return enqueue(ctx, null, item);
+  return enqueue(ctx, `pay:${ctx.orgId}:${b.contactId}`, adoptPending(ctx, `pay:${ctx.orgId}:${b.contactId}`, paymentPayload(ctx, b, amountMinor), "shop-pay", item));
 }
 
-/** Id of an active item with this barcode (or name); null if none; undefined when it cannot be read now. */
-async function findItem(sb: SupabaseClient, orgId: string, currency: string, name: string, barcode: string | null): Promise<string | null | undefined> {
+/** Id of an active item with this barcode (or name); null if none; the error when it cannot be read now. */
+async function findItem(sb: SupabaseClient, orgId: string, currency: string, name: string, barcode: string | null): Promise<string | null | { error: string }> {
   try {
     let q = sb.from("v_products_safe").select("id, name, sku").eq("org_id", orgId).eq("currency", currency).eq("is_active", true);
     q = barcode ? q.eq("sku", barcode) : q.ilike("name", name.trim().replace(/[\\%_]/g, (c) => `\\${c}`));
     const { data, error } = await q.limit(5);
-    if (error) return isNetworkError(error.message) ? undefined : null;
+    if (error) return { error: error.message }; // unknown is not «new»: saving it again could replace its price
     const rows = (data ?? []) as Array<{ id: string; name: string; sku: string | null }>;
     const hit = barcode ? rows[0] : rows.find((r) => r.name.trim().toLowerCase() === name.trim().toLowerCase());
     return hit?.id ?? null;
-  } catch { return undefined; }
+  } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; }
+}
+
+/** No answer about the operation itself: it stays in the queue and is sent again. */
+const notNow = (message: string) => isNetworkError(message) || isSignInLapse(message);
+
+/** A failed send. «answered»: the server was reached (a status or an error of its own came back). */
+function unsent(message: string): SendResult {
+  const network = notNow(message);
+  const status = /\(HTTP \d+\)/.exec(message)?.[0];
+  if (!network) return { ok: false, network, message: localizeErrorText(message) };
+  if (status) return { ok: false, network, answered: true, message: `الخادم لم يُكمل العملية بعد ${status}` };
+  return isSignInLapse(message) ? { ok: false, network, answered: true, message: "الخادم لم يقبل دخول هذا الجهاز: اخرج ثم ادخل من جديد" } : { ok: false, network, message };
 }
 
 /**
@@ -739,13 +754,16 @@ export async function sendOffline(sb: SupabaseClient, s: OutboxItem, ids: Map<st
           // An item that exists by now (made on another device, or by an earlier send) is used as
           // it is: an old queued price must never replace its current price or cost.
           const found = await findItem(sb, s.orgId, s.currency, l.name, l.barcode ?? null);
-          if (found === undefined) return { ok: false, network: true, message: "network" };
+          if (found && typeof found === "object") {
+            const why = unsent(found.error);
+            return why.ok || why.network ? why : { ok: false, network: true, answered: true, message: why.message };
+          }
           if (found) { lines.push({ product_id: found, qty_milli: l.qty_milli, unit_minor: l.unit_minor }); continue; }
           const price = s.kind === "sales" ? l.unit_minor : "0", cost = s.kind === "purchase" ? l.unit_minor : "0";
           const r = l.barcode
             ? await sb.rpc("upsert_barcode_product", { p_org: s.orgId, p_sku: l.barcode, p_name: l.name.trim(), p_currency: s.currency, p_price_minor: price, p_cost_minor: cost, p_track_stock: s.kind === "purchase" })
             : await sb.rpc("upsert_quick_product", { p_org: s.orgId, p_name: l.name.trim(), p_currency: s.currency, p_price_minor: price, p_cost_minor: cost, p_track_stock: s.kind === "purchase" });
-          if (r.error) return { ok: false, network: isNetworkError(r.error.message), message: localizeErrorText(r.error.message) };
+          if (r.error) return unsent(r.error.message);
           pid = (r.data as { id?: string } | null)?.id ?? "";
           if (!pid) return { ok: false, network: false, message: `تعذر حفظ الصنف «${l.name.trim()}»` };
         }
@@ -766,7 +784,7 @@ export async function sendOffline(sb: SupabaseClient, s: OutboxItem, ids: Map<st
         p_currency: s.currency, p_amount_minor: s.amountMinor, p_date: s.date, p_key: s.key,
       });
     }
-    if (res.error) return { ok: false, network: isNetworkError(res.error.message), message: localizeErrorText(res.error.message) };
+    if (res.error) return unsent(res.error.message);
     const ok = s.op === "trade" ? !!(res.data as { invoice_id?: string } | null)?.invoice_id : typeof res.data === "string" && res.data.length > 0;
     if (!ok) return { ok: false, network: false, message: "لم تُسجَّل العملية" };
     return s.op === "trade" && (res.data as { replayed?: boolean }).replayed === true ? { ok: true, replayed: true } : { ok: true };
@@ -803,8 +821,10 @@ async function recordedKeys(sb: SupabaseClient, orgId: string, items: OutboxItem
     for (let i = 0; i < keys.length; i += 50) {
       const { data, error } = await sb.from(table).select(id === col ? col : `${id}, ${col}`).eq("org_id", orgId).in(col, keys.slice(i, i + 50));
       if (error) {
-        if (isNetworkError(error.message)) throw new Error(error.message);
-        return; // not readable for this role: it stays queued until its resend is answered
+        // Not readable for this role: it stays queued until its resend is answered. Anything else
+        // means the figures cannot be trusted now.
+        if (error.code === "42501") return;
+        throw new Error(error.message);
       }
       for (const r of (data ?? []) as unknown as Array<Record<string, unknown>>) {
         const key = own.get(String(r[col]));
@@ -898,6 +918,15 @@ async function readConfirmed<T>(sb: SupabaseClient, ctx: Device, read: () => Pro
 let syncing: Promise<{ sent: number; failed: number; pending: number }> | null = null;
 
 /** Sends everything queued on this device for this user; safe to call often (one run at a time). */
+async function signedInAs(sb: SupabaseClient, userId: string): Promise<boolean> {
+  const auth = (sb as Partial<SupabaseClient>).auth;
+  if (!auth?.getSession) return true;
+  try {
+    const { data } = await auth.getSession();
+    return data.session?.user?.id === userId;
+  } catch { return false; }
+}
+
 export function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | "userId">): Promise<{ sent: number; failed: number; pending: number }> {
   if (syncing) return syncing;
   syncing = (async () => {
@@ -905,6 +934,9 @@ export function syncOutbox(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | 
     const idsKey = idMapKey(ctx.orgId, ctx.userId);
     const items = readOutbox(box);
     if (!items.some((s) => s.status === "pending")) return { sent: 0, failed: 0, pending: 0 };
+    // Without a valid sign-in of this user the server refuses everything, and right operations would
+    // be marked as refused: they wait for the sign-in instead.
+    if (!(await signedInAs(sb, ctx.userId))) return { sent: 0, failed: 0, pending: items.filter((s) => s.status === "pending").length };
     const ids = readIdMap(idsKey);
     const sent: OutboxItem[] = [];
     const before = new Map(items.map((s) => [s.key, JSON.stringify(s)]));
@@ -1058,8 +1090,8 @@ export function loadDebtsOnline(sb: SupabaseClient, ctx: ShopContext): Promise<{
 
 async function readDebts(sb: SupabaseClient, ctx: ShopContext): Promise<{ rows: Balance[]; linked: Map<string, LinkedDebt> }> {
   const [{ data, error }, linked] = await Promise.all([
-    sb.from("v_contact_balances").select("contact_id, name, phone, account_side, currency, balance_minor")
-      .eq("org_id", ctx.orgId).eq("currency", ctx.currency).not("account_side", "is", null),
+    allRows((from, to) => sb.from("v_contact_balances").select("contact_id, name, phone, account_side, currency, balance_minor")
+      .eq("org_id", ctx.orgId).eq("currency", ctx.currency).not("account_side", "is", null).order("contact_id").order("account_side").range(from, to)),
     listLinkedDebts(sb, ctx),
   ]);
   if (error) fail("تعذر تحميل الديون", error.message);
@@ -1166,13 +1198,13 @@ export function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFi
 async function readToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFigures> {
   const day = todayISO();
   const [sales, dash, balances, stock, products, summary] = await Promise.all([
-    sb.from("v_invoices_safe").select("id, total_minor").eq("org_id", ctx.orgId).eq("kind", "sales").eq("status", "posted")
-      .eq("currency", ctx.currency).eq("issue_date", day),
+    allRows((from, to) => sb.from("v_invoices_safe").select("id, total_minor").eq("org_id", ctx.orgId).eq("kind", "sales").eq("status", "posted")
+      .eq("currency", ctx.currency).eq("issue_date", day).order("id").range(from, to)),
     sharedRead(`exec:${ctx.orgId}`, () => sb.rpc("get_executive_dashboard", { p_org: ctx.orgId, p_stagnant_days: 30 })),
     // Never the saved copy here: it has the queue added already, and the screen adds it again.
     freshBalances(sb, ctx),
-    sb.from("v_stock_on_hand").select("product_id, qty_milli").eq("org_id", ctx.orgId),
-    sb.from("v_products_safe").select("id, name, track_stock").eq("org_id", ctx.orgId).eq("is_active", true),
+    allRows((from, to) => sb.from("v_stock_on_hand").select("product_id, branch_id, qty_milli").eq("org_id", ctx.orgId).order("product_id").order("branch_id").range(from, to)),
+    allRows((from, to) => sb.from("v_products_safe").select("id, name, track_stock").eq("org_id", ctx.orgId).eq("is_active", true).order("id").range(from, to)),
     sharedRead(`fin:${ctx.orgId}:${day}:${day}`, () => sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: day, p_to: day })),
   ]);
   if (sales.error) fail("تعذر تحميل مبيعات اليوم", sales.error.message);
@@ -1614,14 +1646,17 @@ export function averageCost(item: Pick<StockItem, "ownQtyMilli" | "ownValueMinor
 export async function listInventory(sb: SupabaseClient, ctx: ShopContext): Promise<StockItem[]> {
   const [products, valued] = await Promise.all([
     listProducts(sb, ctx),
-    sb.from("v_stock_value_by_branch").select("product_id, qty_milli, branch_id, value_minor").eq("org_id", ctx.orgId),
+    allRows<StockRow>((from, to) => sb.from("v_stock_value_by_branch").select("product_id, qty_milli, branch_id, value_minor").eq("org_id", ctx.orgId)
+      .order("product_id").order("branch_id").range(from, to)),
   ]);
-  let rows = valued.data as StockRow[] | null;
+  let rows = valued.data;
   if (valued.error) {
+    if (isNetworkError(valued.error.message)) fail("تعذر تحميل الكميات", valued.error.message);
     // A database without 0061: quantities only, valued at the card cost as before.
-    const stock = await sb.from("v_stock_on_hand").select("product_id, qty_milli, branch_id").eq("org_id", ctx.orgId);
+    const stock = await allRows<StockRow>((from, to) => sb.from("v_stock_on_hand").select("product_id, qty_milli, branch_id").eq("org_id", ctx.orgId)
+      .order("product_id").order("branch_id").range(from, to));
     if (stock.error) fail("تعذر تحميل الكميات", stock.error.message);
-    rows = (stock.data ?? []).map((r) => ({ ...(r as StockRow), value_minor: null }));
+    rows = (stock.data ?? []).map((r) => ({ ...r, value_minor: null }));
   }
   const by = stockByProduct(rows ?? [], ctx.branchId);
   return products.map((p) => {
@@ -1635,7 +1670,7 @@ export async function listInventory(sb: SupabaseClient, ctx: ShopContext): Promi
  *  cannot tell (older database or offline): then no item is called stagnant. */
 export async function listSalesActivity(sb: SupabaseClient, ctx: ShopContext): Promise<Map<string, { lastSoldAt: number | null; lastInAt: number | null }> | null> {
   try {
-    const { data, error } = await sb.rpc("get_product_sales_activity", { p_org: ctx.orgId });
+    const { data, error } = await allRows((from, to) => sb.rpc("get_product_sales_activity", { p_org: ctx.orgId }).order("product_id").range(from, to));
     if (error || !Array.isArray(data)) return null;
     const at = (v: unknown) => { const t = typeof v === "string" ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null; };
     const m = new Map<string, { lastSoldAt: number | null; lastInAt: number | null }>();
@@ -1714,8 +1749,17 @@ export async function recordStockCount(sb: SupabaseClient, ctx: ShopContext, ite
   if (delta === 0n) return;
   if (countedMilli < 0n) fail("الكمية لا تكون سالبة");
   if (delta > 0n && unitCostMinor <= 0n) fail("اكتب سعر الشراء أولاً حتى تُحسب قيمة الزيادة");
-  const payload = { branch: ctx.branchId, product: item.id, delta, cost: delta > 0n ? unitCostMinor : null };
-  await keyed(ctx, `count:${ctx.orgId}:${item.id}`, payload, "shop-count", (key, date) => sb.rpc("record_inventory_adjustment", {
+  // The difference is right only against the quantity the server has now: something sold or received
+  // since the list was read would be counted twice. A retry of a count whose reply was lost goes on.
+  const scope = `count:${ctx.orgId}:${item.id}`;
+  const payload = { branch: ctx.branchId, product: item.id, seen: item.qtyMilli, delta, cost: delta > 0n ? unitCostMinor : null };
+  if (!isRetry(`${ctx.userId}:${scope}`, payload)) {
+    const live = await sb.from("v_stock_on_hand").select("product_id, qty_milli, branch_id").eq("org_id", ctx.orgId).eq("product_id", item.id);
+    if (live.error) fail("لم يُسجَّل الجرد", live.error.message);
+    const now = stockByProduct((live.data ?? []) as StockRow[], ctx.branchId).get(item.id)?.qty ?? 0n;
+    if (now !== item.qtyMilli) fail("لم يُسجَّل الجرد", "تغيّرت كمية هذا الصنف منذ فتحت القائمة. حدّث المخزون ثم أعد العد");
+  }
+  await keyed(ctx, scope, payload, "shop-count", (key, date) => sb.rpc("record_inventory_adjustment", {
     p_org: ctx.orgId, p_branch: ctx.branchId, p_product: item.id, p_delta_qty_milli: delta.toString(),
     p_unit_cost_minor: delta > 0n ? unitCostMinor.toString() : null,
     p_reason: delta > 0n ? "جرد: زيادة" : "جرد: نقص", p_date: date, p_key: key,

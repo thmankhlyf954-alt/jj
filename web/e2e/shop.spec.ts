@@ -675,7 +675,7 @@ test("boxes: a very large amount is shown whole inside its small box, never cut"
 test("inventory alerts: out of stock and stagnant are flagged, counted, and filter the list", async ({ page }) => {
   await mockBackend(page);
   const day = 86_400_000;
-  await page.route("https://mock.supabase.co/rest/v1/rpc/get_product_sales_activity", (r) => r.fulfill({ json: [
+  await page.route("https://mock.supabase.co/rest/v1/rpc/get_product_sales_activity*", (r) => r.fulfill({ json: [
     { product_id: "p1", last_sold_at: new Date(Date.now() - 45 * day).toISOString(), last_in_at: new Date(Date.now() - 90 * day).toISOString() },
   ] }));
   await page.goto("/");

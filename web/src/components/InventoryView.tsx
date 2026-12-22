@@ -1,6 +1,7 @@
 "use client";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Package, Pencil, Plus, RefreshCw, X } from "lucide-react";
+import { allRows } from "@/lib/all-rows";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { resolveBranchSelection } from "@/lib/branch-selection";
@@ -71,7 +72,7 @@ export function InventoryView({ orgId, role, branches, currencies, defaultCurren
     if (orgChanged || branchChanged) { setStock({}); setUnassignedStock({}); }
     setLoadError(null);
     setBusy(true);
-    const pRes = await supabase.from("v_products_safe").select("*").eq("org_id", orgId).order("name");
+    const pRes = await allRows<Product>((from, to) => supabase.from("v_products_safe").select("*").eq("org_id", orgId).order("name").order("id").range(from, to));
     if (requestId !== loadRequestRef.current) return;
     if (pRes.error) {
       setLoadError(`تعذر تحميل المنتجات: ${pRes.error.message}`);
@@ -80,9 +81,9 @@ export function InventoryView({ orgId, role, branches, currencies, defaultCurren
       return;
     }
     setProducts((pRes.data as Product[]) ?? []);
-    const sRes = await supabase.from("v_stock_on_hand_by_branch")
+    const sRes = await allRows((from, to) => supabase.from("v_stock_on_hand_by_branch")
       .select("branch_id,product_id,qty_milli")
-      .eq("org_id", orgId);
+      .eq("org_id", orgId).order("product_id").order("branch_id").range(from, to));
     if (requestId !== loadRequestRef.current) return;
     if (sRes.error) {
       setLoadError(`تعذر تحميل أرصدة المخزون: ${sRes.error.message}`);

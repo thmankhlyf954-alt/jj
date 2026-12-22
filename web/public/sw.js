@@ -11,6 +11,21 @@ const STATIC_ASSETS = [assetUrl("offline.html"), assetUrl("icons/sama-icon.svg")
 const SHELL = assetUrl("");
 // How long the page waits for the network before opening the kept copy.
 const NAV_WAIT_MS = 3500;
+
+// Keeps the new page only once its scripts are kept: a page without them opens to nothing offline.
+// Until then the previous page stays, with its own scripts.
+async function keepShell(cache, response) {
+  const html = await response.clone().text();
+  const files = new Set();
+  for (const m of html.matchAll(/(?:_next\/)?(static\/(?:chunks|css|media)\/[^"'\\\s)<>]+)/g)) files.add(assetUrl(`_next/${m[1]}`));
+  await Promise.all([...files].map(async (path) => {
+    if (await cache.match(path)) return;
+    const file = await fetch(path);
+    if (!file.ok) throw new Error(`not kept: ${path}`);
+    await cache.put(path, file);
+  }));
+  await cache.put(SHELL, response);
+}
 const NEXT_STATIC_PREFIX = assetUrl("_next/static/");
 const ICONS_PREFIX = assetUrl("icons/");
 // The on-device image model (4.4 MB, shipped in /models/): kept after its first use, so
@@ -45,10 +60,9 @@ self.addEventListener("fetch", (event) => {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
       const isShell = url.pathname === SHELL || url.pathname === `${SHELL}index.html`;
-      const network = fetch(request).then((response) => {
-        if (isShell && response.ok && response.type === "basic") cache.put(SHELL, response.clone());
-        return response;
-      });
+      const network = fetch(request);
+      // Before anything reads the answer, and outliving it: the page may open from the kept copy meanwhile.
+      if (isShell) event.waitUntil(network.then((r) => (r.ok && r.type === "basic" ? keepShell(cache, r.clone()) : undefined)).catch(() => undefined));
       const kept = isShell ? await cache.match(SHELL) : undefined;
       if (!kept) {
         return network.catch(async () => (await cache.match(assetUrl("offline.html"))) || Response.error());

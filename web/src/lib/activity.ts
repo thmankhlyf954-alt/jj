@@ -17,7 +17,11 @@ export type Activity = {
 export const CANCELLABLE: ReadonlySet<ActivityKind> = new Set<ActivityKind>(["sale", "expense", "purchase", "received", "paid"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** A till shortage is listed with the expenses, but it is corrected by counting again. */
+const TILL_COUNT = /^عجز صندوق /;
+
 export function canCancel(a: Activity): boolean {
+  if (a.kind === "expense" && TILL_COUNT.test(a.party ?? "")) return false;
   return CANCELLABLE.has(a.kind) && !!a.id && !a.voided;
 }
 

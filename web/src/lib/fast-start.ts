@@ -14,7 +14,7 @@ function store(): KV | null {
 export const CTX_KEY = "sama-ctx";
 const TODAY_PREFIX = "sama-today:";
 /** Device copies of shop data (not the unsent-sales queue, which must survive a sign-out). */
-const CACHE_PREFIXES = [CTX_KEY, TODAY_PREFIX, "sama-cache:"];
+const CACHE_PREFIXES = [CTX_KEY, TODAY_PREFIX, "sama-cache:", "sama-boxes:"];
 
 /** JSON that keeps bigint exactly: {"$b":"123"}. */
 export function toJson(v: unknown): string {
@@ -102,5 +102,34 @@ export function fetchWithTimeout(ms: number | ((method: string) => number), base
         throw e;
       })
       .finally(() => clearTimeout(timer));
+  };
+}
+
+// Answers of the database itself that only mean "not now": nothing was recorded (no connection or
+// pool, shutting down, too slow, a lock, a deadlock). 53400 is the shop's plan limit: a refusal.
+const TRY_AGAIN = /^(PGRST00\d|57014|57P0\d|53[0-3]\d\d|40001|40P01|55P03)$/;
+
+// Functions that only read. A read that fails is shown as an error with another try, never as if the
+// phone were offline: an old or empty copy would look like the shop's real figures.
+const READS = /\/rpc\/(get_|list_|is_|session_|[a-z_]*_(context|signature|check)$|owner_(list|overview|sales|subscriptions))/;
+
+/**
+ * An answer from the gateway instead of the database (502, 504, 520, too many requests...) does not
+ * tell whether the operation was recorded: it may have been, with its reply lost. It becomes a lost
+ * connection, so money operations keep their key and the offline queue keeps waiting. A refusal of
+ * the database carries its own code and passes through. Writes only.
+ */
+export function gatewayErrorsAsLost(base: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    const res = await base(input, init);
+    if (res.status < 500 && res.status !== 408 && res.status !== 429) return res;
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (method === "GET" || method === "HEAD" || !url.includes("/rest/v1/") || READS.test(url.split("?")[0])) return res;
+    if (res.status >= 500) {
+      const code = await res.clone().json().then((b: { code?: unknown } | null) => b?.code, () => undefined);
+      if (typeof code === "string" && code && !TRY_AGAIN.test(code)) return res;
+    }
+    throw new TypeError(`network request failed (HTTP ${res.status})`);
   };
 }

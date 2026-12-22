@@ -3,6 +3,7 @@ import { contextForBranch, recordTrade } from "@/lib/shop";
 import { operationKey, settleOperation } from "@/lib/op-key";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, Send, ShieldCheck, Sparkles, TrendingUp, Users, Wand2, Zap } from "lucide-react";
+import { allRows } from "@/lib/all-rows";
 import { supabase } from "@/lib/supabase";
 import { collectDebt } from "@/lib/collect-debt";
 import { invokeAiCfo, invokeAiCommand, type AiCommandResult, type AiQuota } from "@/lib/aiBrain";
@@ -53,7 +54,7 @@ export function SmartAiHub({ mode, orgId, role, branches, accounts, currencies, 
     const requestId = ++loadRequestRef.current;
     const [dRes, pRes] = await Promise.all([
       supabase.rpc("get_debts_aging_report", { p_org: orgId }),
-      supabase.from("products").select("id,name,track_stock").eq("org_id", orgId),
+      allRows<ProductBrief>((from, to) => supabase.from("products").select("id,name,track_stock").eq("org_id", orgId).order("id").range(from, to)),
     ]);
     if (requestId !== loadRequestRef.current) return;
     const debtRows = (dRes.data as { contacts?: ContactRow[] } | null)?.contacts ?? [];
@@ -65,10 +66,10 @@ export function SmartAiHub({ mode, orgId, role, branches, accounts, currencies, 
       return;
     }
 
-    const sRes = await supabase.from("v_stock_on_hand_by_branch")
-      .select("product_id,qty_milli")
+    const sRes = await allRows<{ product_id: string; qty_milli: string }>((from, to) => supabase.from("v_stock_on_hand_by_branch")
+      .select("product_id,branch_id,qty_milli")
       .eq("org_id", orgId)
-      .eq("branch_id", selectedBranchId);
+      .eq("branch_id", selectedBranchId).order("product_id").range(from, to));
     if (requestId !== loadRequestRef.current) return;
     if (sRes.error) notifyRef.current("err", `تعذر تحميل مخزون الفرع: ${sRes.error.message}`);
     const sm: Record<string, string> = {};

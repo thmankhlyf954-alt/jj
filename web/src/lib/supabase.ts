@@ -1,6 +1,6 @@
 import { Capacitor } from "@capacitor/core";
 import { createClient } from "@supabase/supabase-js";
-import { fetchWithTimeout } from "./fast-start";
+import { fetchWithTimeout, gatewayErrorsAsLost } from "./fast-start";
 
 function normalizeOrigin(raw: string): string {
   const v = raw.trim();
@@ -28,6 +28,6 @@ export const supabase = createClient(
     // No request waits forever on a dead connection: reads give up after 45 s, writes after 120 s
     // (longer, so a slow but successful save is rarely cut). Either fails as a lost connection,
     // and money operations then keep their key so a retry is never recorded twice.
-    global: { fetch: fetchWithTimeout((method) => (method === "GET" || method === "HEAD" ? 45_000 : 120_000)) },
+    global: { fetch: gatewayErrorsAsLost(fetchWithTimeout((method) => (method === "GET" || method === "HEAD" ? 45_000 : 120_000))) },
   }
 );

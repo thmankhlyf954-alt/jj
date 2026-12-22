@@ -15,7 +15,7 @@ create function public.as_033(u uuid) returns void language plpgsql as $$ begin
 create function public.cash_033() returns uuid language sql as $$
   select id from public.accounts where org_id = current_setting('t.org')::uuid and code = '1000' $$;
 create function public.post_033(p_key text, p_cash bigint, p_date date) returns uuid language sql as $$
-  select public.post_journal_entry(current_setting('t.org')::uuid, current_setting('t.br')::uuid, p_date, 'test ' || p_key, p_key,
+  select public.post_journal_entry_safe(current_setting('t.org')::uuid, current_setting('t.br')::uuid, p_date, 'test ' || p_key, p_key,
     case when p_cash > 0 then jsonb_build_array(
       jsonb_build_object('account_id', public.cash_033(), 'currency', 'SYP', 'debit', p_cash::text, 'credit', '0'),
       jsonb_build_object('account_id', (select id from public.accounts where org_id = current_setting('t.org')::uuid and code = '3000'), 'currency', 'SYP', 'debit', '0', 'credit', p_cash::text))
@@ -78,7 +78,7 @@ insert into public.cashboxes(org_id, branch_id, name, currency, account_id)
   values (current_setting('t.org')::uuid, current_setting('t.br')::uuid, 'Second', 'SYP',
           (select id from public.accounts where org_id = current_setting('t.org')::uuid and code = '1010'));
 select public.as_033('e3310000-0000-0000-0000-000000000001');
-select public.post_journal_entry(current_setting('t.org')::uuid, current_setting('t.br')::uuid, public.shop_today(), 'move', 'k033-move',
+select public.post_journal_entry_safe(current_setting('t.org')::uuid, current_setting('t.br')::uuid, public.shop_today(), 'move', 'k033-move',
   jsonb_build_array(
     jsonb_build_object('account_id', (select id from public.accounts where org_id = current_setting('t.org')::uuid and code = '1010'), 'currency', 'SYP', 'debit', '50000', 'credit', '0'),
     jsonb_build_object('account_id', public.cash_033(), 'currency', 'SYP', 'debit', '0', 'credit', '50000')));

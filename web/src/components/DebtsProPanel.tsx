@@ -3,6 +3,7 @@
 import { operationKey, settleOperation } from "@/lib/op-key";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Clock, FileText, MessageCircle, Plus, RefreshCw, Users, X } from "lucide-react";
+import { allRows } from "@/lib/all-rows";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { agingToday, parseLinkedDebts, type LinkedDebt } from "@/lib/linked-debt";
@@ -84,7 +85,7 @@ export function DebtsProPanel({ orgId, role, branches, currencies, notify, askCo
     setBusy(true);
     const [reportRes, contactRes, boxRes, linkedRes] = await Promise.all([
       supabase.rpc("get_debts_aging_report", { p_org: orgId }),
-      supabase.from("v_contacts_safe").select("id,name,phone,kind,currency,credit_limit_minor,notes").eq("org_id", orgId).eq("is_active", true).order("name"),
+      allRows((from, to) => supabase.from("v_contacts_safe").select("id,name,phone,kind,currency,credit_limit_minor,notes").eq("org_id", orgId).eq("is_active", true).order("name").order("id").range(from, to)),
       supabase.from("cashboxes").select("id,org_id,branch_id,name,currency").eq("org_id", orgId).order("name"),
       supabase.rpc("list_linked_debts", { p_org: orgId }),
     ]);
