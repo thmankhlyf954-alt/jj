@@ -33,7 +33,7 @@ const sum = (rows: Row[]) => rows.reduce((t, r) => t + r.amount, 0n);
 const nonZero = (rows: Row[]) => rows.filter((r) => r.amount !== 0n);
 
 /** Cost of goods sold is the expense account 5000; other expense accounts are operating expenses. */
-export const COGS_CODE = "5000";
+const COGS_CODE = "5000";
 
 export type ProfitAndLoss = {
   revenue: Row[]; revenueTotal: bigint;
@@ -79,7 +79,7 @@ export function balanceSheet(accs: LedgerAccount[], currency: string): BalanceSh
   return { assets, assetsTotal, liabilities, liabilitiesTotal, equity, equityTotal, earnings, balanced: difference === 0n, difference };
 }
 
-export type TrialRow = { id: string; code: string; name: string; type: string; debit: bigint; credit: bigint };
+type TrialRow = { id: string; code: string; name: string; type: string; debit: bigint; credit: bigint };
 export type TrialBalance = { rows: TrialRow[]; debitTotal: bigint; creditTotal: bigint; balanced: boolean };
 
 /** Each account's net balance on its own side; total debits must equal total credits. */
@@ -146,7 +146,7 @@ export function profitUsd(pl: ProfitAndLoss, usd: UsdByCode | null): ProfitUsd |
 }
 
 /* ---------------- Cash flow (get_cash_flow, 0090) ---------------- */
-export const CASH_KINDS = ["sales", "collections", "purchase_returns", "other_income", "purchases", "supplier_payments", "expenses", "sales_returns", "owner", "count", "other"] as const;
+const CASH_KINDS = ["sales", "collections", "purchase_returns", "other_income", "purchases", "supplier_payments", "expenses", "sales_returns", "owner", "count", "other"] as const;
 export type CashKind = (typeof CASH_KINDS)[number];
 export type CashGroup = { kind: CashKind; operations: number; amount: bigint; usd: bigint | null };
 export type CashFlow = {
@@ -181,7 +181,7 @@ export function parseCashFlow(raw: unknown): CashFlow {
 }
 
 /* ---------------- One account's statement (get_account_statement, 0090) ---------------- */
-export type StatementLine = { id: string; date: string; at: string; memo: string; debit: bigint; credit: bigint; balance: bigint };
+type StatementLine = { id: string; date: string; at: string; memo: string; debit: bigint; credit: bigint; balance: bigint };
 export type AccountStatement = { code: string; name: string; opening: bigint; closing: bigint; debit: bigint; credit: bigint; total: number; lines: StatementLine[] };
 
 /** Balances read the way the account is normally kept: what is owed or earned is positive for liability, equity and income accounts. */

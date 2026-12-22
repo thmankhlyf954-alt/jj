@@ -19,7 +19,7 @@ export type NavEntry = {
 
 // Sections that do the same work are one entry; their screens open as tabs inside it
 // (see SECTION_GROUPS): sales + invoice history, inventory + buying, customers + debts + statements.
-export const NAV_ENTRIES: NavEntry[] = [
+const NAV_ENTRIES: NavEntry[] = [
   { id: "home", ar: "الرئيسية", en: "Dashboard", icon: "home", tab: "home", group: "main" },
   { id: "sell", ar: "المبيعات والفواتير", en: "Sales & invoices", icon: "sales", tab: "sell", group: "main" },
   // One inventory section, one screen: items, quantities and receiving goods (no separate buy screen).
@@ -41,7 +41,7 @@ export function entriesFor(fullAccess: boolean, canManage: boolean, platformOwne
 }
 
 /** Screens shown together as tabs of one section; the first tab is the section's menu entry. */
-export const SECTION_GROUPS: Array<{ title: [string, string]; tabs: Array<{ tab: Tab; ar: string; en: string }> }> = [
+const SECTION_GROUPS: Array<{ title: [string, string]; tabs: Array<{ tab: Tab; ar: string; en: string }> }> = [
   { title: ["المبيعات والفواتير", "Sales & invoices"], tabs: [
     { tab: "sell", ar: "بيع", en: "Sell" },
     { tab: "invoices", ar: "سجل الفواتير", en: "Invoice history" },

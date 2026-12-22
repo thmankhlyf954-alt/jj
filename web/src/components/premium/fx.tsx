@@ -169,7 +169,7 @@ const SYMBOL_AR: Record<string, string> = {
 export const symbolOf = (currency: string): string => (currency.toUpperCase() === "USD" ? "$" : currency);
 
 /** هل عملة المحل مما يدعمه التسعير المزدوج (لإظهار دعوة تحديد السعر)؟ */
-export function fxEligible(currency: string): boolean {
+function fxEligible(currency: string): boolean {
   const c = currency.toUpperCase();
   return c === "USD" || (FX_LOCALS as readonly string[]).includes(c);
 }

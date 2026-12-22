@@ -7,7 +7,7 @@ const KEY = "sama-device:";
 // When storage is unavailable, the claim is remembered for this run, so the device never keeps
 // claiming the account over and over.
 const claimedHere = new Map<string, string>();
-export const KICKED_KEY = "sama-kicked";
+const KICKED_KEY = "sama-kicked";
 
 type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const store = (): KV | null => { try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; } };
