@@ -137,7 +137,7 @@ select throws_ok($$select public.post_sales_invoice_pro(
 select is((select status from invoices where number = 'INV-3'), 'draft', 'branch stock rejection keeps invoice draft');
 
 
--- Weighted-average costing is branch-specific and independent of mutable product.cost_minor.
+-- First-in first-out costing (0089) is branch-specific and independent of mutable product.cost_minor.
 reset role;
 insert into products (id, org_id, sku, name, currency, price_minor, cost_minor, tax_bp) values
   ('f0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'P2', 'Weighted Cost Item', 'USD', 1000, 9900, 0);
@@ -158,36 +158,36 @@ select public.test_as('c0000000-0000-0000-0000-000000000001');
 select isnt(public.post_sales_invoice_pro(
  '1a000000-0000-0000-0000-000000000004','5000',null,null,'k-wac-null',
  (select id from cashboxes where name='Legacy Cash')
-), null, 'weighted average posts an unassigned-branch sale');
+), null, 'an unassigned-branch sale posts');
 select is(
  (select coalesce(sum(jl.debit),0)::bigint
   from public.journal_lines jl join public.accounts a on a.id=jl.account_id and a.org_id=jl.org_id
   where jl.entry_id=(select journal_entry_id from public.invoices where number='INV-WAC-NULL') and a.code='5000'),
- 2500::bigint,
- 'unassigned branch COGS uses weighted average of 4.00 and 6.00, not the current product cost of 99.00');
+ 2000::bigint,
+ 'unassigned branch COGS takes the oldest units (4.00), not the 6.00 ones or the current product cost of 99.00');
 select is(
  (select sm.unit_cost_minor from public.stock_movements sm
   where sm.invoice_id='1a000000-0000-0000-0000-000000000004'
     and sm.product_id='f0000000-0000-0000-0000-000000000002'),
- 500::bigint,
- 'sale movement stores the exact weighted-average cost used by the ledger');
+ 400::bigint,
+ 'sale movement stores the exact FIFO cost used by the ledger');
 
 select isnt(public.post_sales_invoice_pro(
  '1a000000-0000-0000-0000-000000000005','2000',null,null,'k-wac-branch-a',
  (select id from cashboxes where name='Legacy Cash')
-), null, 'branch-specific weighted-average sale posts');
+), null, 'branch-specific sale posts');
 select is(
  (select coalesce(sum(jl.debit),0)::bigint
   from public.journal_lines jl join public.accounts a on a.id=jl.account_id and a.org_id=jl.org_id
   where jl.entry_id=(select journal_entry_id from public.invoices where number='INV-WAC-A') and a.code='5000'),
  1800::bigint,
- 'Branch A uses its own 9.00 cost, not the unassigned branch average');
+ 'Branch A uses its own 9.00 cost, not the unassigned branch cost');
 
 select is(
  (select item.value->>'inventory_value'
   from jsonb_array_elements(public.get_executive_dashboard('a0000000-0000-0000-0000-000000000001',30)->'store_financials') as item(value)
   where item.value->>'currency'='USD'),
- '21900',
+ '22400',
  'dashboard inventory value is derived from immutable movement costs');
 
 -- A surplus in one branch must not hide negative inventory in another branch.

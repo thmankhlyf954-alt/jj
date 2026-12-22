@@ -198,3 +198,25 @@ echo "owner-funded purchase, same key x5: created=$oc replayed=$orp owner-funds 
 [ "$oc" = "1" ] && [ "$orp" = "4" ] && [ "$ofunds" = "1" ] && [ "$unbalanced" = "0" ] \
   || { echo "FAIL: an owner-funded purchase was duplicated"; exit 1; }
 echo "PASS: an owner-funded purchase is recorded once under concurrency, the owner's money entered once"
+
+# ---------------------------------------------------------------- G) FIFO cost under concurrency (0089)
+# 10 units at 100 then 10 at 200; 12 simultaneous one-unit sales take each old unit exactly once:
+# cost = 10 x 100 + 2 x 200, and the layers left equal the movements.
+FP=f5300000-0000-0000-0000-000000000002
+q -c "insert into products(id, org_id, sku, name, currency, price_minor, cost_minor, tax_bp) values ('$FP','$ORG','PROBE-2','Fifo item','USD',1000,0,0)" > /dev/null
+q -c "insert into stock_movements(org_id, product_id, branch_id, qty_milli, unit_cost_minor, created_by) values
+ ('$ORG','$FP','e5300000-0000-0000-0000-000000000001',10000,100,'$USR'), ('$ORG','$FP','e5300000-0000-0000-0000-000000000001',10000,200,'$USR')" > /dev/null
+fifo_sale() { { as_user; cat <<SQL
+select public.record_shop_trade('$ORG','e5300000-0000-0000-0000-000000000001','sales',null,'USD',
+ '[{"product_id":"$FP","qty_milli":"1000","unit_minor":"1000"}]','1000','f5310000-0000-0000-0000-000000000001','$1','2026-04-08')->>'replayed';
+select pg_sleep(0.1);
+commit;
+SQL
+} | q > /dev/null; }
+for i in $(seq -w 1 12); do fifo_sale "probe-fifo-00$i" & done; wait
+fcost=$(q -c "select sum(-qty_milli * unit_cost_minor)::bigint / 1000 from stock_movements where product_id='$FP' and qty_milli < 0")
+fleft=$(q -c "select string_agg(remaining_milli || '@' || trim_scale(remaining_value / remaining_milli), ' ') from stock_cost_layers where product_id='$FP' and remaining_milli > 0")
+fdrift=$(q -c "select trim_scale((select sum(qty_milli::numeric * unit_cost_minor) from stock_movements where org_id='$ORG') - (select sum(remaining_value) from stock_cost_layers where org_id='$ORG'))")
+echo "12 concurrent sales across two receipts: cost=$fcost left=$fleft drift=$fdrift"
+[ "$fcost" = "1400" ] && [ "$fleft" = "8000@200" ] && [ "$fdrift" = "0" ] || { echo "FAIL: FIFO cost is wrong under concurrency"; exit 1; }
+echo "PASS: each unit left once at its own cost; layers equal the movements"

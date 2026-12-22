@@ -176,7 +176,7 @@ select throws_ok($$update purchase_returns set reason = 'x'$$, '55000', null, 'p
 select throws_ok($$delete from purchase_return_lines$$, '55000', null, 'nor their lines deleted');
 
 
--- Review finding: returning after the average cost changed takes goods out at the current average,
+-- Review finding: returning goods of which part was sold takes out what is really left,
 -- not the purchase price, so the stock left keeps the right value and the item can still be sold.
 reset role;
 insert into products(id, org_id, sku, name, currency, price_minor, cost_minor, tax_bp, track_stock) values
@@ -200,9 +200,9 @@ insert into r select 'a4', public.record_purchase_return('a6200000-0000-0000-000
 select is((select v->>'refund_minor' from r where k = 'a4'), '1000', 'the supplier refunds the 1000 paid');
 select is((select (sum(qty_milli)::bigint, round(sum(qty_milli::numeric * unit_cost_minor) / 1000)::bigint)::text
            from stock_movements where product_id = 'f6200000-0000-0000-0000-000000000004'), '(0,0)',
-          'no units and no value are left: the unit left at the average cost (600), not at 1000');
+          'no units and no value are left: the unit left cost 200, not 1000');
 select is((select (sum(debit) - sum(credit))::bigint from journal_lines where account_id = 'd6200000-0000-0000-0000-000000000005'),
-          current_setting('t.cogs0')::bigint - 400, 'the 400 refunded above the shelf value lowers cost of goods sold');
+          current_setting('t.cogs0')::bigint - 800, 'the 800 refunded above the shelf value lowers cost of goods sold');
 insert into r select 'a5', public.record_shop_trade('a6200000-0000-0000-0000-000000000001','e6200000-0000-0000-0000-000000000001','purchase',
   null,'USD','[{"product_id":"f6200000-0000-0000-0000-000000000004","qty_milli":"1000","unit_minor":"300"}]',
   '300','f6210000-0000-0000-0000-000000000001','pr-avg-buy-0003','2026-04-12');

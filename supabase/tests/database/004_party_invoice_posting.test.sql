@@ -386,7 +386,7 @@ select is(
 );
 
 
--- Exact moving-average COGS must not round the unit average before extension.
+-- FIFO COGS (0089): 2.5 of the 3 units bought at 101 = 252.5, rounded to 253.
 insert into public.products(
  id,org_id,sku,name,currency,price_minor,cost_minor,track_stock
 ) values (
@@ -446,15 +446,15 @@ select is(
   from public.journal_lines jl
   where jl.entry_id=(select journal_entry_id from public.invoices where number='SALE-WAVG')
     and jl.account_id='d2000000-0000-0000-0000-000000000005'),
- '254',
- 'COGS is rounded from the exact weighted carrying value rather than a rounded unit average'
+ '253',
+ 'COGS is the cost of the oldest units, rounded once'
 );
 
 select is(
  (select sum(sm.qty_milli::numeric*sm.unit_cost_minor)::text
   from public.stock_movements sm
   where sm.invoice_id='12000000-0000-0000-0000-000000000008'),
- '-254000',
+ '-253000',
  'fractional sale stock issue value exactly equals posted COGS'
 );
 
@@ -464,7 +464,7 @@ select is(
   where sm.org_id='a2000000-0000-0000-0000-000000000001'
     and sm.product_id='f2000000-0000-0000-0000-000000000002'
     and sm.branch_id='e2000000-0000-0000-0000-000000000001'),
- '253000',
+ '254000',
  'remaining stock carrying value equals opening inventory less exact COGS'
 );
 
@@ -478,7 +478,7 @@ select is(
       select je.id from public.journal_entries je
       where je.memo in ('Opening weighted-average inventory','Sales invoice SALE-WAVG')
     )),
- '253',
+ '254',
  'inventory general-ledger balance for the test item equals the remaining stock carrying value'
 );
 
