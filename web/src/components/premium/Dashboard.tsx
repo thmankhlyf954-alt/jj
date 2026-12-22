@@ -6,7 +6,6 @@ import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Clock3, PiggyB
 import { dualText, Money, useDual, useFx } from "./fx";
 import { formatRate, otherCurrency } from "@/lib/fx";
 import { supabase } from "@/lib/supabase";
-import { formatMinor } from "@/lib/money";
 import { clock, qtyText } from "@/lib/share";
 import { loadDashboard, pctChange, type DashboardData, type Period } from "@/lib/dashboard";
 import { loadRecent, type RecentItem, type ShopContext, type TodayFigures } from "@/lib/shop";
@@ -20,11 +19,6 @@ import { versionLabel } from "@/lib/app-update";
 
 const COLORS = { sales: "#1769E0", purchases: "#18B879", expenses: "#F08A3C" };
 
-/** Exact amount; drops the decimal part only when it is exactly zero ("125,750,000"). */
-export function money(ctx: ShopContext, v: bigint): string {
-  const s = formatMinor(v, ctx.decimals);
-  return ctx.decimals > 0 && /\.0+$/.test(s) ? s.replace(/\.0+$/, "") : s;
-}
 const toNum = (ctx: ShopContext, v: bigint) => Number(v) / 10 ** ctx.decimals;
 
 /** Every amount on the dashboard shows its equivalent in the other currency under it. */
@@ -242,7 +236,7 @@ export function Dashboard({ ctx, notify, today, todayBusy, onRefreshToday, fullA
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-[17px] font-bold">{tr("أداء الأعمال", "Business performance")}</h2>
-          <p className="text-[12.5px] text-[var(--p-muted)]">{tr(`خلال ${periodLabel}`, `Last ${periodLabel}`)} · {ctx.currency}{data?.truncated ? ` · ${tr("عرض جزئي لكثرة الفواتير", "partial: too many invoices")}` : ""}</p>
+          <p className="text-[12.5px] text-[var(--p-muted)]">{tr(`خلال ${periodLabel}`, `Last ${periodLabel}`)} · {ctx.currency}</p>
         </div>
         <div className="flex items-center gap-2">
           <div className="p-seg" role="group" aria-label={tr("الفترة", "Period")}>

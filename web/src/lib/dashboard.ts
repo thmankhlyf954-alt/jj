@@ -6,7 +6,7 @@ import { sharedRead } from "./read-memo.ts";
 
 export type Period = "7d" | "30d" | "12m";
 export type DashLang = "ar" | "en";
-export type Bucket = {
+type Bucket = {
   /** YYYY-MM-DD (daily) or YYYY-MM (monthly). */
   key: string;
   label: string;
@@ -121,42 +121,6 @@ export function toMinor(v: string | number | null | undefined): bigint {
   return BigInt(m[1]);
 }
 
-export type InvoiceRow = { issue_date: string; kind: string; total_minor: string | number | null };
-
-export function bucketize(rows: InvoiceRow[], range: PeriodRange): {
-  sales: bigint[]; purchases: bigint[]; salesTotal: bigint; purchasesTotal: bigint;
-  salesCount: number; salesPrev: bigint; purchasesPrev: bigint;
-} {
-  const n = range.buckets.length;
-  const sales: bigint[] = new Array<bigint>(n).fill(0n);
-  const purchases: bigint[] = new Array<bigint>(n).fill(0n);
-  const index = new Map<string, number>();
-  range.buckets.forEach((b, i) => index.set(b.key, i));
-  let salesTotal = 0n, purchasesTotal = 0n, salesPrev = 0n, purchasesPrev = 0n, salesCount = 0;
-
-  for (const r of rows) {
-    if (r.kind !== "sales" && r.kind !== "purchase") continue;
-    const date = String(r.issue_date ?? "").slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
-    const isSale = r.kind === "sales";
-    if (date >= range.from && date <= range.to) {
-      const amount = toMinor(r.total_minor);
-      const i = index.get(range.monthly ? date.slice(0, 7) : date);
-      if (isSale) {
-        salesTotal += amount; salesCount++;
-        if (i !== undefined) sales[i] += amount;
-      } else {
-        purchasesTotal += amount;
-        if (i !== undefined) purchases[i] += amount;
-      }
-    } else if (date >= range.prevFrom && date <= range.prevTo) {
-      const amount = toMinor(r.total_minor);
-      if (isSale) salesPrev += amount; else purchasesPrev += amount;
-    }
-  }
-  return { sales, purchases, salesTotal, purchasesTotal, salesCount, salesPrev, purchasesPrev };
-}
-
 /**
  * Percentage change = (current - previous) / |previous| × 100, rounded half away from zero to one
  * decimal. Computed in bigint so large amounts lose no precision. null when previous is zero
@@ -204,34 +168,15 @@ export type DashboardData = {
   profit: null | { revenue: bigint; cogs: bigint; expenses: bigint; net: bigint; netPrev: bigint };
   cash: bigint; inventoryValue: bigint; receivables: bigint; payables: bigint;
   series: { labels: string[]; titles: string[]; sales: bigint[]; purchases: bigint[] };
-  /** true if invoice paging hit the cap. */
-  truncated: boolean;
 };
 
-export const INVOICE_PAGE_SIZE = 1000;
-export const INVOICE_MAX_PAGES = 25;
-
-async function loadInvoiceRows(sb: SupabaseClient, ctx: ShopContext, range: PeriodRange): Promise<{ rows: InvoiceRow[]; truncated: boolean }> {
-  const rows: InvoiceRow[] = [];
-  for (let page = 0; page < INVOICE_MAX_PAGES; page++) {
-    const start = page * INVOICE_PAGE_SIZE;
-    const { data, error } = await sb.from("v_invoices_safe").select("issue_date, kind, total_minor")
-      .eq("org_id", ctx.orgId).eq("status", "posted").eq("currency", ctx.currency)
-      .gte("issue_date", range.prevFrom).lte("issue_date", range.to)
-      .order("issue_date").order("id")
-      .range(start, start + INVOICE_PAGE_SIZE - 1);
-    if (error) fail("تعذر تحميل المبيعات والمشتريات", error.message);
-    const got = (data ?? []) as InvoiceRow[];
-    rows.push(...got);
-    if (got.length < INVOICE_PAGE_SIZE) return { rows, truncated: false };
-  }
-  return { rows, truncated: true };
-}
-
-type Totals = ReturnType<typeof bucketize>;
+type Totals = {
+  sales: bigint[]; purchases: bigint[]; salesTotal: bigint; purchasesTotal: bigint;
+  salesCount: number; salesPrev: bigint; purchasesPrev: bigint;
+};
 
 /** Maps the server aggregate (get_dashboard_series) onto the range buckets, exactly. */
-export function seriesFromServer(data: unknown, range: PeriodRange): Totals {
+function seriesFromServer(data: unknown, range: PeriodRange): Totals {
   const d = (data ?? {}) as { buckets?: Array<{ k?: string; sales?: string; purchases?: string }>; sales?: string; purchases?: string;
     sales_count?: number; sales_prev?: string; purchases_prev?: string };
   const byKey = new Map<string, { s: bigint; p: bigint }>();
@@ -247,23 +192,19 @@ export function seriesFromServer(data: unknown, range: PeriodRange): Totals {
   };
 }
 
-/** Totals are aggregated in PostgreSQL; the paged client fallback is only for databases without migration 0052. */
-async function loadSeries(sb: SupabaseClient, ctx: ShopContext, range: PeriodRange): Promise<{ totals: Totals; truncated: boolean }> {
+/** The figures of the charts, added up in the database. */
+async function loadSeries(sb: SupabaseClient, ctx: ShopContext, range: PeriodRange): Promise<Totals> {
   const { data, error } = await sb.rpc("get_dashboard_series", {
     p_org: ctx.orgId, p_currency: ctx.currency, p_from: range.from, p_to: range.to,
     p_prev_from: range.prevFrom, p_prev_to: range.prevTo, p_monthly: range.monthly,
   });
-  if (!error) return { totals: seriesFromServer(data, range), truncated: false };
-  if (!/PGRST202|could not find the function/i.test(`${error.message} ${(error as { code?: string }).code ?? ""}`)) {
-    fail("تعذر تحميل المبيعات والمشتريات", error.message);
-  }
-  const inv = await loadInvoiceRows(sb, ctx, range);
-  return { totals: bucketize(inv.rows, range), truncated: inv.truncated };
+  if (error) fail("تعذر تحميل المبيعات والمشتريات", error.message);
+  return seriesFromServer(data, range);
 }
 
 export async function loadDashboard(sb: SupabaseClient, ctx: ShopContext, period: Period, lang: DashLang = "ar"): Promise<DashboardData> {
   const range = periodRange(period, lang);
-  const [invoices, summary, summaryPrev, dash, balances] = await Promise.all([
+  const [b, summary, summaryPrev, dash, balances] = await Promise.all([
     loadSeries(sb, ctx, range),
     sharedRead(`fin:${ctx.orgId}:${range.from}:${range.to}`, () => sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: range.from, p_to: range.to })),
     sharedRead(`fin:${ctx.orgId}:${range.prevFrom}:${range.prevTo}`, () => sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: range.prevFrom, p_to: range.prevTo })),
@@ -285,7 +226,6 @@ export async function loadDashboard(sb: SupabaseClient, ctx: ShopContext, period
     if (cur && prev) profit = { ...cur, netPrev: prev.net };
   }
 
-  const b = invoices.totals;
   return {
     period, range,
     sales: b.salesTotal, salesPrev: b.salesPrev, salesCount: b.salesCount,
@@ -300,6 +240,5 @@ export async function loadDashboard(sb: SupabaseClient, ctx: ShopContext, period
       titles: range.buckets.map((x) => x.title),
       sales: b.sales, purchases: b.purchases,
     },
-    truncated: invoices.truncated,
   };
 }

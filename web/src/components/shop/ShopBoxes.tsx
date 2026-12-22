@@ -54,16 +54,10 @@ export function ShopBoxesCard({ ctx, go, reloadKey }: { ctx: ShopContext; go: (t
   const load = useCallback(async () => {
     setBusy(true);
     try {
-      // The boxes in the shop's own currency (0084). A server without it yet answers in the
-      // company's currency, and the amounts are then shown in that currency (never relabelled).
-      const [first, linked] = await Promise.all([
+      const [{ data, error }, linked] = await Promise.all([
         supabase.rpc("get_shop_boxes", { p_org: ctx.orgId, p_currency: ctx.currency }),
         listLinkedDebts(supabase, ctx),
       ]);
-      let { data, error } = first;
-      if (error && (error.code === "PGRST202" || /could not find the function/i.test(error.message))) {
-        ({ data, error } = await supabase.rpc("get_shop_boxes", { p_org: ctx.orgId }));
-      }
       if (error) throw new Error(error.message);
       let b: ShopBoxes;
       let fx = 0n;

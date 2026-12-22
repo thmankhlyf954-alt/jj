@@ -58,7 +58,7 @@ export type OutboxContact = Common & {
 
 export type OutboxItem = OutboxTrade | OutboxExpense | OutboxPayment | OutboxContact;
 
-export const LOCAL_PREFIX = "local-";
+const LOCAL_PREFIX = "local-";
 export const isLocalId = (id: string | null | undefined): boolean => !!id && id.startsWith(LOCAL_PREFIX);
 
 export type KV = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
@@ -451,7 +451,7 @@ export function queuedContacts(items: OutboxItem[], kind: "customer" | "supplier
 }
 
 /** Id used on the device for an item that exists only in the queue (decoded by newItemOf). */
-export function newItemId(name: string, barcode: string | null | undefined): string {
+function newItemId(name: string, barcode: string | null | undefined): string {
   return barcode ? `new:b:${barcode}` : `new:n:${name.trim().toLowerCase()}`;
 }
 export function newItemOf(productId: string | null | undefined): { barcode: string | null } | null {

@@ -5,7 +5,7 @@ import { isNative } from "./native-share.ts";
 /** Elements marked stmt-noprint (buttons, notes) are left out of the picture. */
 const keep = (n: HTMLElement) => !(n.classList && n.classList.contains("stmt-noprint"));
 
-export async function nodeToPng(node: HTMLElement): Promise<string> {
+async function nodeToPng(node: HTMLElement): Promise<string> {
   const { toPng } = await import("html-to-image");
   // A first pass loads fonts and images; the second is the sharp, complete one.
   await toPng(node, { pixelRatio: 1, backgroundColor: "#ffffff", filter: keep, cacheBust: true }).catch(() => undefined);

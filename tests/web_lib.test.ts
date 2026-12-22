@@ -61,16 +61,15 @@ test("unbalanced data and unknown accounts raise high alerts", () => {
   const tb = trialBalance(accounts, bad);
   assert.equal(tb.totals.USD.balanced, false);
   assert.deepEqual(tb.orphanAccounts, ["ghost"]);
-  const alerts = deriveAlerts({ branches: 1, accounts: 5, cashboxes: 1, entries: 3, totals: tb.totals, orphanAccounts: tb.orphanAccounts, truncated: false });
+  const alerts = deriveAlerts({ branches: 1, accounts: 5, cashboxes: 1, entries: 3, totals: tb.totals, orphanAccounts: tb.orphanAccounts });
   assert.ok(alerts.some((a) => a.key === "unbalancedCurrency" && a.level === "high"));
   assert.ok(alerts.some((a) => a.key === "unknownAccount" && a.level === "high"));
 });
 
-test("truncated loads raise a high alert; healthy data raises none", () => {
+test("healthy data raises no alert", () => {
   const tb = trialBalance(accounts, lines);
   const base = { branches: 1, accounts: 5, cashboxes: 1, entries: 5, totals: tb.totals, orphanAccounts: tb.orphanAccounts };
-  assert.equal(deriveAlerts({ ...base, truncated: false }).length, 0);
-  assert.ok(deriveAlerts({ ...base, truncated: true }).some((a) => a.key === "dataTruncated"));
+  assert.equal(deriveAlerts(base).length, 0);
 });
 
 test("CSV quotes properly, blocks formula injection, keeps negative numbers", () => {

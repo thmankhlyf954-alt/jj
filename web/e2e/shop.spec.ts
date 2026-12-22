@@ -638,8 +638,6 @@ test("boxes: asked in the shop's currency, small boxes with their dollar value",
   await page.route("https://mock.supabase.co/rest/v1/rpc/get_shop_boxes", async (r) => {
     const body = r.request().postDataJSON() as Record<string, unknown>;
     asked.push(body);
-    // An older server: only the one-argument function exists, answering in another currency.
-    if ("p_currency" in body) return r.fulfill({ status: 404, json: { code: "PGRST202", message: "Could not find the function public.get_shop_boxes(p_currency, p_org)" } });
     return r.fulfill({ json: { currency: "SYP", cash_minor: "1300000", other_cash: [], stock_minor: "0", receivable_minor: "0", payable_minor: "0",
       profit_minor: "0", collected_profit_minor: "0", pending_profit_minor: "0", expenses_minor: "0", worth_minor: "1300000", other_minor: "0" } });
   });
@@ -648,7 +646,6 @@ test("boxes: asked in the shop's currency, small boxes with their dollar value",
   await expect(card.locator("[data-box=cash]")).toContainText("13,000.00");
   await expect(card.locator("[data-box=cash]")).toContainText("84.97"); // its dollar value at 153
   expect(asked[0]).toMatchObject({ p_org: "11111111-1111-1111-1111-111111111111", p_currency: "SYP" });
-  expect(asked[1]).toEqual({ p_org: "11111111-1111-1111-1111-111111111111" });
   // Small tiles, three to a row; the whole card stays short and nothing is wider than the screen.
   const b = (await card.locator("[data-box=stock]").boundingBox())!;
   expect(b.height).toBeLessThan(84);

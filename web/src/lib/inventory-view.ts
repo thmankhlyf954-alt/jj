@@ -74,7 +74,7 @@ export function groupByCategory(items: readonly StockItem[]): InvGroup[] {
 export type InvAlert = "out" | "low" | "loss" | "noPrice" | "stale";
 export const INV_ALERTS: readonly InvAlert[] = ["out", "low", "loss", "noPrice", "stale"];
 /** Days without a sale and without a restock (with stock on the shelf) that make an item stagnant. */
-export const STALE_DAYS = 30;
+const STALE_DAYS = 30;
 
 export type SalesActivity = { lastSoldAt: number | null; lastInAt: number | null };
 

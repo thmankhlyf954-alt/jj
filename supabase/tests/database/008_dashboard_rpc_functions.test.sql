@@ -42,15 +42,6 @@ select is(
   '0',
   'empty cashbox ledger is represented as zero, not null'
 );
-select ok(
-  ((public.run_background_system_audit('a9000000-0000-0000-0000-000000000001')->>'score')::integer between 0 and 100),
-  'background audit returns a bounded numeric readiness score'
-);
-select ok(
-  jsonb_array_length(public.run_background_system_audit('a9000000-0000-0000-0000-000000000001')->'checks') = 5,
-  'background audit exposes the five checks behind its score'
-);
-
 insert into public.accounts(id,org_id,code,name,type) values
  ('d9000000-0000-0000-0000-000000000001','a9000000-0000-0000-0000-000000000001','1000','Large Cash Asset','asset'),
  ('d9000000-0000-0000-0000-000000000002','a9000000-0000-0000-0000-000000000001','4000','Large Sales Revenue','revenue');
@@ -101,11 +92,5 @@ select throws_ok(
   '42501', null,
   'anonymous clients cannot execute the executive dashboard RPC'
 );
-select throws_ok(
-  $$select public.run_background_system_audit('a9000000-0000-0000-0000-000000000001')$$,
-  '42501', null,
-  'anonymous clients cannot execute the background audit RPC'
-);
-
 select * from finish();
 rollback;

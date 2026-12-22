@@ -81,7 +81,7 @@ function fail(prefix: string, message?: string): never {
   throw new Error(message ? `${prefix}: ${message}` : prefix);
 }
 
-export const NEEDS_NET = "لا يوجد اتصال بالإنترنت. هذه العملية تحتاج الإنترنت: أعد المحاولة عند عودته.";
+const NEEDS_NET = "لا يوجد اتصال بالإنترنت. هذه العملية تحتاج الإنترنت: أعد المحاولة عند عودته.";
 
 /**
  * Runs a money operation with a key that stays the same across retries of the same request
@@ -147,7 +147,7 @@ export async function contextForBranch(
 }
 
 /** The cash box for a branch and currency, created by the server when missing; null if refused. */
-export async function ensureCashbox(sb: SupabaseClient, orgId: string, branchId: string, currency: string): Promise<string | null> {
+async function ensureCashbox(sb: SupabaseClient, orgId: string, branchId: string, currency: string): Promise<string | null> {
   try {
     const { data, error } = await sb.rpc("ensure_shop_cashbox", { p_org: orgId, p_branch: branchId, p_currency: currency });
     return !error && typeof data === "string" && data ? data : null;
@@ -213,7 +213,7 @@ export async function loadContext(
 }
 
 /** The currency every shop works in. The dollar is only the value of an amount, shown under it. */
-export const SHOP_CURRENCY = "SYP";
+const SHOP_CURRENCY = "SYP";
 
 export async function createShop(sb: SupabaseClient, name: string): Promise<void> {
   const { error } = await sb.rpc("create_organization", { p_name: name.trim(), p_base_currency: SHOP_CURRENCY });
@@ -228,7 +228,7 @@ export async function switchToLira(sb: SupabaseClient, orgId: string, rate: stri
 
 const PRODUCT_COLS = "id, sku, name, price_minor, cost_minor, track_stock, currency, category, unit, min_qty_milli";
 
-export const LOCAL_PENDING = "أُضيف دون إنترنت ولم يُرسل بعد";
+const LOCAL_PENDING = "أُضيف دون إنترنت ولم يُرسل بعد";
 
 /** True for a failure that means "no connection", never for a refusal from the server. */
 function offlineFailure(e: unknown): boolean {
@@ -347,7 +347,7 @@ export function milliText(milli: bigint): string {
  * branch plus queued purchases minus queued sales must cover it, or the sale is refused (no
  * override, as online). Only a device that never saved the stock checks nothing.
  */
-export function checkOfflineStock(ctx: Pick<ShopContext, "orgId" | "userId" | "branchId" | "currency">, lines: Array<{ product_id: string; qty_milli: string; name: string }>): void {
+function checkOfflineStock(ctx: Pick<ShopContext, "orgId" | "userId" | "branchId" | "currency">, lines: Array<{ product_id: string; qty_milli: string; name: string }>): void {
   const copy = readStockCopy(ctx.orgId, ctx.branchId);
   if (!copy) return;
   const tracked = new Set(loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency)).filter((p) => p.track_stock).map((p) => p.id));
@@ -377,7 +377,7 @@ export function checkOfflineStock(ctx: Pick<ShopContext, "orgId" | "userId" | "b
  * Cash paid out offline (expense, cash purchase, payment to a supplier) must be covered by the
  * last cash figure saved today plus the cash of what is queued, or the server refuses it later.
  */
-export function checkOfflineCash(ctx: Pick<ShopContext, "orgId" | "userId" | "branchId" | "currency" | "decimals">, outMinor: bigint): void {
+function checkOfflineCash(ctx: Pick<ShopContext, "orgId" | "userId" | "branchId" | "currency" | "decimals">, outMinor: bigint): void {
   if (outMinor <= 0n) return;
   const fig = readSavedToday<{ cash?: unknown }>(ctx.orgId, ctx.userId, ctx.branchId, ctx.currency, todayISO());
   if (!fig || fig.cash === undefined || fig.cash === null) return;
@@ -480,7 +480,7 @@ export async function addContactAnyway(sb: SupabaseClient, ctx: ShopContext, nam
  * The server id for a name added offline: sends what is queued first when needed. Throws when the
  * name is still only on this device (no connection), so an online call never gets a local id.
  */
-export async function resolveContactId(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | "userId">, id: string | null): Promise<string | null> {
+async function resolveContactId(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" | "userId">, id: string | null): Promise<string | null> {
   if (!id || !isLocalId(id)) return id;
   const known = readIdMap(idMapKey(ctx.orgId, ctx.userId)).get(id);
   if (known) return known;
@@ -492,7 +492,7 @@ export async function resolveContactId(sb: SupabaseClient, ctx: Pick<ShopContext
   fail(`هذا الاسم ${LOCAL_PENDING}`, "انتظر حتى يُرسل ثم أعد المحاولة");
 }
 
-export async function addContact(sb: SupabaseClient, ctx: ShopContext, name: string, kind: "customer" | "supplier", phone: string): Promise<string> {
+async function addContact(sb: SupabaseClient, ctx: ShopContext, name: string, kind: "customer" | "supplier", phone: string): Promise<string> {
   const payload = contactPayload(ctx, name, kind, phone);
   const { data } = await keyed(ctx, `contact:${ctx.orgId}`, payload, "shop-contact", (key) => sb.rpc("create_contact", {
     p_org: ctx.orgId, p_name: name.trim(), p_kind: kind, p_currency: ctx.currency,
@@ -1117,22 +1117,16 @@ export async function settleBalance(sb: SupabaseClient, ctx: ShopContext, b: Bal
 }
 
 /* ---------------- الدَّين المربوط بالدولار ---------------- */
-/** Linked customers of the organization; empty on a database without 0058. */
+/** Linked customers of the organization. */
 export async function listLinkedDebts(sb: SupabaseClient, ctx: ShopContext): Promise<Map<string, LinkedDebt>> {
   const { data, error } = await sb.rpc("list_linked_debts", { p_org: ctx.orgId });
-  if (error) {
-    if (/PGRST202|could not find the function/i.test(`${(error as { code?: string }).code ?? ""} ${error.message}`)) return new Map();
-    fail("تعذر تحميل الديون المربوطة بالدولار", error.message);
-  }
+  if (error) fail("تعذر تحميل الديون المربوطة بالدولار", error.message);
   return parseLinkedDebts(data);
 }
 
 export async function getLinkedDebt(sb: SupabaseClient, ctx: ShopContext, contactId: string): Promise<LinkedDebt | null> {
   const { data, error } = await sb.rpc("get_linked_debt", { p_org: ctx.orgId, p_contact: contactId });
-  if (error) {
-    if (/PGRST202|could not find the function/i.test(`${(error as { code?: string }).code ?? ""} ${error.message}`)) return null;
-    fail("تعذر تحميل الدَّين المربوط", error.message);
-  }
+  if (error) fail("تعذر تحميل الدَّين المربوط", error.message);
   return parseLinkedDebt(data);
 }
 
@@ -1154,13 +1148,8 @@ export async function receiveLinkedPayment(
   return { replayed: reused || r.replayed === true, revaluation: BigInt(r.revaluation_minor ?? "0"), dueLeft: BigInt(r.due_left_minor ?? "0") };
 }
 
-/** Links a customer's debt to the dollar (currency "USD") or unlinks it (null, revalued first). */
-export async function setDebtLink(sb: SupabaseClient, ctx: ShopContext, contactId: string, currency: "USD" | null): Promise<void> {
-  if (currency) {
-    const { error } = await sb.rpc("set_contact_debt_link", { p_org: ctx.orgId, p_contact: contactId, p_currency: currency, p_key: null });
-    if (error) fail("لم يُربط الدَّين بالدولار", error.message);
-    return;
-  }
+/** Ends a dollar link made by an earlier version; the debt stays at today's value in lira. */
+export async function endDebtLink(sb: SupabaseClient, ctx: ShopContext, contactId: string): Promise<void> {
   await keyed(ctx, `unlink:${ctx.orgId}:${contactId}`, { contact: contactId }, "shop-unlink", (key) => sb.rpc("set_contact_debt_link", {
     p_org: ctx.orgId, p_contact: contactId, p_currency: null, p_key: key,
   }), "لم يُلغَ ربط الدَّين");
@@ -1325,7 +1314,7 @@ export async function loadFinancialReports(
   };
 }
 
-export const STATEMENT_PAGE = 50;
+const STATEMENT_PAGE = 50;
 
 /** One ledger account between two dates, newest first; `offset` reads the next page. */
 export async function loadAccountStatement(

@@ -14,7 +14,7 @@ export type Activity = {
 };
 
 /** Kinds that can be cancelled from the history (sale → full return, purchase/payment → cancel, expense → reversal). */
-export const CANCELLABLE: ReadonlySet<ActivityKind> = new Set<ActivityKind>(["sale", "expense", "purchase", "received", "paid"]);
+const CANCELLABLE: ReadonlySet<ActivityKind> = new Set<ActivityKind>(["sale", "expense", "purchase", "received", "paid"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A till shortage is listed with the expenses, but it is corrected by counting again. */

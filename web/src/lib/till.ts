@@ -3,7 +3,7 @@
 
 export type ShiftGroupId = "sales" | "collections" | "returns" | "purchases" | "supplier_payments" | "expenses" | "transfers" | "other";
 
-export type ShiftGroup = { id: ShiftGroupId; cashIn: bigint; cashOut: bigint; count: number };
+type ShiftGroup = { id: ShiftGroupId; cashIn: bigint; cashOut: bigint; count: number };
 
 export type CashShift = {
   cashboxId: string;
@@ -20,7 +20,7 @@ export type CashShift = {
   lastCount: { at: string; counted: bigint; difference: bigint } | null;
 };
 
-export const GROUP_ORDER: ShiftGroupId[] = ["sales", "collections", "returns", "purchases", "supplier_payments", "expenses", "transfers", "other"];
+const GROUP_ORDER: ShiftGroupId[] = ["sales", "collections", "returns", "purchases", "supplier_payments", "expenses", "transfers", "other"];
 
 export const GROUP_LABELS: Record<ShiftGroupId, [string, string]> = {
   sales: ["مبيعات نقدية", "Cash sales"],

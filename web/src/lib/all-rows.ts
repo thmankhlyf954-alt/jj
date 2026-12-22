@@ -1,7 +1,7 @@
 // The server answers with 1,000 rows at most and says nothing about the rest, so a list that can grow
 // is read page by page. The query must have an order without ties (end it with an id).
 
-export const ROWS_PAGE = 1000;
+const ROWS_PAGE = 1000;
 const MAX_PAGES = 200;
 
 type Reply = { data: unknown; error: { message: string; code?: string } | null };

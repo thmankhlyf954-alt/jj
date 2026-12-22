@@ -43,7 +43,7 @@ function defaultStore(): KeyStore {
 
 // A pending key only covers a prompt retry of the same submission. Longer windows risk a later,
 // genuine identical operation being answered with the earlier result.
-export const MAX_AGE_MS = 15 * 60_000;
+const MAX_AGE_MS = 15 * 60_000;
 const PREFIX = "sama-op:";
 
 /** Deterministic JSON: object keys sorted, bigint as decimal strings. */

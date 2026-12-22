@@ -9,7 +9,7 @@ import type { ShopContext } from "./shop.ts";
 
 export type StatementSide = "receivable" | "payable";
 
-export type StatementLine = { name: string; qtyMilli: bigint; unitMinor: bigint; discountBp: number; taxBp: number; total: bigint };
+type StatementLine = { name: string; qtyMilli: bigint; unitMinor: bigint; discountBp: number; taxBp: number; total: bigint };
 
 export type StatementInvoice = {
   id: string;
@@ -26,7 +26,7 @@ export type StatementInvoice = {
   returns?: StatementReturn[];
 };
 
-export type StatementReturn = { number: string; date: string; total: bigint; refund: bigint; credit: bigint };
+type StatementReturn = { number: string; date: string; total: bigint; refund: bigint; credit: bigint };
 
 /** Value returned from the invoice, and the part of it taken off the customer's debt. */
 export function invoiceReturned(inv: Pick<StatementInvoice, "returns">): { returned: bigint; credited: bigint } {

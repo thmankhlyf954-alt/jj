@@ -18,7 +18,7 @@ function read(k: string): Store {
   } catch { return {}; }
 }
 
-export function decayed(e: Entry | undefined, now: number): number {
+function decayed(e: Entry | undefined, now: number): number {
   if (!e || !Number.isFinite(e.s) || !Number.isFinite(e.t)) return 0;
   return e.s * Math.pow(0.5, Math.max(0, now - e.t) / HALF_LIFE_MS);
 }

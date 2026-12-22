@@ -129,8 +129,7 @@ export type DerivedAlert = {
     | "noBranches"
     | "noAccounts"
     | "noCashboxes"
-    | "booksNeverClosed"
-    | "dataTruncated";
+    | "booksNeverClosed";
   params?: Record<string, string>;
 };
 
@@ -142,14 +141,12 @@ export function deriveAlerts(input: {
   entries: number;
   totals: Record<string, CurrencyTotals>;
   orphanAccounts: string[];
-  truncated: boolean;
 }): DerivedAlert[] {
   const a: DerivedAlert[] = [];
   for (const [cur, t] of Object.entries(input.totals)) {
     if (!t.balanced) a.push({ id: `unbalanced-${cur}`, level: "high", key: "unbalancedCurrency", params: { currency: cur } });
   }
   if (input.orphanAccounts.length > 0) a.push({ id: "orphan", level: "high", key: "unknownAccount" });
-  if (input.truncated) a.push({ id: "truncated", level: "high", key: "dataTruncated" });
   if (input.branches === 0) a.push({ id: "no-branches", level: "medium", key: "noBranches" });
   if (input.accounts === 0) a.push({ id: "no-accounts", level: "medium", key: "noAccounts" });
   if (input.cashboxes === 0) a.push({ id: "no-cashboxes", level: "info", key: "noCashboxes" });

@@ -37,7 +37,7 @@ export function meanVector(vs: Float32Array[]): Float32Array {
   return normalize(out);
 }
 
-export function quantize(v: Float32Array): { bytes: Int8Array; scale: number } {
+function quantize(v: Float32Array): { bytes: Int8Array; scale: number } {
   let max = 0;
   for (let i = 0; i < v.length; i++) max = Math.max(max, Math.abs(v[i]));
   const scale = max > 0 ? max / 127 : 1;
@@ -46,7 +46,7 @@ export function quantize(v: Float32Array): { bytes: Int8Array; scale: number } {
   return { bytes, scale };
 }
 
-export function dequantize(bytes: Int8Array, scale: number): Float32Array {
+function dequantize(bytes: Int8Array, scale: number): Float32Array {
   const out = new Float32Array(bytes.length);
   for (let i = 0; i < bytes.length; i++) out[i] = bytes[i] * scale;
   return normalize(out);

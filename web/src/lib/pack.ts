@@ -3,8 +3,8 @@
 // فيساوي مجموع الفاتورة (عدد الكراتين × سعر الكرتونة) بالضبط حتى آخر وحدة صغرى.
 // معادلة الخادم للسطر: net = round(qty_milli × unit / 1000)؛ والكمية هنا قطع كاملة فلا تقريب.
 
-export const MIN_PACK = 2;
-export const MAX_PACK = 100000;
+const MIN_PACK = 2;
+const MAX_PACK = 100000;
 
 export type PieceLine = { qtyMilli: bigint; unitMinor: bigint };
 

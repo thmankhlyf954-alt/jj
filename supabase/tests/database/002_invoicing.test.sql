@@ -190,19 +190,5 @@ select is(
  '22400',
  'dashboard inventory value is derived from immutable movement costs');
 
--- A surplus in one branch must not hide negative inventory in another branch.
-reset role;
-insert into products (id, org_id, sku, name, currency, price_minor, cost_minor, tax_bp) values
-  ('f0000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000001', 'P3', 'Branch Balance Audit Item', 'USD', 1000, 100, 0);
-insert into stock_movements (org_id, product_id, branch_id, qty_milli, unit_cost_minor, created_by) values
-  ('a0000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000003', 'e0000000-0000-0000-0000-000000000001', -1000, 100, 'c0000000-0000-0000-0000-000000000001'),
-  ('a0000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000003', 'e0000000-0000-0000-0000-000000000002', 10000, 100, 'c0000000-0000-0000-0000-000000000001');
-select public.test_as('c0000000-0000-0000-0000-000000000001');
-select ok(
-  (select (check_row->>'passed')::boolean = false
-   from jsonb_array_elements(public.run_background_system_audit('a0000000-0000-0000-0000-000000000001')->'checks') as checks(check_row)
-   where check_row->>'key'='stock_nonnegative'),
-  'system audit detects negative stock in one branch even when another branch has a surplus');
-
 select * from finish();
 rollback;

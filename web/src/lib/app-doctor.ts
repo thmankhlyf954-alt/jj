@@ -4,9 +4,9 @@
 // لا يحذف أبداً البيع المحفوظ دون إنترنت (sama-outbox) ولا مفاتيح عدم التكرار (sama-op).
 import { parseFxSetting } from "./fx.ts";
 
-export type CheckStatus = "ok" | "fixed" | "warn" | "fail";
-export type Bi = [ar: string, en: string];
-export type CheckOutcome = { status: CheckStatus; detail: Bi; error?: string };
+type CheckStatus = "ok" | "fixed" | "warn" | "fail";
+type Bi = [ar: string, en: string];
+type CheckOutcome = { status: CheckStatus; detail: Bi; error?: string };
 export type Check = { id: string; title: Bi; where: string; run: () => Promise<CheckOutcome> };
 export type CheckResult = CheckOutcome & { id: string; title: Bi; where: string; ms: number };
 

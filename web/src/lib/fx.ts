@@ -11,7 +11,7 @@ export type DecimalsMap = { [code: string]: number };
 /** العملات المحلية المسموح بها؛ SYP هي الافتراضية. */
 export const FX_LOCALS = ["SYP", "IQD", "LBP", "TRY", "EGP", "JOD", "AED", "SAR"] as const;
 export const FX_DEFAULT_LOCAL = "SYP";
-export const FX_MAX_RATE_DECIMALS = 6;
+const FX_MAX_RATE_DECIMALS = 6;
 const FALLBACK_DECIMALS = 2;
 
 export function fxStorageKey(orgId: string): string {

@@ -2,8 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  pctChange, toMinor, periodRange, bucketize, profitFromSummary, loadDashboard,
-  type PeriodRange,
+  pctChange, toMinor, periodRange, profitFromSummary, loadDashboard,
 } from "../src/lib/dashboard.ts";
 import type { ShopContext } from "../src/lib/shop.ts";
 
@@ -156,60 +155,6 @@ test("periodRange 12m in December and on a leap day", () => {
   assert.equal(leap.prevFrom, "2026-03-01");
 });
 
-/* ---------------- bucketize ---------------- */
-test("bucketize sums exact bigint amounts per day and previous totals", () => {
-  const r = periodRange("7d", "ar", NOW); // 2026-11-27 .. 2026-12-03, prev 2026-11-20 .. 2026-11-26
-  const out = bucketize([
-    { issue_date: "2026-11-27", kind: "sales", total_minor: "100" },
-    { issue_date: "2026-11-27", kind: "sales", total_minor: "9007199254740993" }, // beyond float precision
-    { issue_date: "2026-12-03", kind: "sales", total_minor: 5 },
-    { issue_date: "2026-12-01", kind: "purchase", total_minor: "70.000" },
-    { issue_date: "2026-11-20", kind: "sales", total_minor: "11" }, // prev
-    { issue_date: "2026-11-26", kind: "purchase", total_minor: "22" }, // prev
-    { issue_date: "2026-11-19", kind: "sales", total_minor: "999" }, // too old
-    { issue_date: "2026-12-04", kind: "sales", total_minor: "999" }, // future
-    { issue_date: "2026-12-02", kind: "sales_return", total_minor: "999" }, // unknown kind
-    { issue_date: "2026-12-02", kind: "sales", total_minor: null },
-  ], r);
-  assert.deepEqual(out.sales, [9007199254741093n, 0n, 0n, 0n, 0n, 0n, 5n]);
-  assert.deepEqual(out.purchases, [0n, 0n, 0n, 0n, 70n, 0n, 0n]);
-  assert.equal(out.salesTotal, 9007199254741098n);
-  assert.equal(out.purchasesTotal, 70n);
-  assert.equal(out.salesCount, 4); // the null-total sale counts, prev/out-of-range ones do not
-  assert.equal(out.salesPrev, 11n);
-  assert.equal(out.purchasesPrev, 22n);
-});
-
-test("bucketize groups by month for the 12 month range", () => {
-  const r: PeriodRange = periodRange("12m", "ar", new Date(2026, 2, 15, 12));
-  const out = bucketize([
-    { issue_date: "2025-04-01", kind: "sales", total_minor: "1" },
-    { issue_date: "2025-04-30", kind: "sales", total_minor: "2" },
-    { issue_date: "2025-12-31", kind: "purchase", total_minor: "3" },
-    { issue_date: "2026-01-01", kind: "purchase", total_minor: "4" },
-    { issue_date: "2026-03-15", kind: "sales", total_minor: "8" },
-    { issue_date: "2026-03-16", kind: "sales", total_minor: "1000" }, // after today
-    { issue_date: "2025-03-31", kind: "sales", total_minor: "1000" }, // in neither range (after prevTo)
-    { issue_date: "2025-03-15", kind: "sales", total_minor: "16" }, // prevTo
-    { issue_date: "2024-04-01", kind: "purchase", total_minor: "32" }, // prevFrom
-    { issue_date: "2024-03-31", kind: "purchase", total_minor: "1000" }, // too old
-  ], r);
-  assert.equal(out.sales[0], 3n);
-  assert.equal(out.sales[11], 8n);
-  assert.equal(out.purchases[8], 3n);
-  assert.equal(out.purchases[9], 4n);
-  assert.equal(out.salesTotal, 11n);
-  assert.equal(out.purchasesTotal, 7n);
-  assert.equal(out.salesCount, 3);
-  assert.equal(out.salesPrev, 16n);
-  assert.equal(out.purchasesPrev, 32n);
-});
-
-test("bucketize rejects an invoice total with a fraction instead of rounding it", () => {
-  const r = periodRange("7d", "ar", NOW);
-  assert.throws(() => bucketize([{ issue_date: "2026-12-03", kind: "sales", total_minor: "1.5" }], r));
-});
-
 /* ---------------- profitFromSummary ---------------- */
 const SUMMARY = {
   total_entries: 4,
@@ -248,7 +193,6 @@ type Result = { data: unknown; error: null | { message: string } };
 type Call = { table: string; filters: Array<[string, ...unknown[]]>; range?: [number, number] };
 
 function fakeClient(opts: {
-  invoicePage: (start: number, end: number) => Result;
   rpc: (name: string, args: Record<string, unknown>) => Result;
   balances?: Result;
 }) {
@@ -259,7 +203,6 @@ function fakeClient(opts: {
     const call: Call = { table, filters: [] };
     calls.push(call);
     const resolve = (): Result => {
-      if (table === "v_invoices_safe") return opts.invoicePage(call.range![0], call.range![1]);
       if (table === "v_contact_balances") return opts.balances ?? { data: [], error: null };
       return { data: null, error: { message: `unexpected table ${table}` } };
     };
@@ -298,8 +241,10 @@ const DASH = {
 let LINKED: unknown[] = [];
 function ownerRpc(name: string, args: Record<string, unknown>): Result {
   if (name === "get_executive_dashboard") return { data: DASH, error: null };
-  // Databases without migration 0052: the dashboard falls back to paging invoices.
-  if (name === "get_dashboard_series") return { data: null, error: { message: "Could not find the function public.get_dashboard_series in the schema cache", code: "PGRST202" } as never };
+  if (name === "get_dashboard_series") {
+    return { data: { buckets: [{ k: args.p_from, sales: "1800", purchases: "0" }, { k: args.p_to, sales: "500", purchases: "70" }],
+      sales: "2300", purchases: "70", sales_count: 605, sales_prev: "800", purchases_prev: "0" }, error: null };
+  }
   if (name === "get_financial_summary") {
     // current period: profit 3500; previous period: smaller revenue
     const isPrev = args.p_to !== periodRange("7d").to;
@@ -321,36 +266,16 @@ const BALANCES: Result = {
   error: null,
 };
 
-function rowsOn(date: string, n: number, kind = "sales", total = "1") {
-  return Array.from({ length: n }, () => ({ issue_date: date, kind, total_minor: total }));
-}
-
-test("loadDashboard aggregates everything for an owner and stops paging on a short page", async () => {
+test("loadDashboard brings everything together for an owner", async () => {
   const r = periodRange("7d");
-  const pages = [
-    [...rowsOn(r.prevFrom, 400, "sales", "2"), ...rowsOn(r.from, 600, "sales", "3")],
-    [...rowsOn(r.to, 10, "purchase", "7"), ...rowsOn(r.to, 5, "sales", "100")],
-  ];
-  const { sb, calls, rpcCalls } = fakeClient({
-    invoicePage: (start) => ({ data: pages[start / 1000] ?? [], error: null }),
+  const { sb, rpcCalls } = fakeClient({
     rpc: ownerRpc,
     balances: BALANCES,
   });
   const d = await loadDashboard(sb, CTX, "7d", "en");
 
-  const inv = calls.filter((c) => c.table === "v_invoices_safe");
-  assert.equal(inv.length, 2);
-  assert.deepEqual(inv.map((c) => c.range), [[0, 999], [1000, 1999]]);
-  assert.deepEqual(inv[0].filters, [
-    ["select", "issue_date, kind, total_minor"],
-    ["eq", "org_id", "org-1"], ["eq", "status", "posted"], ["eq", "currency", "USD"],
-    ["gte", "issue_date", r.prevFrom], ["lte", "issue_date", r.to],
-    ["order", "issue_date"], ["order", "id"],
-  ]);
-
   assert.equal(d.period, "7d");
-  assert.equal(d.truncated, false);
-  assert.equal(d.sales, 600n * 3n + 500n);
+  assert.equal(d.sales, 2300n);
   assert.equal(d.salesCount, 605);
   assert.equal(d.salesPrev, 800n);
   assert.equal(d.purchases, 70n);
@@ -380,7 +305,6 @@ test("loadDashboard aggregates everything for an owner and stops paging on a sho
 test("loadDashboard uses the server aggregate and loads no invoice rows", async () => {
   const r = periodRange("7d");
   const { sb, calls, rpcCalls } = fakeClient({
-    invoicePage: () => ({ data: [], error: null }),
     rpc: (name, args) => name === "get_dashboard_series"
       ? { data: { buckets: [{ k: r.to, sales: "123456789012345678901", purchases: "70" }, { k: "1999-01-01", sales: "5", purchases: "5" }],
           sales: "123456789012345678901", purchases: "70", sales_count: 9, sales_prev: "800", purchases_prev: "0" }, error: null }
@@ -388,54 +312,25 @@ test("loadDashboard uses the server aggregate and loads no invoice rows", async 
     balances: BALANCES,
   });
   const d = await loadDashboard(sb, CTX, "7d", "en");
-  assert.equal(calls.filter((c) => c.table === "v_invoices_safe").length, 0, "no invoice pages requested");
+  assert.equal(calls.some((c) => c.table.includes("invoices")), false, "no invoice is loaded");
   assert.equal(d.sales, 123456789012345678901n);
   assert.equal(d.salesCount, 9);
   assert.equal(d.salesPrev, 800n);
   assert.deepEqual(d.series.sales, [0n, 0n, 0n, 0n, 0n, 0n, 123456789012345678901n], "unknown bucket keys are ignored");
-  assert.equal(d.truncated, false);
   const arg = rpcCalls.find((c) => c.name === "get_dashboard_series")?.args;
   assert.deepEqual(arg, { p_org: "org-1", p_currency: "USD", p_from: r.from, p_to: r.to, p_prev_from: r.prevFrom, p_prev_to: r.prevTo, p_monthly: false });
 });
 
 test("loadDashboard surfaces a real server error instead of guessing", async () => {
   const { sb } = fakeClient({
-    invoicePage: () => ({ data: [], error: null }),
     rpc: (name, args) => name === "get_dashboard_series" ? { data: null, error: { message: "forbidden" } } : ownerRpc(name, args),
     balances: BALANCES,
   });
   await assert.rejects(loadDashboard(sb, CTX, "7d"), /forbidden/);
 });
 
-test("loadDashboard stops at 25 full pages and flags the result as truncated", async () => {
-  const r = periodRange("30d");
-  let pagesServed = 0;
-  const { sb, calls } = fakeClient({
-    invoicePage: () => { pagesServed++; return { data: rowsOn(r.to, 1000), error: null }; },
-    rpc: ownerRpc,
-  });
-  const d = await loadDashboard(sb, CTX, "30d");
-  assert.equal(pagesServed, 25);
-  assert.equal(calls.filter((c) => c.table === "v_invoices_safe").at(-1)?.range?.[0], 24_000);
-  assert.equal(d.truncated, true);
-  assert.equal(d.salesCount, 25_000);
-  assert.equal(d.sales, 25_000n);
-});
-
-test("loadDashboard: exactly one full page followed by an empty page is not truncated", async () => {
-  const r = periodRange("7d");
-  const { sb } = fakeClient({
-    invoicePage: (start) => ({ data: start === 0 ? rowsOn(r.to, 1000) : [], error: null }),
-    rpc: ownerRpc,
-  });
-  const d = await loadDashboard(sb, CTX, "7d");
-  assert.equal(d.truncated, false);
-  assert.equal(d.salesCount, 1000);
-});
-
 test("loadDashboard for a cashier: forbidden summary gives profit null, everything else loads", async () => {
   const { sb } = fakeClient({
-    invoicePage: () => ({ data: [], error: null }),
     rpc: (name, args) => name === "get_financial_summary"
       ? { data: null, error: { message: "forbidden" } }
       : ownerRpc(name, args),
@@ -446,12 +341,10 @@ test("loadDashboard for a cashier: forbidden summary gives profit null, everythi
   assert.equal(d.cash, 123456789012345678901n);
   assert.equal(d.receivables, 500n);
   assert.equal(d.series.sales.length, 12);
-  assert.ok(d.series.sales.every((x) => x === 0n));
 });
 
 test("loadDashboard: a failing previous-period summary also hides profit", async () => {
   const { sb } = fakeClient({
-    invoicePage: () => ({ data: [], error: null }),
     rpc: (name, args) => name === "get_financial_summary" && args.p_to !== periodRange("7d").to
       ? { data: null, error: { message: "boom" } }
       : ownerRpc(name, args),
@@ -461,7 +354,6 @@ test("loadDashboard: a failing previous-period summary also hides profit", async
 
 test("loadDashboard: missing currency row gives zero cash and inventory", async () => {
   const { sb } = fakeClient({
-    invoicePage: () => ({ data: [], error: null }),
     rpc: (name, args) => name === "get_executive_dashboard"
       ? { data: { store_financials: [{ currency: "EUR", cash: "9", inventory_value: "9" }] }, error: null }
       : ownerRpc(name, args),
@@ -473,13 +365,11 @@ test("loadDashboard: missing currency row gives zero cash and inventory", async 
 
 test("loadDashboard throws Arabic errors when invoices or the dashboard fail", async () => {
   const bad = fakeClient({
-    invoicePage: () => ({ data: null, error: { message: "permission denied" } }),
-    rpc: ownerRpc,
+    rpc: (name, args) => name === "get_dashboard_series" ? { data: null, error: { message: "permission denied" } } : ownerRpc(name, args),
   });
   await assert.rejects(loadDashboard(bad.sb, CTX, "7d"), /^Error: تعذر تحميل المبيعات والمشتريات: permission denied$/);
 
   const badDash = fakeClient({
-    invoicePage: () => ({ data: [], error: null }),
     rpc: (name, args) => name === "get_executive_dashboard" ? { data: null, error: { message: "forbidden" } } : ownerRpc(name, args),
   });
   await assert.rejects(loadDashboard(badDash.sb, CTX, "7d"), /^Error: تعذر تحميل الأرقام: forbidden$/);
@@ -488,7 +378,7 @@ test("loadDashboard throws Arabic errors when invoices or the dashboard fail", a
 test("the debts figure uses today's value of dollar-linked customers", async () => {
   LINKED = [{ contact_id: "c1", link_currency: "TRY", currency: "USD", linked_minor: "10", rate: "1", book_minor: "300", due_minor: "450" }];
   try {
-    const { sb } = fakeClient({ invoicePage: () => ({ data: [], error: null }), rpc: ownerRpc, balances: BALANCES });
+    const { sb } = fakeClient({ rpc: ownerRpc, balances: BALANCES });
     const d = await loadDashboard(sb, { ...CTX, orgId: "org-linked" }, "7d", "en");
     assert.equal(d.receivables, 650n);
     assert.equal(d.payables, 150n);

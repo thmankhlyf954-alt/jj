@@ -18,6 +18,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import { allRows } from "@/lib/all-rows";
 import { formatMinor, parseMinor } from "@/lib/money";
 import schema from "@/lib/schema.json";
 import { translate, type Lang } from "@/lib/i18n";
@@ -100,7 +101,6 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
   const [enabledCurrencyCodes, setEnabledCurrencyCodes] = useState<string[]>(["USD", "SYP"]);
   const [currencyDefault, setCurrencyDefault] = useState("USD");
   const [savingCurrencies, setSavingCurrencies] = useState(false);
-  const [organizationCurrencySchemaMissing, setOrganizationCurrencySchemaMissing] = useState(false);
   const [orgs, setOrgs] = useState<Org[]>([]);
   const [activeOrgId, setActiveOrgId] = useState<string>("");
   const section = sectionProp as NavId;
@@ -214,7 +214,7 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
       supabase.from("accounts").select("*").eq("org_id", orgId).order("code"),
       supabase.from("cashboxes").select("*").eq("org_id", orgId).order("name"),
       supabase.from("journal_entries").select("*").eq("org_id", orgId).order("created_at", { ascending: false }).limit(50),
-      supabase.from("v_account_balances").select("*").eq("org_id", orgId),
+      allRows<JournalLine>((from, to) => supabase.from("v_account_balances").select("*").eq("org_id", orgId).order("account_id").order("currency").range(from, to)),
       supabase.from("audit_logs").select("id,action,entity,at").eq("org_id", orgId).order("at", { ascending: false }).limit(30),
       supabase.from("organization_currencies").select("currency_code,enabled,is_default").eq("org_id", orgId).eq("enabled", true),
     ]);
@@ -223,17 +223,9 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
     const lineRows = lRes.data;
     const lineErr = lRes.error;
     if (requestId !== orgLoadRequestRef.current) return;
-    const currencyTableMissing = Boolean(
-      curRes.error &&
-      (curRes.error.code === "PGRST205" ||
-        curRes.error.code === "42P01" ||
-        /could not find the table.*organization_currencies.*schema cache|relation .*organization_currencies.*does not exist/i.test(curRes.error.message))
-    );
-    setOrganizationCurrencySchemaMissing(currencyTableMissing);
-    // Keep the organization usable with its base currency while the missing migrations are applied.
     const failed = [
       bRes, aRes, cRes, eRes, auRes, { error: lineErr },
-      { error: currencyTableMissing ? null : curRes.error },
+      curRes,
     ].find((result) => result.error);
     if (failed?.error) notify("err", "تعذر تحميل بيانات المنشأة: " + failed.error.message);
     const enabled = (curRes.data ?? []).map((x) => x.currency_code);
@@ -552,9 +544,6 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
 
   async function handleSaveCurrencySettings() {
     if (!activeOrgId || !activeOrg) return;
-    if (organizationCurrencySchemaMissing) {
-      return notify("err", "إعداد العملات المتعددة غير متاح عبر واجهة قاعدة البيانات. تحقّق من تطبيق ترحيلات Supabase من 0012 إلى 0016، أو حدّث مخطط PostgREST إذا كان الجدول موجوداً؛ ستبقى المنشأة على عملتها الأساسية دون تغيير الأرصدة.");
-    }
     if (!enabledCurrencyCodes.includes(activeOrg.base_currency)) {
       return notify("err", "لا يمكن تعطيل العملة الأساسية للمنشأة");
     }
@@ -713,10 +702,9 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
 
   const trial = trialBalance(accounts, lines);
   const stmts = statements(trial.rows);
-  const truncated = lines.length >= 1000;
   const alerts = deriveAlerts({
     branches: branches.length, accounts: accounts.length, cashboxes: cashboxes.length,
-    entries: entries.length, totals: trial.totals, orphanAccounts: trial.orphanAccounts, truncated,
+    entries: entries.length, totals: trial.totals, orphanAccounts: trial.orphanAccounts,
   });
   const cashAccountIds = new Set(cashboxes.map((c) => c.account_id));
   const cashBalances = new Map<string, bigint>();
@@ -746,12 +734,6 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
 
   return (
     <div className="p-pro space-y-5">
-      {organizationCurrencySchemaMissing && (
-        <div role="status" className="p-3.5 rounded-xl text-sm flex items-start gap-2 bg-amber-50 text-amber-900 border border-amber-200">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>جدول organization_currencies غير ظاهر حالياً عبر واجهة قاعدة البيانات؛ قد يكون ترحيل العملات غير مطبق أو قد يحتاج مخطط PostgREST إلى تحديث. يستمر التطبيق بالعملة الأساسية فقط؛ تحقّق من ترحيلات 0012 إلى 0016، أو حدّث المخطط إذا كان الجدول موجوداً.</span>
-        </div>
-      )}
       {msg && (
         <div className={`p-3.5 rounded-xl text-sm flex items-start gap-2 ${msg.type === "err" ? "bg-rose-950/70 text-rose-300 border border-rose-500/30" : "bg-emerald-950/70 text-emerald-300 border border-emerald-500/30"}`}>
           {msg.type === "err" ? <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" /> : <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />}
@@ -1373,7 +1355,7 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
                     const base = cc.code === activeOrg?.base_currency;
                     return (
                       <label key={cc.code} className="flex items-center gap-3 rounded-xl border border-slate-200 p-3 bg-white hover:bg-slate-50">
-                        <input type="checkbox" checked={checked || base} disabled={organizationCurrencySchemaMissing || base || (cc.is_active === false && !checked)} onChange={(e) => toggleOrganizationCurrency(cc.code, e.target.checked)} className="w-4 h-4" />
+                        <input type="checkbox" checked={checked || base} disabled={base || (cc.is_active === false && !checked)} onChange={(e) => toggleOrganizationCurrency(cc.code, e.target.checked)} className="w-4 h-4" />
                         <span className="min-w-0 flex-1">
                           <span className="block font-semibold text-sm">{cc.display_name ?? cc.code}</span>
                           <span className="block text-xs text-slate-500" dir="ltr">{cc.code} · {cc.symbol ?? cc.code} · {cc.decimals} decimals</span>
@@ -1386,13 +1368,13 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <label className="sm:col-span-2 text-xs space-y-1">
                     <span className="block font-semibold text-slate-600">العملة الافتراضية للمعاملات الجديدة</span>
-                    <select value={currencyDefault} disabled={organizationCurrencySchemaMissing} onChange={(e) => setCurrencyDefault(e.target.value)} className="w-full px-3 py-2 border rounded-xl">
+                    <select value={currencyDefault} onChange={(e) => setCurrencyDefault(e.target.value)} className="w-full px-3 py-2 border rounded-xl">
                       {currencyCatalog.filter((cc) => enabledCurrencyCodes.includes(cc.code) || cc.code === activeOrg?.base_currency).map((cc) => (
                         <option key={cc.code} value={cc.code}>{cc.code} — {cc.display_name ?? cc.code}</option>
                       ))}
                     </select>
                   </label>
-                  <button disabled={savingCurrencies || organizationCurrencySchemaMissing} onClick={() => void handleSaveCurrencySettings()} className="self-end bg-blue-600 text-white rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50">
+                  <button disabled={savingCurrencies} onClick={() => void handleSaveCurrencySettings()} className="self-end bg-blue-600 text-white rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50">
                     {savingCurrencies ? "جارٍ الحفظ..." : "حفظ إعدادات العملات"}
                   </button>
                 </div>
@@ -1405,7 +1387,6 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
               {[
                 { ok: Object.values(trial.totals).every((x) => x.balanced), label: "ميزان المراجعة متوازن لكل عملة" },
                 { ok: trial.orphanAccounts.length === 0, label: "كل الحركات على حسابات معروفة" },
-                { ok: !truncated, label: "الأرصدة كاملة (غير مقتطعة)" },
                 { ok: branches.length > 0, label: "يوجد فرع واحد على الأقل" },
                 { ok: accounts.length > 0, label: "دليل الحسابات غير فارغ" },
                 { ok: cashboxes.length > 0, label: "يوجد صندوق واحد على الأقل" },
