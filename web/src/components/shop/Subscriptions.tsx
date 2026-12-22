@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarClock, Check, Copy, Crown, KeyRound, MessageCircle, Plus, Search, Share2, Sparkles } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { formatCode, redeemCode, subscriptionState, type ShopContext } from "@/lib/shop";
+import { formatCode, isLifetime, redeemCode, subscriptionState, type ShopContext } from "@/lib/shop";
 import {
-  bestValue, fetchOffer, fetchPayments, ownerGrant, ownerIssuePackageCodes, ownerPackages, ownerSavePackage, ownerSetEnd,
+  LIFETIME, bestValue, fetchOffer, fetchPayments, ownerGrant, ownerIssuePackageCodes, ownerPackages, ownerSavePackage, ownerSetEnd,
   ownerSetSupport, ownerSetTrialDays, ownerShops, ownerSummary, parsePrice, perMonthMinor, priceText, savingPercent, shopStatus, whatsappLink,
   type Offer, type OwnerShop, type Package, type Payment, type PlanLimit, type SalesSummary, type ShopStatus,
 } from "@/lib/subscriptions";
 import { openExternal, shareText } from "@/lib/native-share";
-import { useLang, useTr, type Tr } from "@/components/premium/i18n";
+import { useLang, useTr, type Lang, type Tr } from "@/components/premium/i18n";
 import { Sheet, type Notify } from "./ShopScreens";
 import { dateText } from "./ShopBits";
 import { canManage, subscriptionLine } from "./ShopAdmin";
@@ -19,11 +19,13 @@ const errText = (e: unknown, tr: Tr) => (e instanceof Error ? e.message : tr("ح
 const money = (m: bigint, cur = "USD") => (cur === "USD" ? `$${priceText(m)}` : `${priceText(m)} ${cur}`);
 
 function durationText(months: number, tr: Tr): string {
+  if (months === LIFETIME) return tr("مدى الحياة", "for life");
   if (months === 1) return tr("شهر", "month");
   if (months === 12) return tr("سنة", "year");
   if (months === 24) return tr("سنتان", "2 years");
   return tr(`${months} أشهر`, `${months} months`);
 }
+const endText = (end: string | Date, lang: Lang) => (isLifetime(end) ? (lang === "en" ? "for life" : "مدى الحياة") : dateText(new Date(end), lang));
 
 /* ---------------- بطاقة باقة ---------------- */
 function PackageCard({ p, all, selected, onSelect }: { p: Package; all: Package[]; selected: boolean; onSelect: () => void }) {
@@ -40,12 +42,12 @@ function PackageCard({ p, all, selected, onSelect }: { p: Package; all: Package[
         <div className="min-w-0">
           <div className="truncate text-base font-bold">{lang === "en" ? p.nameEn : p.nameAr}</div>
           <div className="mt-0.5 text-[12px] text-[var(--p-muted)]">
-            {p.months > 1 ? <><span className="num" dir="ltr">{money(perMonthMinor(p), p.currency)}</span> {tr("شهرياً", "/ month")}</> : tr("تجديد كل شهر", "Renews monthly")}
+            {p.months === LIFETIME ? tr("تدفع مرة واحدة ولا ينتهي", "Pay once, never ends") : p.months > 1 ? <><span className="num" dir="ltr">{money(perMonthMinor(p), p.currency)}</span> {tr("شهرياً", "/ month")}</> : tr("تجديد كل شهر", "Renews monthly")}
           </div>
         </div>
         <div className="shrink-0 text-end">
           <div className="num text-2xl font-extrabold leading-none" dir="ltr">{money(p.priceMinor, p.currency)}</div>
-          <div className="mt-1 text-[11px] text-[var(--p-muted)]">/ {durationText(p.months, tr)}</div>
+          <div className="mt-1 text-[11px] text-[var(--p-muted)]">{p.months === LIFETIME ? "" : "/ "}{durationText(p.months, tr)}</div>
         </div>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -100,7 +102,7 @@ export function SubscriptionSheet({ ctx, notify, onClose, onChanged }: { ctx: Sh
     setBusy(true);
     try {
       const end = await redeemCode(supabase, ctx, code);
-      notify("ok", tr(`تم التفعيل حتى ${dateText(new Date(end), "ar")}`, `Activated until ${dateText(new Date(end), "en")}`));
+      notify("ok", isLifetime(end) ? tr("تم التفعيل مدى الحياة", "Activated for life") : tr(`تم التفعيل حتى ${dateText(new Date(end), "ar")}`, `Activated until ${dateText(new Date(end), "en")}`));
       setCode(""); onChanged(); onClose();
     } catch (e) { notify("err", errText(e, tr)); }
     setBusy(false);
@@ -162,7 +164,7 @@ export function SubscriptionSheet({ ctx, notify, onClose, onChanged }: { ctx: Sh
                   <span className="block font-semibold">{durationText(h.months, tr)} · <span className="num" dir="ltr">{money(h.priceMinor, h.currency)}</span></span>
                   <span className="text-[11px] text-[var(--p-muted)]">{dateText(new Date(h.at), lang)} · {h.source === "code" ? tr("كود", "Code") : tr("يدوي", "Manual")}</span>
                 </span>
-                <span className="shrink-0 text-[11px] text-[var(--p-muted)]">{tr("حتى", "until")} {dateText(new Date(h.periodEnd), lang)}</span>
+                <span className="shrink-0 text-[11px] text-[var(--p-muted)]">{isLifetime(h.periodEnd) ? "" : `${tr("حتى", "until")} `}{endText(h.periodEnd, lang)}</span>
               </li>
             ))}
           </ul>
@@ -180,7 +182,7 @@ const STATUS: Record<ShopStatus, [string, string, string]> = {
   trial: ["تجربة", "Trial", "bg-[#FFF4E5] text-[#9a6b0b]"],
   expiring: ["ينتهي قريباً", "Expiring", "bg-[#FFF0E0] text-[#C2410C]"],
   expired: ["منتهي", "Expired", "bg-[#FDECEC] text-[#B4232A]"],
-  unlimited: ["بلا انتهاء", "No expiry", "bg-[#EEF3FF] text-[#1D4ED8]"],
+  unlimited: ["مدى الحياة", "For life", "bg-[#EEF3FF] text-[#1D4ED8]"],
 };
 
 function Kpi({ label, value, tone }: { label: string; value: string; tone?: string }) {
@@ -370,11 +372,18 @@ function OwnerPackages({ packages, plans, support, trialDays, notify, onSaved }:
               <label className="block min-w-0"><span className="mb-1 block text-sm text-[var(--p-muted)]">{tr("الاسم بالإنجليزية", "English name")}</span>
                 <input className="field" dir="ltr" value={edit.nameEn} onChange={(e) => setEdit({ ...edit, nameEn: e.target.value })} maxLength={60} /></label>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block min-w-0"><span className="mb-1 block text-sm text-[var(--p-muted)]">{tr("السعر ($)", "Price ($)")}</span>
+            <div>
+              <div className="mb-1 text-sm text-[var(--p-muted)]">{tr("مدة الباقة", "How long it lasts")}</div>
+              <div className="seg">
+                <button type="button" aria-pressed={edit.months !== LIFETIME} onClick={() => { if (edit.months === LIFETIME) setEdit({ ...edit, months: 12 }); }}>{tr("بالأشهر", "Months")}</button>
+                <button type="button" aria-pressed={edit.months === LIFETIME} onClick={() => setEdit({ ...edit, months: LIFETIME })}>{tr("مدى الحياة", "For life")}</button>
+              </div>
+            </div>
+            <div className={edit.months === LIFETIME ? "" : "grid grid-cols-2 gap-2"}>
+              <label className="block min-w-0"><span className="mb-1 block text-sm text-[var(--p-muted)]">{edit.months === LIFETIME ? tr("السعر ($)، يُدفع مرة واحدة", "Price ($), paid once") : tr("السعر ($)", "Price ($)")}</span>
                 <input className="field num !text-xl font-bold" dir="ltr" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="17" /></label>
-              <label className="block min-w-0"><span className="mb-1 block text-sm text-[var(--p-muted)]">{tr("المدة بالأشهر", "Months")}</span>
-                <input className="field num !text-xl font-bold" dir="ltr" inputMode="numeric" value={String(edit.months)} onChange={(e) => setEdit({ ...edit, months: Math.max(1, Math.min(36, Number(e.target.value.replace(/\D/g, "")) || 1)) })} /></label>
+              {edit.months !== LIFETIME && <label className="block min-w-0"><span className="mb-1 block text-sm text-[var(--p-muted)]">{tr("المدة بالأشهر", "Months")}</span>
+                <input className="field num !text-xl font-bold" dir="ltr" inputMode="numeric" value={String(edit.months)} onChange={(e) => setEdit({ ...edit, months: Math.max(1, Math.min(36, Number(e.target.value.replace(/\D/g, "")) || 1)) })} /></label>}
             </div>
             <label className="block"><span className="mb-1 block text-sm text-[var(--p-muted)]">{tr("حدود الباقة", "Plan limits")}</span>
               <select className="field" value={edit.planCode} onChange={(e) => setEdit({ ...edit, planCode: e.target.value })}>
@@ -411,28 +420,29 @@ function OwnerShops({ shops, packages, notify, onSaved }: { shops: OwnerShop[]; 
   const rows = useMemo(() => shops.filter((s) => (filter === "all" || shopStatus(s) === filter) && s.name.toLowerCase().includes(q.trim().toLowerCase())), [shops, filter, q]);
   const counts = useMemo(() => { const c: Record<string, number> = {}; for (const s of shops) c[shopStatus(s)] = (c[shopStatus(s)] ?? 0) + 1; return c; }, [shops]);
 
-  function open(s: OwnerShop) { setSel(s); setPkg(packages.find((p) => p.active)?.code ?? packages[0]?.code ?? ""); setNote(""); setEnd(s.periodEnd ? s.periodEnd.slice(0, 10) : ""); }
+  function open(s: OwnerShop) { setSel(s); setPkg(packages.find((p) => p.active)?.code ?? packages[0]?.code ?? ""); setNote(""); setEnd(s.periodEnd && !isLifetime(s.periodEnd) ? s.periodEnd.slice(0, 10) : ""); }
   async function grant() {
     if (!sel || !pkg) return;
     const p = packages.find((x) => x.code === pkg);
     if (!window.confirm(tr(`تمديد «${sel.name}» بباقة ${p?.nameAr} (${p ? money(p.priceMinor) : ""})؟ يُسجَّل كدفعة.`, `Extend «${sel.name}» with ${p?.nameEn} (${p ? money(p.priceMinor) : ""})? It is logged as a payment.`))) return;
     setBusy(true);
-    try { const e = await ownerGrant(supabase, sel.orgId, pkg, note); notify("ok", tr(`مُدِّد «${sel.name}» حتى ${dateText(new Date(e), "ar")}`, `«${sel.name}» extended to ${dateText(new Date(e), "en")}`)); setSel(null); await onSaved(); }
+    try { const e = await ownerGrant(supabase, sel.orgId, pkg, note); notify("ok", isLifetime(e) ? tr(`«${sel.name}» مشترك مدى الحياة`, `«${sel.name}» is subscribed for life`) : tr(`مُدِّد «${sel.name}» حتى ${dateText(new Date(e), "ar")}`, `«${sel.name}» extended to ${dateText(new Date(e), "en")}`)); setSel(null); await onSaved(); }
     catch (e) { notify("err", errText(e, tr)); }
     setBusy(false);
   }
-  async function setEndDate(stop: boolean) {
+  async function setEndDate(stop: boolean, forever = false) {
     if (!sel) return;
-    const d = stop ? new Date(Date.now() - 60_000) : new Date(`${end}T23:59:59`);
+    const d = forever ? new Date("2126-12-31T12:00:00Z") : stop ? new Date(Date.now() - 60_000) : new Date(`${end}T23:59:59`);
     if (!stop && Number.isNaN(d.getTime())) { notify("err", tr("اختر تاريخاً", "Pick a date")); return; }
     if (stop && !window.confirm(tr(`إيقاف «${sel.name}» الآن؟ بياناته تبقى محفوظة ولا يستطيع تسجيل عمليات جديدة.`, `Stop «${sel.name}» now? Data stays; new transactions are blocked.`))) return;
+    if (forever && !window.confirm(tr(`جعل اشتراك «${sel.name}» مدى الحياة؟ لا يُسجَّل كدفعة.`, `Make «${sel.name}» subscribed for life? It is not logged as a payment.`))) return;
     setBusy(true);
-    try { await ownerSetEnd(supabase, sel.orgId, d, note); notify("ok", stop ? tr(`أُوقف «${sel.name}»`, `«${sel.name}» stopped`) : tr(`ينتهي «${sel.name}» في ${dateText(d, "ar")}`, `«${sel.name}» ends ${dateText(d, "en")}`)); setSel(null); await onSaved(); }
+    try { await ownerSetEnd(supabase, sel.orgId, d, note); notify("ok", stop ? tr(`أُوقف «${sel.name}»`, `«${sel.name}» stopped`) : isLifetime(d) ? tr(`«${sel.name}» مشترك مدى الحياة`, `«${sel.name}» is subscribed for life`) : tr(`ينتهي «${sel.name}» في ${dateText(d, "ar")}`, `«${sel.name}» ends ${dateText(d, "en")}`)); setSel(null); await onSaved(); }
     catch (e) { notify("err", errText(e, tr)); }
     setBusy(false);
   }
 
-  const chips: Array<["all" | ShopStatus, string]> = [["all", tr("الكل", "All")], ["active", STATUS.active[lang === "en" ? 1 : 0]], ["trial", STATUS.trial[lang === "en" ? 1 : 0]], ["expiring", STATUS.expiring[lang === "en" ? 1 : 0]], ["expired", STATUS.expired[lang === "en" ? 1 : 0]]];
+  const chips: Array<["all" | ShopStatus, string]> = [["all", tr("الكل", "All")], ["active", STATUS.active[lang === "en" ? 1 : 0]], ["trial", STATUS.trial[lang === "en" ? 1 : 0]], ["expiring", STATUS.expiring[lang === "en" ? 1 : 0]], ["expired", STATUS.expired[lang === "en" ? 1 : 0]], ["unlimited", STATUS.unlimited[lang === "en" ? 1 : 0]]];
   return (
     <div className="space-y-3">
       <label className="flex items-center gap-2 rounded-xl border border-[var(--p-line)] bg-[var(--p-surface,#fff)] px-3">
@@ -455,7 +465,7 @@ function OwnerShops({ shops, packages, notify, onSaved }: { shops: OwnerShop[]; 
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-bold">{s.name}</span>
                   <span className="text-[11px] text-[var(--p-muted)]">
-                    {s.periodEnd ? `${tr("حتى", "until")} ${dateText(new Date(s.periodEnd), lang)}` : tr("بلا انتهاء", "No expiry")} · {tr(`${s.members} عضو`, `${s.members} members`)}
+                    {s.periodEnd && !isLifetime(s.periodEnd) ? `${tr("حتى", "until")} ${dateText(new Date(s.periodEnd), lang)}` : tr("مدى الحياة", "For life")} · {tr(`${s.members} عضو`, `${s.members} members`)}
                     {s.paidMinor > 0n && <> · <span className="num" dir="ltr">{money(s.paidMinor)}</span></>}
                   </span>
                   {s.ownerEmail && <span className="block truncate text-[11px] text-[var(--p-muted)]" dir="ltr">{s.ownerEmail}</span>}
@@ -494,6 +504,9 @@ function OwnerShops({ shops, packages, notify, onSaved }: { shops: OwnerShop[]; 
                 <button type="button" disabled={busy || !end} onClick={() => void setEndDate(false)} className="btn btn-soft">{tr("حفظ التاريخ", "Save date")}</button>
                 <button type="button" disabled={busy} onClick={() => void setEndDate(true)} className="btn btn-soft !text-[var(--pome,#E5484D)]">{tr("إيقاف الآن", "Stop now")}</button>
               </div>
+              {sel.planCode === "free"
+                ? <p className="text-[12px] leading-5 text-[var(--p-muted)]">{tr("لجعله مدى الحياة، مدّده بباقة «مدى الحياة» من الأعلى حتى يأخذ حدودها.", "To make it for life, extend it with a lifetime plan above so it gets that plan's limits.")}</p>
+                : <button type="button" disabled={busy || shopStatus(sel) === "unlimited"} onClick={() => void setEndDate(false, true)} className="btn btn-soft w-full">{shopStatus(sel) === "unlimited" ? tr("مشترك مدى الحياة", "Subscribed for life") : tr("اجعله مدى الحياة", "Make it for life")}</button>}
             </div>
           </div>
         </Sheet>

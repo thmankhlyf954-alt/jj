@@ -9,6 +9,11 @@ export type Package = {
 export type Offer = { packages: Package[]; whatsapp: string | null; note: string | null };
 export type PlanLimit = { code: string; name: string; maxBranches: number; maxMembers: number };
 
+/** Months of a package that never ends (0097). */
+export const LIFETIME = 1200;
+/** Any end from 2099 on means «for ever» (a lifetime package, or a far date set by hand). */
+const farEnd = (end: string) => new Date(end).getUTCFullYear() >= 2099;
+
 type Raw = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? null : String(v));
 const num = (v: unknown) => (typeof v === "number" ? v : v == null ? null : Number(v));
@@ -34,16 +39,16 @@ export function perMonthMinor(p: Pick<Package, "priceMinor" | "months">): bigint
 export function savingPercent(p: Package, all: Package[]): number {
   const same = all.filter((x) => x.currency === p.currency);
   const base = same.reduce<Package | null>((b, x) => (!b || x.months < b.months ? x : b), null);
-  if (!base || base.months >= p.months) return 0;
+  if (!base || base.months >= p.months || p.months === LIFETIME) return 0;
   const full = (base.priceMinor * BigInt(p.months)) / BigInt(base.months);
   if (full <= 0n || p.priceMinor >= full) return 0;
   return Number(((full - p.priceMinor) * 100n + full / 2n) / full);
 }
 
-/** The package with the lowest price per month (marked «best value» when no badge is set). */
+/** The package with the lowest price per month (marked «best value» when no badge is set); a one-time price has none. */
 export function bestValue(all: Package[]): string | null {
   let best: Package | null = null;
-  for (const p of all) if (!best || perMonthMinor(p) < perMonthMinor(best)) best = p;
+  for (const p of all) if (p.months !== LIFETIME) if (!best || perMonthMinor(p) < perMonthMinor(best)) best = p;
   return best && all.length > 1 ? best.code : null;
 }
 
@@ -173,7 +178,7 @@ export async function ownerSetEnd(sb: SupabaseClient, orgId: string, end: Date, 
 
 export type ShopStatus = "active" | "trial" | "expiring" | "expired" | "unlimited";
 export function shopStatus(s: Pick<OwnerShop, "planCode" | "periodEnd">, now = Date.now()): ShopStatus {
-  if (!s.periodEnd) return "unlimited";
+  if (!s.periodEnd || farEnd(s.periodEnd)) return "unlimited";
   const left = new Date(s.periodEnd).getTime() - now;
   if (left <= 0) return "expired";
   if (left <= 7 * 86_400_000) return "expiring";

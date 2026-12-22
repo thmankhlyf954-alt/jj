@@ -157,3 +157,30 @@ test("support: the platform owner reads, answers, and turns on phone alerts", as
   await expect(page.getByText("حدّث التطبيق ثم أعد المحاولة")).toBeVisible();
   await page.screenshot({ path: "test-results/support-owner.png" });
 });
+
+for (const theme of ["light", "dark"]) {
+  test(`the Instagram and Facebook links show at sign-in and in «Contact us» (${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await mockBackend(page);
+    await rpc(page, "support_thread", []);
+    await page.addInitScript((t) => localStorage.setItem("sama-appearance", t), theme);
+    const check = async () => {
+      const nav = page.getByRole("navigation", { name: "صفحاتنا" });
+      await expect(nav.getByRole("link", { name: "إنستغرام" })).toHaveAttribute("href", "https://www.instagram.com/llmhasbt566/");
+      await expect(nav.getByRole("link", { name: "فيسبوك" })).toHaveAttribute("href", "https://www.facebook.com/122104669593586989");
+      await fits(page);
+    };
+    await page.goto("/");
+    await openEntry(page, "الدعم");
+    await check();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `test-results/social-help-${theme}.png` });
+    await page.addInitScript(() => localStorage.setItem("sb-mock-auth-token", "null"));
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "الدخول بحساب جوجل" })).toBeVisible();
+    await check();
+    await page.getByRole("navigation", { name: "صفحاتنا" }).scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `test-results/social-login-${theme}.png` });
+  });
+}

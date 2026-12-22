@@ -23,12 +23,12 @@ export function subscriptionLine(ctx: ShopContext, lang: Lang = "ar"): string {
   const s = subscriptionState(ctx.planCode, ctx.periodEnd);
   const plan = planName(ctx.planCode, lang);
   if (lang === "en") {
-    if (s.kind === "unlimited") return `${plan}: no expiry date`;
+    if (s.kind === "unlimited") return `${plan}: for life`;
     if (s.kind === "expired") return "Subscription expired";
     if (s.kind === "trial") return `Free trial: ${daysText("en", s.daysLeft ?? 0)} left`;
     return `${plan} until ${dateText(s.until!, "en")}`;
   }
-  if (s.kind === "unlimited") return `${plan}: بلا تاريخ انتهاء`;
+  if (s.kind === "unlimited") return `${plan}: مدى الحياة`;
   if (s.kind === "expired") return "انتهى الاشتراك";
   if (s.kind === "trial") return `تجربة مجانية: باقي ${s.daysLeft} ${s.daysLeft === 1 ? "يوم" : "أيام"}`;
   return `${plan} حتى ${dateText(s.until!, "ar")}`;
