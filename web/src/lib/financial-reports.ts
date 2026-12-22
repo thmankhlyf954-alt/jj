@@ -2,6 +2,8 @@
 // profit and loss for a period, the balance sheet and the trial balance at a date. Exact
 // arithmetic on BigInt minor units; nothing is rounded. One currency at a time (the shop's).
 
+import { convertMinor, normalizeRate } from "./fx.ts";
+
 export type LedgerAccount = { /** The account's id, to open its statement; empty from an older server. */ id: string; code: string; name: string; type: string; currency: string; debit: bigint; credit: bigint };
 export type Row = { id: string; code: string; name: string; amount: bigint };
 
@@ -221,4 +223,20 @@ const MEMO_AR: Array<[RegExp, string]> = [
 export function memoText(memo: string, lang: "ar" | "en"): string {
   if (lang === "ar") for (const [re, ar] of MEMO_AR) if (re.test(memo)) return memo.replace(re, ar);
   return memo;
+}
+
+/* ---------------- Dollars at the rate of the report's date (0091) ---------------- */
+export const dayBefore = (iso: string): string => isoDay(utc(iso) - 86_400_000);
+
+/** This currency's rate in a get_exchange_rates reply; null in a dollar shop or when none was saved by that day. */
+export function rateFor(raw: unknown, currency: string): string | null {
+  const row = Array.isArray(raw) ? (raw as Array<{ quote?: unknown; rate?: unknown }>).find((r) => String(r?.quote ?? "").toUpperCase() === currency.toUpperCase()) : undefined;
+  if (!row) return null;
+  try { return normalizeRate(String(row.rate)); } catch { return null; }
+}
+
+/** Dollar cents of a balance at a saved rate; null without one. */
+export function usdAt(minor: bigint, currency: string, decimals: number, rate: string | null): bigint | null {
+  if (!rate || currency.toUpperCase() === "USD") return null;
+  return convertMinor(minor, currency, "USD", { local: currency.toUpperCase(), rate }, { USD: 2, [currency.toUpperCase()]: decimals });
 }

@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  balanceSheet, memoText, parseAccountStatement, parseCashFlow, parseLedger, parseUsd, periodRange, previousRange, profitAndLoss, profitUsd, reportText, trialBalance,
-} from "../src/lib/financial-reports.ts";
+  balanceSheet, memoText, parseAccountStatement, parseCashFlow, parseLedger, parseUsd, periodRange, previousRange, profitAndLoss, profitUsd, reportText, trialBalance, dayBefore, rateFor, usdAt } from "../src/lib/financial-reports.ts";
 
 // A small shop's ledger in USD minor units (and one SYP row that must be ignored).
 const raw = { accounts: [
@@ -144,4 +143,16 @@ test("an account that is zero in pounds but not in dollars stays, so the dollar 
   const pl = profitAndLoss(accs, "SYP", usd);
   assert.equal(pl.revenue.length, 1);
   assert.equal(profitUsd(pl, usd)!.net, 195n);
+});
+
+test("a past balance in dollars uses the rate saved for its date", () => {
+  const reply = [{ quote: "TRY", rate: "40" }, { quote: "SYP", rate: "100.50" }];
+  assert.equal(rateFor(reply, "syp"), "100.5");
+  assert.equal(rateFor([], "SYP"), null);
+  assert.equal(rateFor(null, "SYP"), null);
+  assert.equal(usdAt(173300n, "SYP", 2, "100"), 1733n);
+  assert.equal(usdAt(-173300n, "SYP", 2, "100"), -1733n);
+  assert.equal(usdAt(5n, "SYP", 2, null), null);
+  assert.equal(usdAt(5n, "USD", 2, "100"), null);
+  assert.equal(dayBefore("2026-03-01"), "2026-02-28");
 });

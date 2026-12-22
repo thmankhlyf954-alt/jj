@@ -116,6 +116,7 @@ test("cash flow by source, dollars at each day's rate, the period before, and an
     { kind: "expenses", operations: 1, in_minor: "0", out_minor: "14000", in_usd_minor: "0", out_usd_minor: "90" }] });
   await rpc("get_account_statement", { code: "6000", name: "المصروفات", type: "expense", currency: "SYP", opening_minor: "0", closing_minor: "7000", debit_minor: "7000", credit_minor: "0", total: 1,
     lines: [{ id: "1", entry_id: "e", date: "2026-05-13", at: "2026-05-13T10:00:00Z", memo: "إيجار المحل", debit_minor: "7000", credit_minor: "0", balance_minor: "7000" }] });
+  await rpc("get_exchange_rates", [{ quote: "SYP", rate: "100", rate_date: "2026-05-01", source: "manual" }]);
   await openReports(page);
 
   const pl = page.getByTestId("report-pl");
@@ -130,6 +131,9 @@ test("cash flow by source, dollars at each day's rate, the period before, and an
   await page.keyboard.press("Escape");
   await expect(st).toBeHidden();
 
+  await page.getByRole("tab", { name: "الميزانية" }).click();
+  await expect(page.getByTestId("report-bs").getByText("≈ 15.10").first()).toBeVisible(); // 1,510 pounds at the date's 100
+  await expect(page.getByTestId("balance-usd-note")).toContainText("بسعر صرف");
   await page.getByRole("tab", { name: "حركة الصندوق" }).click();
   const cash = page.getByTestId("report-cash");
   await expect(cash.getByText("مبيعات مقبوضة")).toBeVisible();

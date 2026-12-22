@@ -21,7 +21,7 @@ import { readSavedToday } from "./fast-start.ts";
 import { debtsToday, parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
 import {
   parseAccountStatement, parseCashFlow, parseLedger, parseUsd,
-  type AccountStatement, type CashFlow, type LedgerAccount, type UsdByCode,
+  type AccountStatement, type CashFlow, type LedgerAccount, type UsdByCode, dayBefore, rateFor,
 } from "./financial-reports.ts";
 import { hasReturnable, parseReturnContext, previewReturn, selectAll, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
 
@@ -1263,6 +1263,8 @@ export type FinancialReportsData = {
   usd: UsdByCode | null;
   /** null when it could not be read (or before 0090): the screen says so instead of showing zeros. */
   cash: CashFlow | null;
+  /** Pounds to the dollar on the last day, and on the day before the first; null when none was saved by then. */
+  rates: { end: string | null; start: string | null };
 };
 
 /** Ledger totals for the period (profit and loss) and from the start up to its end (balance sheet, trial balance). */
@@ -1270,13 +1272,15 @@ export async function loadFinancialReports(
   sb: SupabaseClient, ctx: ShopContext, from: string, to: string, previous: { from: string; to: string },
 ): Promise<FinancialReportsData> {
   const summary = (f: string | null, t: string) => sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: f, p_to: t });
-  const [p, t, o, prev, usd, cash] = await Promise.all([
+  const rateOn = (day: string) => sb.rpc("get_exchange_rates", { p_org: ctx.orgId, p_base: "USD", p_date: day });
+  const [p, t, o, prev, usd, cash, end, start] = await Promise.all([
     summary(from, to),
     summary(null, to),
     sb.from("organizations").select("books_closed_through").eq("id", ctx.orgId).maybeSingle(),
     summary(previous.from, previous.to),
     sb.rpc("get_profit_loss_usd", { p_org: ctx.orgId, p_currency: ctx.currency, p_from: from, p_to: to }),
     sb.rpc("get_cash_flow", { p_org: ctx.orgId, p_currency: ctx.currency, p_from: from, p_to: to }),
+    rateOn(to), rateOn(dayBefore(from)),
   ]);
   if (p.error || t.error || o.error) fail("تعذر تحميل القوائم المالية", (p.error ?? t.error ?? o.error)?.message);
   return {
@@ -1285,6 +1289,7 @@ export async function loadFinancialReports(
     previous: prev.error || !prev.data ? null : parseLedger(prev.data),
     usd: usd.error ? null : parseUsd(usd.data),
     cash: cash.error || !cash.data ? null : parseCashFlow(cash.data),
+    rates: { end: end.error ? null : rateFor(end.data, ctx.currency), start: start.error ? null : rateFor(start.data, ctx.currency) },
   };
 }
 
