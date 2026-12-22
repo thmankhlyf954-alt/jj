@@ -4,6 +4,7 @@ import { operationKey, settleOperation } from "@/lib/op-key";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, Send, ShieldCheck, Sparkles, TrendingUp, Users, Wand2, Zap } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { collectDebt } from "@/lib/collect-debt";
 import { invokeAiCfo, invokeAiCommand, type AiCommandResult, type AiQuota } from "@/lib/aiBrain";
 import { formatMinor, parseMinor } from "@/lib/money";
 import { resolveBranchSelection } from "@/lib/branch-selection";
@@ -141,11 +142,7 @@ export function SmartAiHub({ mode, orgId, role, branches, accounts, currencies, 
             if (!br || !parsed.contact_id) throw new Error("لم يتم العثور على العميل — نفّذ التحصيل من تبويب الديون");
             const amt = parseMinor(parsed.amount ?? "0", d);
             const op = operationKey(`cmd-col:${orgId}`, { br, contact: parsed.contact_id, amt }, "cmd-col", todayISO());
-            const { error } = await supabase.rpc("post_debt_collection", {
-              p_org: orgId, p_branch: br, p_contact: parsed.contact_id, p_date: op.date,
-              p_amount_minor: amt.toString(), p_key: op.key,
-            });
-            if (error) throw new Error(error.message);
+            await collectDebt(supabase, { orgId, branchId: br, contactId: parsed.contact_id, amountMinor: amt, date: op.date, key: op.key });
             settleOperation(`cmd-col:${orgId}`);
           } else if (parsed.action === "quick_sale") {
             if (!br) throw new Error("اضغط التهيئة الذكية أولاً لإنشاء الفرع");

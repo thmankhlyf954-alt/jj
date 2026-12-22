@@ -327,6 +327,8 @@ export type StatementTextInput = {
   movements?: StatementMovement[];
   /** e.g. "آخر 30 يوماً" when the list is filtered. */
   periodLabel?: string;
+  /** Dollar-linked customer: what is owed at today's rate, instead of the booked balance. */
+  dueToday?: bigint | null;
   now?: Date;
 };
 
@@ -376,7 +378,9 @@ export function statementText(s: StatementTextInput): string {
   if (s.totals.opening !== 0n) out.push(`رصيد افتتاحي: ${m(s.totals.opening)} ${c}`);
   if (s.periodLabel) out.push(`المدفوع على هذه الفواتير: ${m(sums.paid)} ${c}`);
   else out.push(`إجمالي المدفوع: ${m(s.totals.paid)} ${c}`);
-  out.push(`${sales ? "الرصيد المتبقي عليكم" : "الرصيد المتبقي لكم"}: ${m(s.totals.balance)} ${c}`);
+  const balance = s.dueToday ?? s.totals.balance;
+  if (balance !== s.totals.balance) out.push(`فرق سعر الصرف: ${m(balance - s.totals.balance)} ${c}`);
+  out.push(`${sales ? "الرصيد المتبقي عليكم" : "الرصيد المتبقي لكم"}: ${m(balance)} ${c}`);
   out.push(rule);
   out.push("شكراً لتعاملكم");
   out.push("تم إنشاء الكشف ببرنامج سما المحاسبي");

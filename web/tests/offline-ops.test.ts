@@ -390,3 +390,20 @@ test("offline cash out (expense, cash purchase, paying a supplier) must be cover
   assert.throws(() => queueOfflinePayment(ctx, { contactId: "s1", name: "م", phone: null, side: "payable", amount: 900n }, 100n), /الصندوق/);
   queueOfflinePayment(ctx, { contactId: "c1", name: "ز", phone: null, side: "receivable", amount: 900n }, 100n); // money in: never checked
 });
+
+test("a payment whose reply was lost keeps its key when the customer is linked to the dollar before the retry", async () => {
+  const b = { contactId: C1, name: "ع", phone: null, side: "receivable" as const, amount: 1000n };
+  for (const linkedFirst of [false, true]) {
+    data.clear();
+    let first = true;
+    const { sb, calls } = fakeSb(() => { if (first) { first = false; return "throw"; } return { data: { replayed: true } }; });
+    const plain = () => settleBalance(sb, ctx, b, 400n);
+    const linked = () => shop.receiveLinkedPayment(sb, ctx, C1, 400n, 1000n);
+    await assert.rejects(linkedFirst ? linked() : plain());
+    const r = await (linkedFirst ? plain() : linked());
+    assert.equal(r.replayed, true);
+    assert.deepEqual(new Set(calls.map((c) => c.fn)), new Set(["post_contact_payment", "receive_linked_payment"]));
+    assert.equal(calls[0].args.p_key, calls[1].args.p_key);
+    assert.equal(calls[0].args.p_date, calls[1].args.p_date);
+  }
+});

@@ -344,3 +344,13 @@ test("statement loads each invoice's returns; a failed read is flagged, never fa
   await loadStatement(sup.sb, CTX, "c-1", "payable");
   assert.equal(sup.calls.filter((c) => c.table === "sales_returns").length, 0, "suppliers have no sales returns");
 });
+
+test("a dollar-linked customer's shared statement asks for today's value and shows the rate difference", () => {
+  const base = { shop: "م", contactName: "ع", side: "receivable" as const, currency: "USD", decimals: 2, invoices: TWO, totals: TOTALS };
+  const up = statementText({ ...base, dueToday: 900n }).split("\n");
+  assert.ok(up.includes("فرق سعر الصرف: 1.50 USD"));
+  assert.ok(up.includes("الرصيد المتبقي عليكم: 9.00 USD"));
+  const same = statementText({ ...base, dueToday: 750n });
+  assert.ok(!same.includes("فرق سعر الصرف"));
+  assert.ok(statementText(base).includes("الرصيد المتبقي عليكم: 7.50 USD"));
+});

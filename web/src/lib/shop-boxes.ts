@@ -69,3 +69,16 @@ export function collectedPercent(b: Pick<ShopBoxes, "profit" | "collected">): nu
 export function netProfit(b: Pick<ShopBoxes, "profit" | "expenses">): bigint {
   return b.profit - b.expenses;
 }
+
+/**
+ * The boxes with dollar-linked debts at today's rate instead of their last booked value.
+ * The difference is profit (or loss) still in the debts: nobody has paid, so what was collected does
+ * not move. The server counts it the same way once it is booked (0088).
+ */
+export function revalueBoxes(b: ShopBoxes, difference: bigint): ShopBoxes {
+  if (difference === 0n) return b;
+  return {
+    ...b, receivable: b.receivable + difference, worth: b.worth + difference,
+    profit: b.profit + difference, pending: b.pending + difference,
+  };
+}

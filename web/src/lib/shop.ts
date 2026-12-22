@@ -18,7 +18,7 @@ import {
   type OutboxContact, type OutboxItem, type OutboxTrade, type SendResult,
 } from "./outbox.ts";
 import { readSavedToday } from "./fast-start.ts";
-import { amountDueToday, parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
+import { debtsToday, parseLinkedDebt, parseLinkedDebts, type LinkedDebt } from "./linked-debt.ts";
 import { parseLedger, type LedgerAccount } from "./financial-reports.ts";
 import { hasReturnable, parseReturnContext, previewReturn, selectAll, splitRefund, type RefundMode, type ReturnContext, type ReturnSelection } from "./returns.ts";
 
@@ -875,7 +875,7 @@ export async function recordExpense(sb: SupabaseClient, ctx: ShopContext, amount
 
 export async function listBalances(sb: SupabaseClient, ctx: ShopContext): Promise<Balance[]> {
   try {
-    const rows = await listBalancesOnline(sb, ctx);
+    const { rows } = await loadDebtsOnline(sb, ctx);
     saveBalancesCopy(ctx, rows);
     return rows;
   } catch (e) {
@@ -891,16 +891,23 @@ export function queuedNow(ctx: Pick<ShopContext, "orgId" | "userId">): OutboxIte
   return withRealIds(readOutbox(outboxKey(ctx.orgId, ctx.userId)), readIdMap(idMapKey(ctx.orgId, ctx.userId)));
 }
 
-/** The debts as the server has them now (throws without a connection; nothing queued is added). */
-export async function listBalancesOnline(sb: SupabaseClient, ctx: ShopContext): Promise<Balance[]> {
-  const { data, error } = await sb.from("v_contact_balances").select("contact_id, name, phone, account_side, currency, balance_minor")
-    .eq("org_id", ctx.orgId).eq("currency", ctx.currency).not("account_side", "is", null);
+/**
+ * The debts as the server has them now (throws without a connection; nothing queued is added).
+ * Dollar-linked customers are at today's rate. If their list cannot be read this fails: the booked
+ * value must never pass for what is owed today.
+ */
+export async function loadDebtsOnline(sb: SupabaseClient, ctx: ShopContext): Promise<{ rows: Balance[]; linked: Map<string, LinkedDebt> }> {
+  const [{ data, error }, linked] = await Promise.all([
+    sb.from("v_contact_balances").select("contact_id, name, phone, account_side, currency, balance_minor")
+      .eq("org_id", ctx.orgId).eq("currency", ctx.currency).not("account_side", "is", null),
+    listLinkedDebts(sb, ctx),
+  ]);
   if (error) fail("تعذر تحميل الديون", error.message);
-  return (data ?? [])
+  const booked = (data ?? [])
     .map((r) => ({ contactId: r.contact_id as string, name: r.name as string, phone: (r.phone as string | null) ?? null,
-      side: r.account_side as "receivable" | "payable", amount: BigInt(String(r.balance_minor ?? "0")) }))
-    .filter((b) => b.amount > 0n)
-    .sort((a, b) => (a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : 0));
+      side: r.account_side as "receivable" | "payable", amount: BigInt(String(r.balance_minor ?? "0")) }));
+  const rows = debtsToday(booked, linked, ctx.currency).sort((a, b) => (a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : 0));
+  return { rows, linked };
 }
 
 export async function settleBalance(sb: SupabaseClient, ctx: ShopContext, b: Balance, amountMinor: bigint): Promise<{ replayed: boolean }> {
@@ -944,8 +951,10 @@ export async function receiveLinkedPayment(
   if (amountMinor <= 0n) fail("اكتب المبلغ");
   if (amountMinor > dueMinor) fail("المبلغ أكبر من الدين بسعر اليوم");
   if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
-  const payload = { contact: contactId, branch: ctx.branchId, cashbox: ctx.cashboxId, amount: amountMinor, linked: true };
-  const { data, reused } = await keyed(ctx, `pay:${ctx.orgId}:${contactId}`, payload, "shop-pay-usd", (key, date) => sb.rpc("receive_linked_payment", {
+  // The same payload and key as a plain payment: if the customer was linked (or unlinked) after a
+  // payment whose reply was lost, the retry carries the first key and the server (0088) finds it.
+  const payload = paymentPayload(ctx, { contactId, side: "receivable" }, amountMinor);
+  const { data, reused } = await keyed(ctx, `pay:${ctx.orgId}:${contactId}`, payload, "shop-pay", (key, date) => sb.rpc("receive_linked_payment", {
     p_org: ctx.orgId, p_contact: contactId, p_branch: ctx.branchId, p_cashbox: ctx.cashboxId,
     p_amount_minor: amountMinor.toString(), p_date: date, p_key: key,
   }), "لم تُسجَّل الدفعة");
@@ -992,7 +1001,7 @@ type SummaryAccount = { code: string; type: string; currency: string; debit: str
 
 export async function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFigures> {
   const day = todayISO();
-  const [sales, dash, balances, stock, products, summary, linked] = await Promise.all([
+  const [sales, dash, balances, stock, products, summary] = await Promise.all([
     sb.from("v_invoices_safe").select("id, total_minor").eq("org_id", ctx.orgId).eq("kind", "sales").eq("status", "posted")
       .eq("currency", ctx.currency).eq("issue_date", day),
     sharedRead(`exec:${ctx.orgId}`, () => sb.rpc("get_executive_dashboard", { p_org: ctx.orgId, p_stagnant_days: 30 })),
@@ -1000,8 +1009,6 @@ export async function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<T
     sb.from("v_stock_on_hand").select("product_id, qty_milli").eq("org_id", ctx.orgId),
     sb.from("v_products_safe").select("id, name, track_stock").eq("org_id", ctx.orgId).eq("is_active", true),
     sharedRead(`fin:${ctx.orgId}:${day}:${day}`, () => sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: day, p_to: day })),
-    // A dollar-linked customer owes today's value of the dollar balance, as on the debts screen.
-    listLinkedDebts(sb, ctx).catch(() => new Map<string, LinkedDebt>()),
   ]);
   if (sales.error) fail("تعذر تحميل مبيعات اليوم", sales.error.message);
   if (dash.error) fail("تعذر تحميل الأرقام", dash.error.message);
@@ -1040,7 +1047,7 @@ export async function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<T
     salesToday: (sales.data ?? []).reduce((t, r) => t + BigInt(String(r.total_minor ?? "0")), 0n),
     salesCount: (sales.data ?? []).length,
     cash: BigInt(mine?.cash ?? "0"),
-    owedToMe: balances.filter((b) => b.side === "receivable").reduce((t, b) => t + amountDueToday(b.amount, linked.get(b.contactId)), 0n),
+    owedToMe: balances.filter((b) => b.side === "receivable").reduce((t, b) => t + b.amount, 0n),
     iOwe: balances.filter((b) => b.side === "payable").reduce((t, b) => t + b.amount, 0n),
     lowStock,
     profit,

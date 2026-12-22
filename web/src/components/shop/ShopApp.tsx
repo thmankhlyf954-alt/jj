@@ -494,7 +494,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     if (today && fullAccess) for (const p of today.lowStock.slice(0, 5)) list.push({ id: `low-${p.name}`, tone: "blue", title: tr(`«${p.name}» ينفد`, `"${p.name}" is running low`), body: tr("راجع الكمية في المخزون.", "Check the quantity in Inventory."), action: () => go("stock") });
     if (today?.profit?.estimated) list.push({ id: "estimated", tone: "gold", title: tr("ربح اليوم تقديري", "Today's profit is an estimate"), body: tr("بعض الأصناف المبيعة بلا سعر شراء مسجّل.", "Some items sold have no recorded purchase cost."), action: fullAccess ? () => go("buy") : undefined });
     if (fullAccess && rateDate !== undefined && needsTodayRate(rateDate, todayISO())) list.push({ id: "rate-today", tone: "gold", title: tr("اكتب سعر صرف اليوم", "Set today's exchange rate"), body: tr("يُحفظ مع كل عملية اليوم.", "It is saved with every operation today."), action: () => setFxOpen(true) });
-    if (today && today.owedToMe > 0n) list.push({ id: "receivables", tone: "green", title: tr("ديون لك عند الزبائن", "Customers owe you"), body: tr("ذكّرهم بواتساب من شاشة الديون.", "Send WhatsApp reminders from Debts."), action: () => go("debts") });
+    if (today && today.owedToMe > 0n) list.push({ id: "receivables", tone: "green", title: tr("الديون", "Debts"), body: tr("ذكّرهم بواتساب من شاشة الديون.", "Send WhatsApp reminders from Debts."), action: () => go("debts") });
     return list;
   }, [ctx, sub, today, fullAccess, go, tr, rateDate]);
 

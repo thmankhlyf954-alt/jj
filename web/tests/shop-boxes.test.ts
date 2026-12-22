@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collectedPercent, netProfit, parseShopBoxes } from "../src/lib/shop-boxes.ts";
+import { collectedPercent, netProfit, parseShopBoxes, revalueBoxes } from "../src/lib/shop-boxes.ts";
 
 const raw = {
   currency: "SYP", cash_minor: "500000", other_cash: [{ currency: "USD", minor: "12000" }, { currency: "EUR", minor: "0" }],
@@ -48,4 +48,23 @@ test("collected share for the bar", () => {
   assert.equal(collectedPercent({ profit: 800000n, collected: 533333n }), 66);
   assert.equal(collectedPercent({ profit: 800000n, collected: 800000n }), 100);
   assert.equal(collectedPercent({ profit: 0n, collected: 0n }), 0);
+});
+
+test("dollar-linked debts at today's rate: the boxes still add up, cash and collected profit do not move on a gain", () => {
+  const b = parseShopBoxes(raw);
+  const sums = (x: typeof b) => {
+    assert.equal(x.collected + x.pending, x.profit);
+    assert.equal(x.cash + x.stock + x.receivable - x.payable + x.other, x.worth);
+  };
+  const up = revalueBoxes(b, 50000n); sums(up);
+  assert.equal(up.receivable, 300000n);
+  assert.equal(up.pending, b.pending + 50000n);
+  assert.equal(up.collected, b.collected);
+  const down = revalueBoxes(b, -50000n); sums(down);
+  assert.equal(down.pending, b.pending - 50000n);
+  // A loss larger than the profit in the debts is a loss in the debts, never a negative collection.
+  const deep = revalueBoxes(b, -266668n); sums(deep);
+  assert.equal(deep.pending, -1n);
+  assert.equal(deep.collected, b.collected);
+  assert.equal(revalueBoxes(b, 0n), b);
 });
