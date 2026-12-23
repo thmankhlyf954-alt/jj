@@ -2,11 +2,12 @@
 //   key       the public key a browser needs to accept alerts (public by design)
 //   register  a phone, with the one-time code the owner's app made; answers with a first test alert
 //   notify    the signed-in user's messages that were not announced yet
+//   new_shop  the shop the signed-in user just made (0098)
 // Publish it with JWT verification off (supabase/config.jsonc): the alerts page has no session, and
-// notify checks the signed-in user itself.
+// notify and new_shop check the signed-in user themselves.
 // The database decides everything; this function only encrypts and sends.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { parseRequest } from "./helpers.ts";
+import { newShopAlert, parseRequest } from "./helpers.ts";
 import { type Alert, type Device, newKeyPair, sendAlert } from "./push.ts";
 
 const CORS = {
@@ -55,13 +56,26 @@ Deno.serve(async (request) => {
       });
       if (error) { console.error("register", error.message); return json({ error: "device refused" }, 400); }
       if (data !== true) return json({ error: "code expired" }, 403);
-      return json({ ok: true, sent: await send([req.device], { title: "سما: الإشعارات تعمل", body: "ستصلك هنا رسائل الدعم من المستخدمين.", tag: "sama-support-test" }) });
+      return json({ ok: true, sent: await send([req.device], { title: "سما: الإشعارات تعمل", body: "ستصلك هنا رسائل الدعم والمحلات الجديدة.", tag: "sama-support-test" }) });
     }
 
     const token = /^Bearer\s+(\S+)$/i.exec(request.headers.get("Authorization") ?? "")?.[1];
     if (!token) return json({ error: "Unauthorized" }, 401);
     const { data: who, error: whoError } = await admin.auth.getUser(token);
     if (whoError || !who?.user) return json({ error: "Unauthorized" }, 401);
+    if (req.action === "new_shop") {
+      const shop = await admin.rpc("new_shop_push_job", { p_user: who.user.id, p_org: req.orgId });
+      if (shop.error) throw new Error(shop.error.message);
+      if (!shop.data) return json({ ok: true });
+      const s = shop.data as { ids: string[]; org: string; count: number; shop: string; email: string | null; devices: Device[] };
+      const sent = await send(s.devices, newShopAlert(s)).catch((e) => { console.error("new_shop", e instanceof Error ? e.message : String(e)); return 0; });
+      if (sent === 0) {
+        const undo = await admin.rpc("new_shop_push_failed", { p_orgs: s.ids });
+        if (undo.error) console.error("new_shop_push_failed", undo.error.message);
+        return json({ ok: false }); // the app asks again when it next opens
+      }
+      return json({ ok: true });
+    }
     const job = await admin.rpc("support_push_job", { p_user: who.user.id, p_org: req.orgId });
     if (job.error) throw new Error(job.error.message);
     if (!job.data) return json({ ok: true, sent: 0 });

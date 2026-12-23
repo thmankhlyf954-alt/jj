@@ -18,7 +18,7 @@ import { checkDevice, deviceLabel, rememberKicked, takeKicked } from "@/lib/devi
 import { isNative, openExternal } from "@/lib/native-share";
 import { nativeGoogleSignIn } from "@/lib/native-oauth";
 import { loadUnread, SUPPORT_EVENT } from "@/lib/support";
-import { CONFIRMED_EVENT, createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, subscriptionState, switchToLira, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
+import { CONFIRMED_EVENT, announceNewShop, createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, subscriptionState, switchToLira, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
 import { accountName, signInEmail } from "@/lib/staff-login";
 import { needsTodayRate } from "@/lib/cash-book";
 import { SocialLinks } from "@/components/public/SocialLinks";
@@ -416,7 +416,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     setTodayBusy(false);
   }, [ctx, notify]);
   useEffect(() => { if (phase === "ready") void loadTodayFigures(); }, [phase, loadTodayFigures, todayKey]);
-  useEffect(() => { if (phase === "ready") warmUp(); }, [phase]);
+  useEffect(() => { if (phase === "ready") { warmUp(); void announceNewShop(supabase); } }, [phase]);
   const changed = useCallback(() => setTodayKey((k) => k + 1), []);
   // Sales/purchases sent before a restart or a dropped connection: tell the user which committed.
   useEffect(() => {
