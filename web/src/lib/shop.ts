@@ -234,8 +234,30 @@ export async function loadContext(
 const SHOP_CURRENCY = "SYP";
 
 export async function createShop(sb: SupabaseClient, name: string): Promise<void> {
-  const { error } = await sb.rpc("create_organization", { p_name: name.trim(), p_base_currency: SHOP_CURRENCY });
+  const { data, error } = await sb.rpc("create_organization", { p_name: name.trim(), p_base_currency: SHOP_CURRENCY });
   if (error) fail("تعذر إنشاء المحل", error.message);
+  if (typeof data === "string") { rememberNewShop(data); void announceNewShop(sb); }
+}
+
+const NEW_SHOP_KEY = "sama-new-shop";
+const NEW_SHOP_DAYS = 3;
+let announceTried = false; // one try each time the app opens
+function rememberNewShop(orgId: string) {
+  try { localStorage.setItem(NEW_SHOP_KEY, JSON.stringify({ org: orgId, at: Date.now() })); } catch { /* announced now or not at all */ }
+}
+/**
+ * Tells the platform owner's phone about the shop just made (0098). Kept on the device until it got
+ * through, and asked again when the app opens, for three days. The database announces a shop once.
+ */
+export async function announceNewShop(sb: SupabaseClient): Promise<void> {
+  try {
+    const kept = JSON.parse(localStorage.getItem(NEW_SHOP_KEY) ?? "null") as { org?: unknown; at?: unknown } | null;
+    if (!kept || announceTried) return;
+    announceTried = true;
+    if (typeof kept.org !== "string" || typeof kept.at !== "number" || Date.now() - kept.at > NEW_SHOP_DAYS * 86_400_000) { localStorage.removeItem(NEW_SHOP_KEY); return; }
+    const { data, error } = await sb.functions.invoke("support-notify", { body: { action: "new_shop", org_id: kept.org } });
+    if (!error && (data as { ok?: unknown } | null)?.ok === true) localStorage.removeItem(NEW_SHOP_KEY);
+  } catch { /* asked again next time */ }
 }
 
 /** Moves a dollar shop to the lira (0086): prices, cash and goods at this rate; old invoices stay as they are. */

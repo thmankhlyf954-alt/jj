@@ -127,8 +127,8 @@ function PhoneAlerts({ notify }: { notify: Notify }) {
     </div>
   ) : (
     <div className="p-card p-4">
-      <p className="text-[15px] font-bold">{tr("استلم الرسائل كإشعار على هاتفك", "Get messages as phone alerts")}</p>
-      <p className="mt-1 text-[13px] leading-6 text-[var(--p-muted)]">{tr("يفتح متصفح الهاتف مرة واحدة لتضغط «سماح». بعدها تصلك الرسائل حتى والتطبيق مغلق.", "Your phone's browser opens once for you to tap Allow. Messages then reach you even when the app is closed.")}</p>
+      <p className="text-[15px] font-bold">{tr("استلم الرسائل والمحلات الجديدة كإشعار", "Get messages and new shops as phone alerts")}</p>
+      <p className="mt-1 text-[13px] leading-6 text-[var(--p-muted)]">{tr("يفتح متصفح الهاتف مرة واحدة لتضغط «سماح». بعدها يصلك كل ذلك حتى والتطبيق مغلق.", "Your phone's browser opens once for you to tap Allow. They then reach you even when the app is closed.")}</p>
       <button type="button" className="btn btn-primary mt-3 w-full" disabled={busy} onClick={() => void on()}><BellRing className="h-5 w-5" />{tr("تفعيل إشعارات الهاتف", "Turn on phone alerts")}</button>
     </div>
   );

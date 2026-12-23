@@ -102,6 +102,8 @@ export async function fetchPayments(sb: SupabaseClient, orgId: string): Promise<
 export type OwnerShop = {
   orgId: string; name: string; createdAt: string; planCode: string | null; periodEnd: string | null;
   members: number; entries: number; lastPackage: string | null; lastPaidAt: string | null; paidMinor: bigint; ownerEmail: string | null;
+  /** One of the owner's own test shops (0098): kept out of every figure. */
+  test: boolean;
 };
 export type SalesSummary = { monthMinor: bigint; yearMinor: bigint; totalMinor: bigint; payments: number; active: number; trial: number; expired: number; expiring7d: number; codesUnused: number };
 
@@ -145,12 +147,15 @@ export async function ownerIssuePackageCodes(sb: SupabaseClient, pkg: string, co
 }
 
 export async function ownerShops(sb: SupabaseClient): Promise<OwnerShop[]> {
-  const { data, error } = await sb.rpc("owner_subscriptions");
+  const [{ data, error }, tests] = await Promise.all([sb.rpc("owner_subscriptions"), sb.rpc("owner_test_shops")]);
   if (error) fail("تعذر تحميل المحلات", error.message);
+  if (tests.error) fail("تعذر تحميل المحلات", tests.error.message);
+  const test = new Set(((tests.data ?? []) as unknown[]).map(String));
   return ((data ?? []) as Raw[]).map((r) => ({
     orgId: String(r.org_id), name: String(r.org_name ?? ""), createdAt: String(r.created_at), planCode: str(r.plan_code),
     periodEnd: str(r.period_end), members: Number(r.members ?? 0), entries: Number(r.entries ?? 0),
     lastPackage: str(r.last_package), lastPaidAt: str(r.last_paid_at), paidMinor: BigInt(String(r.paid_minor ?? "0")), ownerEmail: str(r.owner_email),
+    test: test.has(String(r.org_id)),
   }));
 }
 
@@ -169,6 +174,11 @@ export async function ownerGrant(sb: SupabaseClient, orgId: string, pkg: string,
   const { data, error } = await sb.rpc("owner_grant_subscription", { p_org: orgId, p_package: pkg, p_note: note });
   if (error) fail("لم يُمدَّد الاشتراك", error.message);
   return String(data);
+}
+
+export async function ownerMarkTest(sb: SupabaseClient, orgId: string, test: boolean): Promise<void> {
+  const { error } = await sb.rpc("owner_mark_test", { p_org: orgId, p_test: test });
+  if (error) fail("لم تُحفظ العلامة", error.message);
 }
 
 export async function ownerSetEnd(sb: SupabaseClient, orgId: string, end: Date, note: string): Promise<void> {

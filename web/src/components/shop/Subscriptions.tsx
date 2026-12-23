@@ -5,7 +5,7 @@ import { CalendarClock, Check, Copy, Crown, KeyRound, MessageCircle, Plus, Searc
 import { supabase } from "@/lib/supabase";
 import { formatCode, isLifetime, redeemCode, subscriptionState, type ShopContext } from "@/lib/shop";
 import {
-  LIFETIME, bestValue, fetchOffer, fetchPayments, ownerGrant, ownerIssuePackageCodes, ownerPackages, ownerSavePackage, ownerSetEnd,
+  LIFETIME, bestValue, fetchOffer, fetchPayments, ownerGrant, ownerIssuePackageCodes, ownerPackages, ownerSavePackage, ownerMarkTest, ownerSetEnd,
   ownerSetSupport, ownerSetTrialDays, ownerShops, ownerSummary, parsePrice, perMonthMinor, priceText, savingPercent, shopStatus, whatsappLink,
   type Offer, type OwnerShop, type Package, type Payment, type PlanLimit, type SalesSummary, type ShopStatus,
 } from "@/lib/subscriptions";
@@ -241,7 +241,8 @@ function OwnerSummary({ summary, shops, onGo }: { summary: SalesSummary | null; 
   const tr = useTr();
   const lang = useLang();
   if (!summary) return <div className="tile p-4 text-sm text-[var(--p-muted)]">{tr("جارِ التحميل…", "Loading…")}</div>;
-  const soon = shops.filter((s) => shopStatus(s) === "expiring");
+  const soon = shops.filter((s) => !s.test && shopStatus(s) === "expiring");
+  const real = shops.filter((s) => !s.test).length;
   return (
     <div className="space-y-3">
       <div className="rounded-2xl bg-gradient-to-br from-[#1D4ED8] to-[#1E3A8A] p-4 text-white shadow-lg">
@@ -252,6 +253,11 @@ function OwnerSummary({ summary, shops, onGo }: { summary: SalesSummary | null; 
           <span>{tr("الإجمالي", "All time")}: <b className="num" dir="ltr">{money(summary.totalMinor)}</b></span>
         </div>
       </div>
+      <button type="button" onClick={() => onGo("shops")} className="tile flex w-full items-center justify-between gap-3 p-4 text-start">
+        <span><span className="block font-bold">{tr("محلات حقيقية", "Real shops")}</span>
+          <span className="text-[12px] text-[var(--p-muted)]">{tr(`المحلات التجريبية (${shops.length - real}) لا تدخل في هذه الأرقام`, `Test shops (${shops.length - real}) are not in these figures`)}</span></span>
+        <span className="num text-3xl font-extrabold text-[var(--p-royal)]">{real}</span>
+      </button>
       <div className="grid grid-cols-2 gap-2">
         <Kpi label={tr("مشتركون فعّالون", "Active subscribers")} value={String(summary.active)} tone="text-[#0F8A5F]" />
         <Kpi label={tr("في التجربة", "On trial")} value={String(summary.trial)} tone="text-[#9a6b0b]" />
@@ -411,14 +417,14 @@ function OwnerShops({ shops, packages, notify, onSaved }: { shops: OwnerShop[]; 
   const tr = useTr();
   const lang = useLang();
   const [q, setQ] = useState("");
-  const [filter, setFilter] = useState<"all" | ShopStatus>("all");
+  const [filter, setFilter] = useState<"all" | "test" | ShopStatus>("all");
   const [sel, setSel] = useState<OwnerShop | null>(null);
   const [pkg, setPkg] = useState("");
   const [note, setNote] = useState("");
   const [end, setEnd] = useState("");
   const [busy, setBusy] = useState(false);
-  const rows = useMemo(() => shops.filter((s) => (filter === "all" || shopStatus(s) === filter) && s.name.toLowerCase().includes(q.trim().toLowerCase())), [shops, filter, q]);
-  const counts = useMemo(() => { const c: Record<string, number> = {}; for (const s of shops) c[shopStatus(s)] = (c[shopStatus(s)] ?? 0) + 1; return c; }, [shops]);
+  const rows = useMemo(() => shops.filter((s) => (filter === "test" ? s.test : !s.test && (filter === "all" || shopStatus(s) === filter)) && s.name.toLowerCase().includes(q.trim().toLowerCase())), [shops, filter, q]);
+  const counts = useMemo(() => { const c: Record<string, number> = {}; for (const s of shops) { const k = s.test ? "test" : shopStatus(s); c[k] = (c[k] ?? 0) + 1; if (!s.test) c.all = (c.all ?? 0) + 1; } return c; }, [shops]);
 
   function open(s: OwnerShop) { setSel(s); setPkg(packages.find((p) => p.active)?.code ?? packages[0]?.code ?? ""); setNote(""); setEnd(s.periodEnd && !isLifetime(s.periodEnd) ? s.periodEnd.slice(0, 10) : ""); }
   async function grant() {
@@ -428,6 +434,16 @@ function OwnerShops({ shops, packages, notify, onSaved }: { shops: OwnerShop[]; 
     setBusy(true);
     try { const e = await ownerGrant(supabase, sel.orgId, pkg, note); notify("ok", isLifetime(e) ? tr(`«${sel.name}» مشترك مدى الحياة`, `«${sel.name}» is subscribed for life`) : tr(`مُدِّد «${sel.name}» حتى ${dateText(new Date(e), "ar")}`, `«${sel.name}» extended to ${dateText(new Date(e), "en")}`)); setSel(null); await onSaved(); }
     catch (e) { notify("err", errText(e, tr)); }
+    setBusy(false);
+  }
+  async function mark() {
+    if (!sel) return;
+    setBusy(true);
+    try {
+      await ownerMarkTest(supabase, sel.orgId, !sel.test);
+      notify("ok", sel.test ? tr(`«${sel.name}» محل حقيقي`, `«${sel.name}» is a real shop`) : tr(`«${sel.name}» تجريبي، خارج الأرقام`, `«${sel.name}» is a test, out of the figures`));
+      setSel(null); await onSaved();
+    } catch (e) { notify("err", errText(e, tr)); }
     setBusy(false);
   }
   async function setEndDate(stop: boolean, forever = false) {
@@ -442,7 +458,7 @@ function OwnerShops({ shops, packages, notify, onSaved }: { shops: OwnerShop[]; 
     setBusy(false);
   }
 
-  const chips: Array<["all" | ShopStatus, string]> = [["all", tr("الكل", "All")], ["active", STATUS.active[lang === "en" ? 1 : 0]], ["trial", STATUS.trial[lang === "en" ? 1 : 0]], ["expiring", STATUS.expiring[lang === "en" ? 1 : 0]], ["expired", STATUS.expired[lang === "en" ? 1 : 0]], ["unlimited", STATUS.unlimited[lang === "en" ? 1 : 0]]];
+  const chips: Array<["all" | "test" | ShopStatus, string]> = [["all", tr("الكل", "All")], ["active", STATUS.active[lang === "en" ? 1 : 0]], ["trial", STATUS.trial[lang === "en" ? 1 : 0]], ["expiring", STATUS.expiring[lang === "en" ? 1 : 0]], ["expired", STATUS.expired[lang === "en" ? 1 : 0]], ["unlimited", STATUS.unlimited[lang === "en" ? 1 : 0]], ["test", tr("تجريبي", "Test")]];
   return (
     <div className="space-y-3">
       <label className="flex items-center gap-2 rounded-xl border border-[var(--p-line)] bg-[var(--p-surface,#fff)] px-3">
@@ -452,7 +468,7 @@ function OwnerShops({ shops, packages, notify, onSaved }: { shops: OwnerShop[]; 
       <div className="flex gap-1.5 overflow-x-auto pb-1">
         {chips.map(([id, label]) => (
           <button key={id} type="button" onClick={() => setFilter(id)} className={`shrink-0 rounded-full border px-3 py-1 text-[12px] font-semibold ${filter === id ? "border-[var(--p-royal,#1D4ED8)] bg-[var(--p-royal,#1D4ED8)] text-white" : "border-[var(--p-line)]"}`}>
-            {label} {id === "all" ? shops.length : counts[id] ?? 0}
+            {label} {counts[id] ?? 0}
           </button>
         ))}
       </div>
@@ -475,12 +491,17 @@ function OwnerShops({ shops, packages, notify, onSaved }: { shops: OwnerShop[]; 
             </li>
           );
         })}
-        {!rows.length && <li className="tile p-4 text-sm text-[var(--p-muted)]">{tr("لا توجد محلات بهذا البحث.", "No shops match.")}</li>}
+        {!rows.length && <li className="tile p-4 text-sm text-[var(--p-muted)]">{filter === "all" && !q.trim() ? tr("لا محل حقيقياً بعد. يظهر هنا أول من يسجّل، ويصلك إشعار به.", "No real shop yet. The first to sign up shows here, with an alert on your phone.") : tr("لا توجد محلات بهذا البحث.", "No shops match.")}</li>}
       </ul>
 
       {sel && (
         <Sheet title={sel.name} onClose={() => setSel(null)}>
           <div className="space-y-3">
+            <div className="tile flex items-center justify-between gap-3 p-3">
+              <span className="min-w-0"><b className="block text-[15px]">{sel.test ? tr("محل تجريبي", "Test shop") : tr("محل حقيقي", "Real shop")}</b>
+                <span className="text-[12px] text-[var(--p-muted)]">{sel.test ? tr("لا يدخل في الأرقام. بياناته كما هي.", "Not in the figures. Its data is untouched.") : tr("يدخل في الأرقام.", "Counted in the figures.")}</span></span>
+              <button type="button" disabled={busy} onClick={() => void mark()} className="btn btn-soft shrink-0 !min-h-11">{sel.test ? tr("اجعله حقيقياً", "Make it real") : tr("اجعله تجريبياً", "Mark as test")}</button>
+            </div>
             {sel.ownerEmail && (
               <a href={`mailto:${sel.ownerEmail}`} className="tile block truncate p-3 text-sm font-semibold text-[var(--p-royal,#1D4ED8)]" dir="ltr">{sel.ownerEmail}</a>
             )}

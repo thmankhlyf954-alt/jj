@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from "node:crypto";
 import { test } from "node:test";
-import { parseRequest } from "../supabase/functions/support-notify/helpers.ts";
+import { newShopAlert, parseRequest } from "../supabase/functions/support-notify/helpers.ts";
 import { b64u, newKeyPair, sendAlert, unb64u } from "../supabase/functions/support-notify/push.ts";
 
 const hk = (salt: Uint8Array, ikm: Uint8Array, info: Uint8Array | string, n: number) => Buffer.from(hkdfSync("sha256", ikm, salt, typeof info === "string" ? Buffer.from(info) : info, n));
@@ -54,4 +54,12 @@ test("requests are checked before anything else", () => {
   assert.equal(parseRequest({ action: "register", code: "a".repeat(32), subscription: { ...sub, endpoint: "http://10.0.0.1/" } }), null);
   assert.equal(parseRequest({ action: "notify", org_id: "x" }), null);
   assert.equal(parseRequest(null), null);
+});
+
+test("a new shop: the request needs the shop, and the alert names it", () => {
+  const org = "11111111-1111-4111-8111-111111111111";
+  assert.deepEqual(parseRequest({ action: "new_shop", org_id: org }), { action: "new_shop", orgId: org });
+  assert.equal(parseRequest({ action: "new_shop" }), null);
+  assert.deepEqual(newShopAlert({ org: "o1", count: 1, shop: "بقالة النور", email: "a@b.c" }), { title: "محل جديد: بقالة النور", body: "سجّل الآن: a@b.c", tag: "sama-new-shop-o1" });
+  assert.match(newShopAlert({ org: "o1", count: 3, shop: "س", email: null }).title, /^3 محلات جديدة/);
 });
