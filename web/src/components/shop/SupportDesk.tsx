@@ -11,6 +11,7 @@ import { siteUrl } from "@/lib/site";
 import { supabase } from "@/lib/supabase";
 import { loadInbox, loadThread, MAX_SUPPORT, sendSupport, SUPPORT_EVENT, type SupportMessage, type SupportThread } from "@/lib/support";
 import { useTr } from "@/components/premium/i18n";
+import { HelpVideoList, HelpVideoSheet, type HelpVideo } from "./HelpVideos";
 import { SupportChat } from "./SupportChat";
 import type { Notify } from "./ShopScreens";
 
@@ -32,13 +33,15 @@ export function SupportDesk({ ctx, notify }: { ctx: ShopContext; notify: Notify 
   const tr = useTr();
   const owner = ctx.isPlatformOwner;
   const [view, setView] = useState<"human" | "ai">("human");
+  const [video, setVideo] = useState<HelpVideo | null>(null);
   return (
     <div className="mx-auto max-w-3xl">
       <div className="p-seg mb-3 !flex w-full" role="tablist" aria-label={tr("الدعم", "Support")}>
         <button type="button" role="tab" aria-selected={view === "human"} className="flex-1 !min-h-11" onClick={() => setView("human")}>{owner ? tr("رسائل المستخدمين", "User messages") : tr("تواصل معنا", "Contact us")}</button>
         <button type="button" role="tab" aria-selected={view === "ai"} className="flex-1 !min-h-11" onClick={() => setView("ai")}>{tr("المساعد الذكي", "Assistant")}</button>
       </div>
-      {view === "ai" ? <SupportChat ctx={ctx} /> : owner ? <Inbox ctx={ctx} notify={notify} /> : <><SocialLinks className="mb-3" /><Conversation ctx={ctx} threadId={null} /></>}
+      {view === "ai" ? <SupportChat ctx={ctx} /> : owner ? <Inbox ctx={ctx} notify={notify} /> : <><HelpVideoList onPick={setVideo} /><SocialLinks className="mb-3" /><Conversation ctx={ctx} threadId={null} /></>}
+      {video && <HelpVideoSheet video={video} onClose={() => setVideo(null)} />}
     </div>
   );
 }

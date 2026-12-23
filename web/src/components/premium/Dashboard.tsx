@@ -35,12 +35,14 @@ function greeting(tr: (ar: string, en: string) => string): string {
   return h < 12 ? tr("صباح الخير", "Good morning") : h < 18 ? tr("نهارك سعيد", "Good afternoon") : tr("مساء الخير", "Good evening");
 }
 
-export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, go, openReceipt, reloadKey, shortcuts, learned, boxes, sections, onSection, onDebtLink }: {
+export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, go, openReceipt, reloadKey, shortcuts, learned, boxes, guide, sections, onSection, onDebtLink }: {
   ctx: ShopContext; today: TodayFigures | null; todayBusy: boolean; onRefreshToday: () => void;
   fullAccess: boolean; go: (t: Tab) => void; openReceipt: (id: string) => void;
   userName: string; reloadKey: number; shortcuts: QuickAction[]; learned: boolean;
   /** «صناديق المحل» around the shop's card (owner, admin, accountant). */
   boxes?: (shopCard: React.ReactNode) => React.ReactNode;
+  /** The first steps of a new shop, above the shortcuts. */
+  guide?: React.ReactNode;
   /** Every section this user may open, the same list as «المزيد». */
   sections: NavEntry[]; onSection: (e: NavEntry) => void;
   /** Always among the shortcuts, whatever the habits: send a customer their debt link. */
@@ -105,6 +107,8 @@ export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, g
     <div className="space-y-2 lg:space-y-3.5">
       {/* The shop's card first; the owner turns it by hand to the boxes. A cashier has the card alone. */}
       {boxes ? boxes(shopCard) : shopCard}
+
+      {guide}
 
       {/* Smart shortcuts: ranked by this user's own habits */}
       <section className="p-card p-rise p-2 lg:p-3.5" aria-label={tr("اختصاراتك الذكية", "Your smart shortcuts")}>
