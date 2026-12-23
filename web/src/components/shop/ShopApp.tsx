@@ -24,6 +24,7 @@ import { needsTodayRate } from "@/lib/cash-book";
 import { SocialLinks } from "@/components/public/SocialLinks";
 import { canManage, StaffSheet, subscriptionLine } from "./ShopAdmin";
 import { ScanSell } from "./ScanSell";
+import { StartGuide } from "./StartGuide";
 import { canCloseTill, canReturn } from "./roles";
 import { OutboxBar } from "./OutboxBar";
 import { OUTBOX_EVENT, outboxKey, queuedTotals, readOutbox, writeOutbox, type OutboxItem } from "@/lib/outbox";
@@ -755,6 +756,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               )}
               {tab === "home" && <Dashboard shortcuts={shortcuts} learned={learned} ctx={ctx} today={todayShown} todayBusy={todayBusy} onRefreshToday={() => void loadTodayFigures()}
                 fullAccess={fullAccess} go={go} openReceipt={(id) => void openReceipt(id)} userName={userName} reloadKey={todayKey}
+                guide={fullAccess ? <StartGuide key={ctx.orgId} orgId={ctx.orgId} reloadKey={todayKey} go={(s) => go(s === "item" ? "stock" : "sell")} /> : undefined}
                 sections={entries.filter((e) => e.id !== "home")} onSection={pickEntry} onDebtLink={ctx.role === "viewer" ? undefined : () => setSheet("debtlink")}
                 boxes={fullAccess ? (card) => <ShopBoxesCard ctx={ctx} go={go} reloadKey={todayKey} lead={card} /> : undefined} />}
               {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} openReceipt={(id) => void openReceipt(id)} onInvoice={() => go("buy")} />}
