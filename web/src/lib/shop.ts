@@ -561,7 +561,7 @@ async function addContact(sb: SupabaseClient, ctx: ShopContext, name: string, ki
 export async function addOpeningDebt(sb: SupabaseClient, ctx: ShopContext, line: { key: string; name: string; amountMinor: bigint }): Promise<"saved" | "unknown"> {
   if (!line.name.trim()) fail("اكتب الاسم");
   if (line.amountMinor <= 0n) fail("اكتب المبلغ");
-  let res: { data: unknown; error: { message: string } | null };
+  let res: { data: unknown; error: { message: string; code?: string } | null; status?: number };
   try {
     res = await sb.rpc("create_contact", {
       p_org: ctx.orgId, p_name: line.name.trim(), p_kind: "customer", p_currency: ctx.currency,
@@ -570,9 +570,12 @@ export async function addOpeningDebt(sb: SupabaseClient, ctx: ShopContext, line:
       p_opening_due_date: null, p_branch: ctx.branchId || null, p_key: line.key,
     });
   } catch (e) { if (isNetworkError(e instanceof Error ? e.message : String(e))) return "unknown"; throw e; }
-  if (res.error) { if (isNetworkError(res.error.message)) return "unknown"; fail("لم يُحفظ الدين", res.error.message); }
-  if (typeof res.data !== "string") fail("لم يُحفظ الدين");
-  return "saved";
+  if (res.error) {
+    // A gateway's own error (no database code) says nothing about whether the row was saved.
+    if (isNetworkError(res.error.message) || ((res.status ?? 0) >= 500 && !res.error.code)) return "unknown";
+    fail("لم يُحفظ الدين", res.error.message);
+  }
+  return typeof res.data === "string" ? "saved" : "unknown";
 }
 
 /**

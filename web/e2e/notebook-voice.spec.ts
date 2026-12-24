@@ -2,26 +2,30 @@ import { expect, test, type Page } from "@playwright/test";
 import { mockBackend, type Calls } from "./mock";
 
 const BRAIN = "https://mock.supabase.co/functions/v1/sama-ai-brain";
-const row = (name: string, amount: string, i: number, struck = false) => ({ name, amount, struck, box_2d: [115 + i * 63, 40, 160 + i * 63, 950] });
+const CONTACTS = "https://mock.supabase.co/rest/v1/v_contacts_safe*";
 const made = (c: Calls) => c.filter((x) => x.fn === "create_contact");
 const fits = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
-const brain = (page: Page, reads: unknown[], sent?: unknown[]) => page.route(BRAIN, (r) => { sent?.push(r.request().postDataJSON()); return r.fulfill({ json: { ok: true, quota: {}, models: ["a", "b"], reads } }); });
+const brain = (page: Page, reads: unknown[], sent?: unknown[]) => page.route(BRAIN, (r) => { sent?.push(r.request().postDataJSON()); return r.fulfill({ json: { ok: true, quota: {}, reads } }); });
 
-const A = { page_kind: "list", total: "٢٣٬٥٥٠", rows: [row("أبو محمد", "١٢٥٠٠", 0), row("خالد السالم", "3250", 1), row("ياسر الحسن", "7400", 2, true), row("حسين جارنا", "7800", 3)] };
-const B = { page_kind: "list", total: "23550", rows: [row("ابو محمد", "12,500", 0), row("خالد السالم", "8250", 1), row("ياسر الحسن", "7400", 2, true), row("حسين جارنا", "7800", 3)] };
-
+const TITLE = "انقل دفترك القديم";
 async function openNotebook(page: Page, lira = /^القديمة/) {
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
   await page.getByRole("dialog").getByText("العملاء والديون", { exact: true }).click();
-  await page.getByRole("button", { name: "صوّر دفترك القديم" }).click();
-  const sheet = page.getByRole("dialog", { name: "صوّر دفترك القديم" });
+  await page.getByRole("button", { name: TITLE }).click();
+  const sheet = page.getByRole("dialog", { name: TITLE });
   await expect(sheet.getByRole("button", { name: "من الصور" })).toBeDisabled(); // the lira is asked first, never assumed
   await sheet.getByRole("button", { name: lira }).click();
   await sheet.locator('input[type="file"]').last().setInputFiles("e2e/files/debt-page.jpg");
-  await expect(sheet.locator("[data-row]").first()).toBeVisible();
+  await expect(sheet.getByAltText("صفحة الدفتر")).toBeVisible();
   return sheet;
+}
+type SheetBox = Awaited<ReturnType<typeof openNotebook>>;
+async function type(sheet: SheetBox, name: string, amount: string) {
+  await sheet.getByLabel("الاسم").fill(name);
+  await sheet.getByLabel("المبلغ", { exact: true }).fill(amount);
+  await sheet.getByRole("button", { name: "أضف", exact: true }).click();
 }
 const contactOk = (page: Page, calls: Calls, answer?: (n: number) => "ok" | "drop" | "refuse") => page.route("https://mock.supabase.co/rest/v1/rpc/create_contact", (r) => {
   const n = made(calls).length + 1;
@@ -31,102 +35,133 @@ const contactOk = (page: Page, calls: Calls, answer?: (n: number) => "ok" | "dro
 });
 
 for (const theme of ["light", "dark"]) {
-  test(`the old book: unclear numbers stay empty, nothing is saved before each line is confirmed (${theme})`, async ({ page }) => {
+  test(`the old book: typed under its picture, which never leaves the phone (${theme})`, async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 780 });
     await page.addInitScript((t) => localStorage.setItem("sama-appearance", t), theme);
     const calls = await mockBackend(page);
     const sent: unknown[] = [];
-    await brain(page, [A, B], sent);
+    await brain(page, [], sent);
+    const big: string[] = [];
+    page.on("request", (r) => { if ((r.postData() ?? "").length > 5000) big.push(r.url()); });
     const sheet = await openNotebook(page);
     await contactOk(page, calls);
-    expect(sent).toHaveLength(1); expect(sent[0]).toMatchObject({ mode: "notebook", mime_type: "image/jpeg" });
-    const rows = sheet.locator("[data-row]");
-    await expect(rows).toHaveCount(4);
-    await expect(rows.nth(0).getByLabel(/^المبلغ/)).toHaveValue("12500");
-    await expect(rows.nth(0)).toContainText("125.00"); // the old lira, divided by 100
-    await expect(rows.nth(1).getByLabel(/^المبلغ/)).toHaveValue(""); // the readings differ: never picked
-    await expect(rows.nth(1)).toContainText("3250 أو 8250");
-    await expect(rows.nth(1).getByRole("button", { name: "مطابق" })).toBeDisabled();
-    await expect(rows.nth(2)).toContainText("مشطوب");
-    await expect(sheet.locator("[data-totals]")).toContainText("ينقصه أرقام");
-    await expect(sheet.getByRole("button", { name: "طابق سطراً واحداً على الأقل" })).toBeDisabled();
+    const img = sheet.getByAltText("صفحة الدفتر");
+    const shape = () => img.evaluate((i: HTMLImageElement) => i.naturalWidth > i.naturalHeight);
+    const was = await shape();
+    await sheet.getByRole("button", { name: "أدر الصورة" }).click();
+    await expect.poll(shape).toBe(!was);
+    for (let i = 0; i < 3; i++) { await sheet.getByRole("button", { name: "أدر الصورة" }).click({ timeout: 5000 }); await page.waitForTimeout(250); }
+    await sheet.getByRole("button", { name: "كبّر" }).click();
+    // Name, Enter, amount, Enter: the next name is ready to be typed.
+    await sheet.getByLabel("الاسم").fill("أبو محمد");
+    await sheet.getByLabel("الاسم").press("Enter");
+    await page.keyboard.type("12500");
+    await expect(sheet.locator("[data-preview]")).toContainText("125.00"); // the old lira, divided by 100
+    await page.keyboard.press("Enter");
+    await expect(sheet.getByLabel("الاسم")).toBeFocused();
+    await expect(sheet.locator("[data-row]")).toHaveCount(1);
+    // «٥٦٠ ألف»
+    await sheet.getByLabel("الاسم").fill("أنور");
+    await sheet.getByLabel("المبلغ", { exact: true }).fill("٥٦٠");
+    await sheet.getByRole("button", { name: "ضرب المبلغ بألف" }).click();
+    await expect(sheet.getByLabel("المبلغ", { exact: true })).toHaveValue("560000");
+    await expect(sheet.getByRole("button", { name: "ضرب المبلغ بألف" })).toBeDisabled(); // never twice
+    await sheet.getByRole("button", { name: "أضف", exact: true }).click();
+    await expect(sheet.locator("[data-row]").first()).toContainText("5,600.00");
+    await sheet.getByLabel("مجموع الصفحة").fill("572000");
+    await expect(sheet.locator("[data-totals]")).toContainText("المجموعان مختلفان");
+    await sheet.getByLabel("مجموع الصفحة").fill("572500");
+    await expect(sheet.locator("[data-totals]")).toContainText("المجموعان متطابقان");
     await fits(page);
     await page.waitForTimeout(300);
     await page.screenshot({ path: `test-results/notebook-${theme}.png` });
-    await rows.nth(1).getByLabel(/^المبلغ/).fill("3250");
-    await expect(sheet.locator("[data-totals]")).toContainText("المجموعان متطابقان");
-    await rows.nth(0).getByRole("button", { name: "مطابق" }).click();
-    await rows.nth(1).getByRole("button", { name: "مطابق" }).click();
-    // Changing a confirmed number takes its confirmation back.
-    await rows.nth(1).getByLabel(/^المبلغ/).fill("3260");
-    await expect(sheet.locator("[data-totals]")).toContainText("المجموعان مختلفان");
-    await expect(sheet.getByRole("button", { name: /^حفظ 1/ })).toContainText("125.00");
-    await rows.nth(1).getByLabel(/^المبلغ/).fill("3250");
-    await rows.nth(1).getByRole("button", { name: "مطابق" }).click();
     expect(made(calls)).toHaveLength(0);
     await sheet.getByRole("button", { name: /^حفظ 2/ }).dblclick();
     await expect(sheet.locator('[data-state="saved"]')).toHaveCount(2);
-    expect(made(calls).map((c) => [c.args.p_name, c.args.p_opening_balance_minor, c.args.p_opening_side, c.args.p_kind, c.args.p_currency])).toEqual([["أبو محمد", "12500", "receivable", "customer", "SYP"], ["خالد السالم", "3250", "receivable", "customer", "SYP"]]);
+    expect(made(calls).map((c) => [c.args.p_name, c.args.p_opening_balance_minor, c.args.p_opening_side, c.args.p_kind, c.args.p_currency])).toEqual([["أبو محمد", "12500", "receivable", "customer", "SYP"], ["أنور", "560000", "receivable", "customer", "SYP"]]);
     expect(new Set(made(calls).map((c) => c.args.p_key)).size).toBe(2);
+    expect(sent).toHaveLength(0); expect(big).toEqual([]);
+    await sheet.getByRole("button", { name: "صفحة أخرى" }).click();
+    await expect(sheet.getByRole("button", { name: "من الصور" })).toBeDisabled(); // the lira is asked again for each page
   });
 }
 
 test("the new lira is not divided; a lost reply is sent again as the very same line, and a refusal is shown", async ({ page }) => {
   const calls = await mockBackend(page);
-  await brain(page, [A, B]);
   const sheet = await openNotebook(page, /^الجديدة/);
   await contactOk(page, calls, (n) => (n === 1 ? "drop" : n === 3 ? "refuse" : "ok"));
-  const rows = sheet.locator("[data-row]");
-  await rows.nth(0).getByRole("button", { name: "مطابق" }).click();
-  await rows.nth(3).getByRole("button", { name: "مطابق" }).click();
+  await type(sheet, "أبو محمد", "12500"); await type(sheet, "حسين", "7800");
+  const row = (n: string) => sheet.locator("[data-row]").filter({ hasText: n });
   await sheet.getByRole("button", { name: /^حفظ 2/ }).click();
-  await expect(rows.nth(0)).toContainText("لن يتكرر");
-  await expect(rows.nth(0).getByLabel("الاسم")).toBeDisabled(); // what was sent cannot be changed now
+  await expect(row("أبو محمد")).toContainText("لن يتكرر");
+  await expect(row("أبو محمد").getByRole("button")).toHaveCount(0); // what was sent cannot be changed now
   await sheet.getByRole("button", { name: /^حفظ 2/ }).click();
-  await expect(rows.nth(0)).toHaveAttribute("data-state", "saved");
-  await expect(rows.nth(3)).toContainText("لم يُحفظ الدين");
+  await expect(row("أبو محمد")).toHaveAttribute("data-state", "saved");
+  await expect(row("حسين")).toContainText("لم يُحفظ الدين");
   const c = made(calls);
   expect(c[0].args).toEqual(c[1].args); // same key, same line
   expect(c[0].args.p_opening_balance_minor).toBe("1250000");
 });
 
-test("a name already saved, or twice on the page, is never added", async ({ page }) => {
+test("a name already saved, or typed twice, and an unclear amount are never added", async ({ page }) => {
   const calls = await mockBackend(page);
-  await page.route("https://mock.supabase.co/rest/v1/v_contacts_safe*", (r) => r.fulfill({ json: [{ id: "c1", name: "ابو محمد", kind: "customer", phone: null, currency: "SYP" }] }));
-  const two = { page_kind: "list", total: "", rows: [row("أبو محمد", "100", 0), row("زيد", "200", 1), row("زيد", "300", 2)] };
-  await brain(page, [two, two]);
+  let names = [{ id: "c1", name: "ابو محمد", kind: "customer", phone: null, currency: "SYP" }];
+  await page.route(CONTACTS, (r) => r.fulfill({ json: names }));
   const sheet = await openNotebook(page);
   await contactOk(page, calls);
-  const rows = sheet.locator("[data-row]");
-  await expect(rows.nth(0)).toContainText("مسجّل عندك");
-  await expect(rows.nth(1)).toContainText("مكرر"); await expect(rows.nth(2)).toContainText("مكرر");
-  for (let i = 0; i < 3; i++) await expect(rows.nth(i).getByRole("button", { name: "مطابق" })).toBeDisabled();
-  await rows.nth(2).getByLabel("الاسم").fill("زيد الحلاق");
-  await rows.nth(1).getByRole("button", { name: "مطابق" }).click();
+  await type(sheet, "أبو محمد", "100"); await expect(sheet.getByRole("alert")).toContainText("مسجّل عندك");
+  await type(sheet, "زيد", "1.500"); await expect(sheet.getByRole("alert")).toContainText("أرقاماً فقط");
+  await type(sheet, "زيد", "1500"); await expect(sheet.locator("[data-row]")).toHaveCount(1);
+  await type(sheet, "زيد", "300"); await expect(sheet.getByRole("alert")).toContainText("كتبت هذا الاسم");
+  // A row still being typed is never forgotten by the save.
   await sheet.getByRole("button", { name: /^حفظ 1/ }).click();
-  await expect(rows.nth(1)).toHaveAttribute("data-state", "saved");
+  await expect(sheet.getByRole("alert")).toContainText("لم يُضف بعد");
+  await type(sheet, "زيد الحلاق", "300");
+  await sheet.getByRole("button", { name: "عدّل زيد", exact: true }).click();
+  await expect(sheet.getByLabel("المبلغ", { exact: true })).toHaveValue("1500");
+  await sheet.getByRole("button", { name: "أضف", exact: true }).click();
+  // Another phone saves the same name meanwhile.
+  names = [...names, { id: "c2", name: "زيد الحلاق", kind: "customer", phone: null, currency: "SYP" }];
+  await sheet.getByRole("button", { name: /^حفظ 2/ }).click();
+  await expect(sheet.locator('[data-state="saved"]')).toHaveCount(1);
+  await expect(sheet.locator("[data-row]").filter({ hasText: "زيد الحلاق" })).toContainText("من جهاز آخر");
   expect(made(calls).map((c) => c.args.p_name)).toEqual(["زيد"]);
 });
 
-test("nothing is sent before the owner agrees; a failed reading records nothing", async ({ page }) => {
-  await mockBackend(page);
-  let asked = 0;
-  await page.route("https://mock.supabase.co/rest/v1/ai_consents*", (r) => r.fulfill({ json: null }));
-  await page.route(BRAIN, (r) => { asked++; return r.fulfill({ status: 500, json: { error: "x" } }); });
-  await page.goto("/");
-  await page.locator(".p-fab").waitFor();
-  await page.getByRole("button", { name: "المزيد" }).click();
-  await page.getByRole("dialog").getByText("العملاء والديون", { exact: true }).click();
-  await page.getByRole("button", { name: "صوّر دفترك القديم" }).click();
-  const sheet = page.getByRole("dialog", { name: "صوّر دفترك القديم" });
-  await expect(sheet.getByText("يلزم إذن صاحب المحل")).toBeVisible();
-  await expect(sheet.getByRole("button", { name: "من الصور" })).toHaveCount(0);
-  await sheet.getByRole("button", { name: "أوافق" }).click();
-  await sheet.getByRole("button", { name: /^الجديدة/ }).click();
-  expect(asked).toBe(0);
-  await sheet.locator('input[type="file"]').last().setInputFiles("e2e/files/debt-page.jpg");
-  await expect(sheet.getByRole("alert")).toContainText("لم يُسجَّل شيء");
-  expect(asked).toBe(1);
+test("the phone's Back button asks before losing rows, and never leaves while saving", async ({ page }) => {
+  const calls = await mockBackend(page);
+  const sheet = await openNotebook(page);
+  await type(sheet, "علي", "100");
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route("https://mock.supabase.co/rest/v1/rpc/create_contact", async (r) => { calls.push({ fn: "create_contact", args: r.request().postDataJSON() }); await held; return r.fulfill({ json: "c" }); });
+  const asked: string[] = [];
+  page.on("dialog", (d) => { asked.push(d.message()); void d.dismiss(); });
+  await page.goBack(); await expect.poll(() => asked.length).toBe(1);
+  await page.goBack(); await expect.poll(() => asked.length).toBe(2);
+  await expect(sheet.locator("[data-row]")).toHaveCount(1);
+  await sheet.getByRole("button", { name: /^حفظ 1/ }).click();
+  await expect.poll(() => made(calls).length).toBe(1);
+  await page.goBack(); await page.goBack();
+  await expect(sheet).toBeVisible();
+  release();
+  await expect(sheet.locator('[data-state="saved"]')).toHaveCount(1);
+});
+
+test("a row that was sent stays sendable after another failure, and an unchecked list stops the save", async ({ page }) => {
+  const calls = await mockBackend(page);
+  const sheet = await openNotebook(page);
+  await contactOk(page, calls, (n) => (n === 1 ? "drop" : n === 2 ? "refuse" : "ok"));
+  await type(sheet, "علي", "100");
+  const first = sheet.locator("[data-row]"), save = sheet.getByRole("button", { name: /^حفظ 1/ });
+  await save.click(); await expect(first).toHaveAttribute("data-state", "sent");
+  await save.click(); await expect(first).toContainText("لم يُحفظ الدين");
+  await page.route(CONTACTS, (r) => r.fulfill({ status: 403, json: { message: "no answer", code: "X" } }));
+  await save.click(); await expect(page.getByText("تعذر التأكد من الأسماء")).toBeVisible();
+  expect(made(calls)).toHaveLength(2);
+  await page.unroute(CONTACTS);
+  await save.click(); await expect(first).toHaveAttribute("data-state", "saved");
+  expect(new Set(made(calls).map((c) => JSON.stringify(c.args))).size).toBe(1);
 });
 
 /** A microphone that hears a steady tone (or nothing), through the browser's real recorder. */
@@ -154,8 +189,9 @@ async function speak(page: Page) {
   await s.getByRole("button", { name: "انتهيت" }).click();
 }
 const heard = { heard: "أبو محمد أخد 2 صابون ومي بالدين", intent: "sale", customer: "أبو محمد", payment: "credit", paid: "" };
-const V1 = { ...heard, items: [{ said: "صابون", product_name: "صابون غار حلبي", qty: "2", unit_price: "" }, { said: "مي", product_name: "", qty: "1", unit_price: "" }] };
-const V2 = { ...heard, items: [{ said: "صابون", product_name: "صابون غار حلبي", qty: "2", unit_price: "" }, { said: "مي", product_name: "مياه معدنية 500 مل", qty: "10", unit_price: "" }] };
+const said = (name: string, qty: string) => ({ said: name, qty, unit_price: "", line_total: "" });
+const V1 = { ...heard, items: [said("صابون", "2"), said("مي", "1")] };
+const V2 = { ...heard, heard: "أبو محمد أخد 2 صابون وعشر مي بالدين", items: [said("صابون", "2"), said("مي", "10")] };
 
 for (const theme of ["light", "dark"]) {
   test(`say it, it writes: the doubt is asked about, the invoice is filled, and only «بيع» records it (${theme})`, async ({ page }) => {
@@ -169,6 +205,7 @@ for (const theme of ["light", "dark"]) {
     const s = await openVoice(page);
     await speak(page);
     await expect(s.getByText(/أبو محمد أخد 2 صابون/)).toBeVisible();
+    expect(Object.keys(sent[0]).sort()).toEqual(["audio_base64", "mime_type", "mode", "org_id"]); // no name leaves the phone
     expect(sent[0].mode).toBe("speak"); expect(atob(sent[0].audio_base64!.slice(0, 16)).slice(0, 4)).toBe("RIFF");
     await expect(s.getByRole("button", { name: "ضعها في الفاتورة" })).toBeDisabled();
     await expect(s.getByLabel("العدد: مي")).toHaveValue("");
@@ -209,53 +246,10 @@ test("silence is not sent, a refused microphone is explained, and what is not a 
   await expect(u.getByRole("alert")).toContainText("أبو محمد دفع 500");
 });
 
-test("the phone's Back button: closes the picture first, asks before losing rows, and never leaves while saving", async ({ page }) => {
-  const calls = await mockBackend(page);
-  await brain(page, [A, B]);
-  const sheet = await openNotebook(page);
-  let release = () => {};
-  const held = new Promise<void>((r) => { release = r; });
-  await page.route("https://mock.supabase.co/rest/v1/rpc/create_contact", async (r) => { calls.push({ fn: "create_contact", args: r.request().postDataJSON() }); await held; return r.fulfill({ json: "c" }); });
-  await sheet.getByRole("button", { name: "الصفحة كاملة" }).click();
-  await page.goBack();
-  await expect(page.getByRole("button", { name: "إغلاق الصورة" })).toHaveCount(0);
-  await expect(sheet).toBeVisible();
-  const asked: string[] = [];
-  page.on("dialog", (d) => { asked.push(d.message()); void d.dismiss(); });
-  await page.goBack(); await expect.poll(() => asked.length).toBe(1);
-  await page.goBack(); await expect.poll(() => asked.length).toBe(2);
-  await expect(sheet.locator("[data-row]")).toHaveCount(4);
-  await sheet.locator("[data-row]").nth(0).getByRole("button", { name: "مطابق" }).click();
-  await sheet.getByRole("button", { name: /^حفظ 1/ }).click();
-  await expect.poll(() => made(calls).length).toBe(1);
-  await page.goBack(); await page.goBack();
-  await expect(sheet).toBeVisible();
-  release();
-  await expect(sheet.locator('[data-state="saved"]')).toHaveCount(1);
-});
-
-test("a row that was sent stays sendable after another failure, and an unchecked list stops the save", async ({ page }) => {
-  const calls = await mockBackend(page);
-  await brain(page, [A, B]);
-  const sheet = await openNotebook(page);
-  await contactOk(page, calls, (n) => (n === 1 ? "drop" : n === 2 ? "refuse" : "ok"));
-  const first = sheet.locator("[data-row]").nth(0);
-  await first.getByRole("button", { name: "مطابق" }).click();
-  const save = sheet.getByRole("button", { name: /^حفظ 1/ });
-  await save.click(); await expect(first).toHaveAttribute("data-state", "sent");
-  await save.click(); await expect(first).toContainText("لم يُحفظ الدين");
-  await page.route("https://mock.supabase.co/rest/v1/v_contacts_safe*", (r) => r.fulfill({ status: 403, json: { message: "no answer", code: "X" } }));
-  await save.click(); await expect(page.getByText("تعذر التأكد من الأسماء")).toBeVisible();
-  expect(made(calls)).toHaveLength(2);
-  await page.unroute("https://mock.supabase.co/rest/v1/v_contacts_safe*");
-  await save.click(); await expect(first).toHaveAttribute("data-state", "saved");
-  expect(new Set(made(calls).map((c) => JSON.stringify(c.args))).size).toBe(1);
-});
-
 test("speaking on top of an invoice never reprices what is there; a part payment is asked about", async ({ page }) => {
   await mic(page, 0.4);
   const calls = await mockBackend(page);
-  const V = { heard: "أبو محمد أخد 2 صابون ودفع 1", intent: "sale", customer: "أبو محمد", payment: "cash", paid: "1", items: [{ said: "صابون", product_name: "صابون غار حلبي", qty: "2", unit_price: "" }] };
+  const V = { heard: "أبو محمد أخد 2 صابون ودفع 1", intent: "sale", customer: "أبو محمد", payment: "cash", paid: "1", items: [said("صابون", "2")] };
   await brain(page, [V, V]);
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
@@ -278,4 +272,35 @@ test("speaking on top of an invoice never reprices what is there; a part payment
   await page.getByRole("button", { name: "بيع", exact: true }).last().click();
   await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
   expect(calls.find((c) => c.fn === "record_shop_trade")!.args).toMatchObject({ p_contact: "c9", p_paid_minor: "100", p_lines: [{ product_id: "p2", qty_milli: "1000", unit_minor: "140" }, { product_id: "p2", qty_milli: "2000", unit_minor: "150" }] });
+});
+
+test("a number both readings lost is asked for, a lost word is pointed out", async ({ page }) => {
+  await mic(page, 0.4);
+  await mockBackend(page);
+  const slip = { ...heard, heard: "أبو محمد أخذ الاثنين صابون وكيل الشايب الدين", items: [said("صابون", "1")] };
+  await brain(page, [slip, slip]);
+  const s = await openVoice(page);
+  await speak(page);
+  await expect(s.getByLabel("العدد: صابون")).toHaveValue("");
+  await expect(s.getByText("(2؟)")).toBeVisible();
+  await expect(s.locator("[data-missed]")).toContainText("الشايب");
+  await expect(s.getByRole("button", { name: "ضعها في الفاتورة" })).toBeDisabled();
+});
+
+test("nothing is sent before the owner agrees; a failed reading and a finished day record nothing", async ({ page }) => {
+  await mic(page, 0.4);
+  await mockBackend(page);
+  let asked = 0;
+  await page.route("https://mock.supabase.co/rest/v1/ai_consents*", (r) => r.fulfill({ json: null }));
+  await page.route(BRAIN, (r) => { asked++; return r.fulfill({ status: 500, json: { error: asked === 1 ? "x" : "The free AI allowance of today is used up" } }); });
+  const s = await openVoice(page);
+  await expect(s.getByText("يلزم إذن صاحب المحل")).toBeVisible();
+  await expect(s.getByRole("button", { name: "ابدأ الكلام" })).toHaveCount(0);
+  await s.getByRole("button", { name: "أوافق" }).click();
+  expect(asked).toBe(0);
+  await speak(page);
+  await expect(s.getByRole("alert")).toContainText("لم يُسجَّل شيء");
+  await speak(page);
+  await expect(s.getByRole("alert")).toContainText("3 صباحاً");
+  expect(asked).toBe(2);
 });

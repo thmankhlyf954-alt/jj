@@ -801,7 +801,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
         <button aria-pressed={side === "payable"} onClick={() => { setSide("payable"); setOpen(null); }}>{tr("دين خاص بي", "My debts")}</button>
       </div>
       {side === "receivable" && ["owner", "admin", "accountant"].includes(ctx.role) && (
-        <button type="button" onClick={() => setNotebook(true)} className="btn btn-soft w-full !min-h-12"><Camera className="h-5 w-5 text-[var(--p-royal,#1D4ED8)]" /><span className="font-bold">{tr("صوّر دفترك القديم", "Photograph your old debt book")}</span></button>
+        <button type="button" onClick={() => setNotebook(true)} className="btn btn-soft w-full !min-h-12"><Camera className="h-5 w-5 text-[var(--p-royal,#1D4ED8)]" /><span className="font-bold">{tr("انقل دفترك القديم", "Move your old debt book")}</span></button>
       )}
       {notebook && <NotebookSheet ctx={ctx} notify={notify} onClose={() => { setNotebook(false); void load(); }} onDone={onDone} />}
       {state === "ready" && <div className="flex items-baseline justify-between px-1">

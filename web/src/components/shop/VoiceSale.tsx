@@ -26,8 +26,8 @@ export function VoiceSale({ ctx, products, people, onInvoice, onUse, onClose }: 
 }) {
   const tr = useTr();
   const { gate, blocked, explain } = useAiGate(ctx, tr(
-    "يُرسل تسجيل صوتك وأسماء الأصناف والزبائن إلى خدمة Google Gemini لتفهم ما قلته، ولا يحتفظ التطبيق بالتسجيل.",
-    "Your recording and the names of items and customers are sent to Google Gemini to understand you; the app does not keep the recording."));
+    "يُرسل تسجيل صوتك إلى خدمة Cloudflare لتفهم ما قلته، ولا يحتفظ التطبيق بالتسجيل.",
+    "Your recording is sent to Cloudflare to understand you; the app does not keep it."));
   const [phase, setPhase] = useState<"idle" | "listening" | "reading">("idle");
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState("");
@@ -100,7 +100,7 @@ export function VoiceSale({ ctx, products, people, onInvoice, onUse, onClose }: 
               <button type="button" onClick={() => void start()} className="btn btn-primary mx-auto flex !h-28 !w-28 flex-col !rounded-full" aria-label={tr("ابدأ الكلام", "Start speaking")}><Mic className="h-10 w-10" /></button>
             )}
           <p className="text-[14px] font-semibold" aria-live="polite">{phase === "listening" ? tr("أسمعك… اضغط المربع عندما تنتهي", "Listening… press the square when you finish") : phase === "idle" ? tr("اضغط الميكروفون وتكلّم", "Press the microphone and speak") : ""}</p>
-          <p className="text-[13px] leading-6 text-[var(--muted)]">{tr("يُرسل صوتك وأسماء أصنافك وزبائنك إلى Google Gemini لفهمه، ولا يحتفظ التطبيق بالتسجيل.", "Your voice and the names of your items and customers go to Google Gemini to be understood; the app keeps no recording.")}</p>
+          <p className="text-[13px] leading-6 text-[var(--muted)]">{tr("يُرسل صوتك إلى Cloudflare لفهمه فقط. أسماء أصنافك وزبائنك لا تخرج من هاتفك.", "Your voice goes to Cloudflare only to be understood. Your lists of items and customers stay on your phone.")}</p>
         </div>
       )}
       {!blocked && sale && <Review ctx={ctx} sale={sale} onInvoice={onInvoice} products={products} people={people} onUse={onUse} onAgain={() => { setSale(null); setError(""); }} />}
@@ -123,13 +123,14 @@ function Review({ ctx, sale, onInvoice, products, people, onUse, onAgain }: { ct
   function use() {
     if (!ok) return;
     onUse({
-      lines: lines.map((l) => ({ product: byId(l.productId)!, qty: readQuantity(l.qty)!, price: l.price })),
+      lines: lines.map((l) => ({ product: byId(l.productId)!, qty: readQuantity(l.qty)!, price: "" })),
       credit: !!credit, personId: credit ? personId : "", newPerson: credit && !personId ? newPerson.trim() : "", paid: credit && paid.trim() ? readAmount(paid) ?? "" : "",
     });
   }
   return (
     <div className="space-y-3">
       <p className="tile px-3 py-2 text-[14px] leading-6"><span className="text-[var(--muted)]">{tr("سمعت:", "Heard:")}</span> «{sale.heard}»</p>
+      {sale.missed.length > 0 && <p className="rounded-xl bg-[#fff4d6] px-3 py-2 text-[13.5px] font-semibold leading-6 text-[#7a4d00]" data-missed>{tr(`لم أفهم من كلامك: «${sale.missed.join("، ")}». تأكد أنه ليس صنفاً ناقصاً.`, `Not understood: “${sale.missed.join(", ")}”. Make sure no item is missing.`)}</p>}
       <ul className="space-y-2">
         {lines.map((l) => {
           const p = byId(l.productId);
@@ -151,9 +152,9 @@ function Review({ ctx, sale, onInvoice, products, people, onUse, onAgain }: { ct
               </div>
               {!p && <p className="mt-1 text-[13px] font-semibold text-[var(--pome)]">{tr("لم أعرف أي صنف تقصد. اختره من القائمة.", "It is not clear which item you mean. Choose it from the list.")}</p>}
               {readQuantity(l.qty) === null && <p className="mt-1 text-[13px] font-semibold text-[var(--pome)]">{l.qtyHints.length ? tr(`العدد غير واضح (${l.qtyHints.join(" أو ")}؟). اكتبه.`, `The quantity is unclear (${l.qtyHints.join(" or ")}?). Type it.`) : tr("اكتب العدد.", "Type the quantity.")}</p>}
-              {p && <p className="mt-1 text-[13px] text-[var(--muted)]">{l.price ? tr("السعر الذي قلته:", "The price you said:") : tr("السعر المحفوظ:", "Saved price:")} <span className="num" dir="ltr">{l.price || (BigInt(p.price_minor) > 0n ? formatMinor(BigInt(p.price_minor), ctx.decimals) : "—")}</span></p>}
+              {p && <p className="mt-1 text-[13px] text-[var(--muted)]">{tr("السعر المحفوظ:", "Saved price:")} <span className="num" dir="ltr">{BigInt(p.price_minor) > 0n ? formatMinor(BigInt(p.price_minor), ctx.decimals) : "—"}</span></p>}
               {p && onInvoice.has(p.id) && <p className="mt-1 text-[13px] font-semibold text-[#8a5a00]">{tr(`في الفاتورة منه ${onInvoice.get(p.id)} الآن، ويُضاف هذا إليها.`, `${onInvoice.get(p.id)} of it is on the invoice now; this is added to it.`)}</p>}
-              {l.priceHints.length > 0 && <p className="mt-1 text-[13px] font-semibold text-[var(--pome)]">{tr(`ذكرت سعراً لم يتضح (${l.priceHints.join(" أو ")}؟). وُضع السعر المحفوظ، فراجعه في الفاتورة.`, `A price was mentioned but unclear (${l.priceHints.join(" or ")}?). The saved price is used; check it on the invoice.`)}</p>}
+              {l.priceHints.length > 0 && <p className="mt-1 text-[13px] font-semibold text-[var(--pome)]">{tr(`ذكرت سعراً (${l.priceHints.join(" أو ")}). وُضع السعر المحفوظ؛ إن كان غيره فعدّله في الفاتورة.`, `A price was mentioned (${l.priceHints.join(" or ")}). The saved price is used; change it on the invoice if it differs.`)}</p>}
             </li>
           );
         })}
