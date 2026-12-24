@@ -30,6 +30,18 @@ test("Back closes the newest layer first, then the screen, never the app while o
   assert.equal(w.depth(), 0, "history is back where it started: the next Back may leave the app");
 });
 
+test("a window that refuses to close keeps its place: the next Back asks it again, not the screen under it", () => {
+  const w = fakeWindow();
+  const s = createBackStack(w.win);
+  let busy = true; const closed: string[] = [];
+  s.push(() => closed.push("screen"));
+  s.push(() => { if (busy) return false; closed.push("sheet"); return true; });
+  w.pressBack(); w.pressBack();
+  assert.deepEqual(closed, []); assert.equal(s.size(), 2);
+  busy = false; w.pressBack();
+  assert.deepEqual(closed, ["sheet"]);
+});
+
 test("a layer closed by its own button removes its history step without closing anything else", async () => {
   const w = fakeWindow();
   const s = createBackStack(w.win);

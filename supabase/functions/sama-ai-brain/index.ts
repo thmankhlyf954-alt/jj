@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { bearerToken, cleanJson, geminiText, modeInput, parseRequest, quotaAllowed } from "./helpers.ts";
+import { bearerToken, cleanJson, geminiText, modeInput, parseRequest, quotaAllowed, quotaMode } from "./helpers.ts";
+import { type Ask, dayIsOver, listenAsks, understandAsk, workersText } from "./readers.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -16,8 +17,8 @@ const jsonRes = (body: unknown, status = 200) =>
 async function callGeminiSafe(apiKey: string, payload: Record<string, unknown>) {
   const custom = Deno.env.get("GEMINI_MODEL")?.trim();
   const models = custom
-    ? [custom, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite"]
-    : ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite"];
+    ? [custom, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"]
+    : ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"];
 
   let lastErr = "Gemini request failed";
   for (const model of Array.from(new Set(models))) {
@@ -40,7 +41,8 @@ async function callGeminiSafe(apiKey: string, payload: Record<string, unknown>) 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       lastErr = data?.error?.message ?? `HTTP ${res.status}`;
-      if (res.status >= 500 || res.status === 429) continue;
+      // The provider's own limits and rush hours are not the shop's allowance: said plainly.
+      if (res.status >= 500 || res.status === 429) { lastErr = "The AI service is busy; try again"; console.error("gemini busy", model, res.status); continue; }
       throw new Error(lastErr);
     }
     const text = geminiText(data);
@@ -48,6 +50,43 @@ async function callGeminiSafe(apiKey: string, payload: Record<string, unknown>) 
     return { text, model };
   }
   throw new Error(lastErr);
+}
+
+// The listener runs on the owner's Cloudflare account. The account number is not a
+// secret; the token is, and lives only in the function's secrets.
+const CF_ACCOUNT = Deno.env.get("CLOUDFLARE_ACCOUNT_ID")?.trim() || "4e2f37cef641b1bc0fdb6a619e84e7e4";
+const BUSY = "The AI service is busy; try again";
+
+/** One reading; a busy or silent model is asked once more. `until`: the function itself is stopped at 150 seconds. */
+async function ask(token: string, a: Ask, until: number, tries = 2): Promise<string> {
+  for (let n = 1; ; n++) {
+    const left = until - Date.now();
+    let again = BUSY;
+    try {
+      const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/ai/run/${a.model}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(a.body),
+        signal: AbortSignal.timeout(Math.max(1_000, Math.min(a.timeoutMs, left))),
+      });
+      const body = await res.text();
+      if (res.ok) {
+        const text = workersText(JSON.parse(body));
+        // Whisper writes nothing when nothing was said; a chat model always answers.
+        if (text || "audio" in a.body) return text;
+        again = "The AI answered nothing; try again";
+      } else {
+        console.error("reader refused", a.model, res.status, body.slice(0, 300));
+        if (dayIsOver(res.status, body)) throw new Error("The free AI allowance of today is used up");
+        if (res.status < 500 && res.status !== 429 && res.status !== 408) throw new Error(`Reader error ${res.status}`);
+      }
+    } catch (e) {
+      if (e instanceof Error && /today is used up|^Reader error/.test(e.message)) throw e;
+      console.error("reader failed", a.model, e instanceof Error ? e.name : String(e));
+    }
+    if (n >= tries || until - Date.now() < 15_000) throw new Error(again);
+    await new Promise((r) => setTimeout(r, 1_500));
+  }
 }
 
 // Every data block sent to the model is wrapped and declared as data, so a product or customer
@@ -84,15 +123,16 @@ Deno.serve(async (req) => {
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const supabaseAnon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
-    const geminiKey = Deno.env.get("GEMINI_API_KEY") ?? "";
-    if (!geminiKey) {
-      return jsonRes({ error: "GEMINI_API_KEY secret is not configured on Supabase" }, 503);
-    }
-
     const body = await req.json().catch(() => null);
     const parsed = parseRequest(body);
     if (!parsed) return jsonRes({ error: "Invalid org_id or mode" }, 400);
     const { orgId, mode } = parsed;
+    const reader = mode === "speak";
+    const geminiKey = Deno.env.get("GEMINI_API_KEY") ?? "";
+    const readerToken = Deno.env.get("CLOUDFLARE_API_TOKEN")?.trim() ?? "";
+    if (reader ? !readerToken : !geminiKey) {
+      return jsonRes({ error: `${reader ? "CLOUDFLARE_API_TOKEN" : "GEMINI_API_KEY"} secret is not configured on Supabase` }, 503);
+    }
     // Bad input is refused before the quota is used.
     const input = modeInput(mode, body as Record<string, unknown>);
     if (!input.ok) return jsonRes({ error: input.error }, 400);
@@ -110,8 +150,8 @@ Deno.serve(async (req) => {
     // 1. حجز الحصة الشهرية ذرياً قبل الاتصال بالنموذج؛ فشل التحقق أو تجاوز الحد يوقف الطلب.
     const qRes = await sb.rpc("consume_ai_quota", {
       p_org: orgId,
-      p_mode: mode,
-      p_model: Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite",
+      p_mode: quotaMode(mode),
+      p_model: reader ? "cloudflare-listener" : Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite",
     });
     const refused = !qRes.error && qRes.data && (qRes.data as Record<string, unknown>).reason === "consent_required";
     if (refused) {
@@ -125,6 +165,20 @@ Deno.serve(async (req) => {
     const quota = qRes.data as Record<string, unknown>;
     usageId = typeof quota.usage_id === "number" ? quota.usage_id : Number.isSafeInteger(Number(quota.usage_id)) ? Number(quota.usage_id) : null;
     delete quota.usage_id;
+
+    // A spoken sale is written down twice, and the app keeps only what the two agree on, so both must
+    // answer. Only the recording leaves: no item, customer, price or debt of the shop is sent.
+    if (reader) {
+      const org = await sb.from("organizations").select("id").eq("id", orgId).maybeSingle();
+      if (org.error || !org.data) return done({ error: "Org access denied" }, 403);
+      const until = Date.now() + 100_000;
+      const reads = await Promise.all(listenAsks(input.audio!).map(async (a) => {
+        const heard = await ask(readerToken, a, until);
+        if (!heard) return { heard: "", intent: "unclear", items: [] };
+        return { ...JSON.parse(cleanJson(await ask(readerToken, understandAsk(heard), until))) as Record<string, unknown>, heard };
+      }));
+      return done({ ok: true, mode, quota, reads });
+    }
 
     // 2. بيانات الشركة الحية عبر RLS بصلاحيات المستخدم نفسه. أي خطأ يوقف الطلب بدل إرسال سياق ناقص.
     // Only what each mode needs leaves for the AI provider: the camera reads a picture with the
@@ -291,6 +345,6 @@ Deno.serve(async (req) => {
     return done({ ok: true, mode, model, quota, reply: text });
   } catch (err) {
     const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
-    return done({ error: timedOut ? "The AI took too long; try again" : err instanceof Error ? err.message : "Internal AI error" }, timedOut ? 504 : 500);
+    return done({ error: timedOut ? "The AI took too long; try again" : err instanceof Error ? err.message : "Internal AI error" }, timedOut ? 504 : err instanceof Error && /busy/.test(err.message) ? 503 : 500);
   }
 });

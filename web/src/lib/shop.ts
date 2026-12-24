@@ -459,6 +459,14 @@ async function listProductsOnline(sb: SupabaseClient, ctx: ShopContext): Promise
   return (data ?? []) as unknown as ShopProduct[];
 }
 
+/** The customers' names as the server has them now. Throws when it cannot be asked: never a saved copy. */
+export async function customersNow(sb: SupabaseClient, ctx: ShopContext): Promise<ShopContact[]> {
+  const { data, error } = await allRows<ShopContact>((from, to) => sb.from("v_contacts_safe").select("id, name, kind, phone, currency")
+    .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).in("kind", ["customer", "both"]).order("name").order("id").range(from, to));
+  if (error) fail("تعذر تحميل الأسماء", error.message);
+  return data ?? [];
+}
+
 export async function listContacts(sb: SupabaseClient, ctx: ShopContext, kind: "customer" | "supplier"): Promise<ShopContact[]> {
   const key = cacheKey(kind === "customer" ? "customers" : "suppliers", ctx.orgId, ctx.currency);
   try {
@@ -543,6 +551,31 @@ async function addContact(sb: SupabaseClient, ctx: ShopContext, name: string, ki
   }), "تعذر حفظ الاسم");
   if (typeof data !== "string") fail("تعذر حفظ الاسم");
   return data;
+}
+
+/**
+ * One line of an old debt book: a new customer with what was left on them. The key belongs to the
+ * line, so sending it again after a lost reply is answered with the same customer, never a second one.
+ * "unknown" means the reply was lost: only the very same line may be sent again.
+ */
+export async function addOpeningDebt(sb: SupabaseClient, ctx: ShopContext, line: { key: string; name: string; amountMinor: bigint }): Promise<"saved" | "unknown"> {
+  if (!line.name.trim()) fail("اكتب الاسم");
+  if (line.amountMinor <= 0n) fail("اكتب المبلغ");
+  let res: { data: unknown; error: { message: string; code?: string } | null; status?: number };
+  try {
+    res = await sb.rpc("create_contact", {
+      p_org: ctx.orgId, p_name: line.name.trim(), p_kind: "customer", p_currency: ctx.currency,
+      p_phone: null, p_email: null, p_credit_limit_minor: "0", p_notes: "من دفتر الديون القديم",
+      p_opening_balance_minor: line.amountMinor.toString(), p_opening_side: "receivable",
+      p_opening_due_date: null, p_branch: ctx.branchId || null, p_key: line.key,
+    });
+  } catch (e) { if (isNetworkError(e instanceof Error ? e.message : String(e))) return "unknown"; throw e; }
+  if (res.error) {
+    // A gateway's own error (no database code) says nothing about whether the row was saved.
+    if (isNetworkError(res.error.message) || ((res.status ?? 0) >= 500 && !res.error.code)) return "unknown";
+    fail("لم يُحفظ الدين", res.error.message);
+  }
+  return typeof res.data === "string" ? "saved" : "unknown";
 }
 
 /**

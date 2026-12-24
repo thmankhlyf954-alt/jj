@@ -2,7 +2,7 @@
 import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Camera, ChevronDown, ChevronUp, Home, Image as ImageIcon, Minus, MoreHorizontal, Phone, Plus, Printer, RotateCcw, ScanSearch, Share2, 
+  Camera, ChevronDown, ChevronUp, Home, Image as ImageIcon, Mic, Minus, MoreHorizontal, Phone, Plus, Printer, RotateCcw, ScanSearch, Share2, 
   Trash2, Truck, Users, Wrench, X, Zap,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -14,6 +14,8 @@ import { isPack } from "@/lib/pack";
 import { useBarcodeScan } from "./BarcodeCamera";
 import { useImageMatch } from "./ImageMatch";
 import { useMistakeGuard } from "./MistakeGuard";
+import { NotebookSheet } from "./NotebookSheet";
+import { VoiceSale, type SpokenInvoice } from "./VoiceSale";
 import { checkNewName, checkTrade } from "@/lib/mistake-guard";
 import { CategoryChips, LoadFailed, dateText, matchCategory, opSig, useSoftConfirm } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
@@ -61,7 +63,7 @@ function Initial({ name, size = 40 }: { name: string; size?: number }) {
   );
 }
 
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, children }: { title: string; /** May answer false: the sheet stays open. */ onClose: () => unknown; children: ReactNode }) {
   const tr = useTr();
   useBackLayer(true, onClose); // the phone's Back button closes the sheet
   useEffect(() => {
@@ -190,6 +192,23 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       pack: p && buysByPack(p) ? p.pack_size : null, byPack: !!p && buysByPack(p),
     }]);
     setQuery("");
+  };
+  // «احكِ وهو يكتب» fills this invoice after the seller checked it; prices are the saved ones unless one was said.
+  const [voice, setVoice] = useState(false);
+  const fillSpoken = (v: SpokenInvoice) => {
+    setLines((ls) => v.lines.reduce((cur, s) => {
+      const price = s.price || priceText(s.product);
+      // Added to a line already there only at the very same price; otherwise it is a line of its own,
+      // so nothing already on the invoice is repriced.
+      const same = (l: DraftLine) => {
+        try { return l.productId === s.product.id && !l.byPack && parseMinor(l.price || "0", ctx.decimals) === parseMinor(price || "0", ctx.decimals) && parseQty(l.qty) > 0n; } catch { return false; }
+      };
+      const had = cur.find(same);
+      if (!had) return [...cur, { key: seq.current++, productId: s.product.id, name: s.product.name, qty: s.qty, price, pack: null, byPack: false }];
+      return cur.map((l) => (l === had ? { ...l, qty: qtyText(parseQty(l.qty) + parseQty(s.qty)) } : l));
+    }, ls));
+    setCredit(v.credit); setPersonId(v.personId); setNewPerson(v.newPerson); setNewPhone(""); setPay(v.paid);
+    setSheetOpen(true); setVoice(false);
   };
   // Manual entry without camera: the typed name becomes a new item, or an empty line is added
   // to fill in (name, quantity, price).
@@ -434,6 +453,9 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         <button onClick={() => void startScan()} className="btn btn-night !px-3" aria-label={tr("مسح الباركود بالكاميرا", "Scan barcode with camera")}><Camera className="h-5 w-5" /></button>
         {sales && <button onClick={() => void imageMatch.start()} className="btn btn-soft !px-3" aria-label={tr("التعرّف على القطعة بالصورة", "Recognise item by photo")}><ScanSearch className="h-5 w-5" /></button>}
       </div>
+      {sales && products.length > 0 && (
+        <button type="button" onClick={() => setVoice(true)} className="btn btn-soft mt-2 w-full !min-h-12"><Mic className="h-5 w-5 text-[var(--p-royal,#1D4ED8)]" /><span className="font-bold">{tr("احكِ وهو يكتب", "Say it, it writes")}</span></button>
+      )}
       {sales && photoHint && (
         <button onClick={() => { setPhotoHint(false); void imageMatch.start(); }} className="tile mt-2 flex w-full min-w-0 items-center gap-2 p-3 text-start text-sm">
           <ScanSearch className="h-5 w-5 shrink-0 text-[var(--p-royal,#1D4ED8)]" />
@@ -574,6 +596,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       )}
       {count > 0 && <div className={sheetOpen ? "h-[62dvh]" : "h-36"} aria-hidden />}
       {guard.view}
+      {voice && <VoiceSale ctx={ctx} onInvoice={new Map(lines.filter((l) => l.productId).map((l) => [l.productId!, l.qty]))} products={products} people={people} onUse={fillSpoken} onClose={() => setVoice(false)} />}
     </div>
   );
 }
@@ -654,6 +677,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   const dual = useDual(ctx);
   const soft = useSoftConfirm();
   const [side, setSide] = useState<"receivable" | "payable">("receivable");
+  const [notebook, setNotebook] = useState(false);
   const [rows, setRows] = useState<Balance[]>([]);
   const [linked, setLinked] = useState<Map<string, LinkedDebt>>(new Map());
   // False while the rows are only the saved copy: who is dollar-linked is then asked before a payment.
@@ -776,6 +800,10 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
         <button aria-pressed={side === "receivable"} onClick={() => { setSide("receivable"); setOpen(null); }}>{tr("الديون", "Debts")}</button>
         <button aria-pressed={side === "payable"} onClick={() => { setSide("payable"); setOpen(null); }}>{tr("دين خاص بي", "My debts")}</button>
       </div>
+      {side === "receivable" && ["owner", "admin", "accountant"].includes(ctx.role) && (
+        <button type="button" onClick={() => setNotebook(true)} className="btn btn-soft w-full !min-h-12"><Camera className="h-5 w-5 text-[var(--p-royal,#1D4ED8)]" /><span className="font-bold">{tr("انقل دفترك القديم", "Move your old debt book")}</span></button>
+      )}
+      {notebook && <NotebookSheet ctx={ctx} notify={notify} onClose={() => { setNotebook(false); void load(); }} onDone={onDone} />}
       {state === "ready" && <div className="flex items-baseline justify-between px-1">
         <span className="text-sm text-[var(--muted)]">{side === "receivable"
           ? tr(`${shown.length} زبون`, `${shown.length} ${shown.length === 1 ? "customer" : "customers"}`)
