@@ -1,7 +1,7 @@
 // Pure request checks of the sama-ai-brain Edge Function (no Deno APIs), so they are tested with
 // node --test in CI (tests/ai_brain.test.ts). The function itself stays a thin wrapper.
 
-export const MODES = ["command", "ocr", "cfo"] as const;
+export const MODES = ["command", "ocr", "cfo", "notebook", "speak"] as const;
 export type Mode = (typeof MODES)[number];
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -46,19 +46,37 @@ export function geminiText(data: unknown): string {
 export const MAX_TEXT = 2000;
 export const MAX_IMAGE_B64 = 5_500_000; // ~4 MB image
 export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+export const MAX_AUDIO_B64 = 1_800_000; // ~40 seconds of 16 kHz mono WAV
+export const AUDIO_TYPES = ["audio/wav"] as const;
+
+/** The quota (0030) counts pictures and commands: a debt-book page is a picture, a spoken sale a command. */
+export function quotaMode(mode: Mode): "command" | "ocr" | "cfo" {
+  return mode === "notebook" ? "ocr" : mode === "speak" ? "command" : mode;
+}
+
+const isBase64 = (s: string) => /^[A-Za-z0-9+/=\s]+$/.test(s.slice(0, 2000));
 
 /**
  * The mode's input, checked before any quota is used: command → text, cfo → question,
- * ocr → image (allowed type, size). Returns an error message or the cleaned input.
+ * ocr and notebook → image, speak → audio (allowed type, size). Returns an error message or the cleaned input.
  */
 export function modeInput(mode: Mode, body: Record<string, unknown>):
-  { ok: true; text?: string; image?: { data: string; mimeType: string } } | { ok: false; error: string } {
-  if (mode === "ocr") {
+  { ok: true; text?: string; image?: { data: string; mimeType: string }; audio?: { data: string; mimeType: string } } | { ok: false; error: string } {
+  if (mode === "speak") {
+    const data = typeof body.audio_base64 === "string" ? body.audio_base64.trim() : "";
+    const mimeType = typeof body.mime_type === "string" ? body.mime_type.trim().toLowerCase() : "audio/wav";
+    if (!data) return { ok: false, error: "Empty audio" };
+    if (data.length > MAX_AUDIO_B64) return { ok: false, error: "Recording too long (max 40 seconds)" };
+    if (!isBase64(data)) return { ok: false, error: "Audio must be base64" };
+    if (!(AUDIO_TYPES as readonly string[]).includes(mimeType)) return { ok: false, error: "Unsupported audio type" };
+    return { ok: true, audio: { data, mimeType } };
+  }
+  if (mode === "ocr" || mode === "notebook") {
     const data = typeof body.image_base64 === "string" ? body.image_base64.trim() : "";
     const mimeType = typeof body.mime_type === "string" ? body.mime_type.trim().toLowerCase() : "image/jpeg";
     if (!data) return { ok: false, error: "Empty image" };
     if (data.length > MAX_IMAGE_B64) return { ok: false, error: "Image too large (max 4MB)" };
-    if (!/^[A-Za-z0-9+/=\s]+$/.test(data.slice(0, 2000))) return { ok: false, error: "Image must be base64" };
+    if (!isBase64(data)) return { ok: false, error: "Image must be base64" };
     if (!(IMAGE_TYPES as readonly string[]).includes(mimeType)) return { ok: false, error: "Unsupported image type" };
     return { ok: true, image: { data, mimeType } };
   }

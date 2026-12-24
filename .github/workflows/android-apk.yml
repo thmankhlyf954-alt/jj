@@ -162,6 +162,8 @@ jobs:
           perms = [
               '<uses-permission android:name="android.permission.CAMERA" />',
               '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
+              # Capacitor asks for both before it lets the page use the microphone; without this one it always refuses.
+              '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
               '<uses-feature android:name="android.hardware.camera" android:required="false" />',
           ]
           add = "".join("    " + x + "\n" for x in perms if x not in s)
@@ -182,6 +184,7 @@ jobs:
               s = s.replace("</application>", "        " + meta + "\n    </application>", 1)
           open(p, "w", encoding="utf-8").write(s)
           PY
+          grep -q MODIFY_AUDIO_SETTINGS android/app/src/main/AndroidManifest.xml
           grep -nE "CAMERA|RECORD_AUDIO|barcode_ui|login-callback" android/app/src/main/AndroidManifest.xml
           grep -q 'android:host="login-callback"' android/app/src/main/AndroidManifest.xml
 

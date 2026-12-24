@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { bearerToken, cleanJson, geminiText, modeInput, parseRequest, quotaAllowed } from "./helpers.ts";
+import { bearerToken, cleanJson, geminiText, modeInput, parseRequest, quotaAllowed, quotaMode } from "./helpers.ts";
+import { notebookRequest, READER_MODELS, speakRequest } from "./readers.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -13,9 +14,9 @@ const jsonRes = (body: unknown, status = 200) =>
     headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" },
   });
 
-async function callGeminiSafe(apiKey: string, payload: Record<string, unknown>) {
+async function callGeminiSafe(apiKey: string, payload: Record<string, unknown>, wanted?: readonly string[], timeoutMs = 25_000) {
   const custom = Deno.env.get("GEMINI_MODEL")?.trim();
-  const models = custom
+  const models = wanted ? [...wanted] : custom
     ? [custom, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite"]
     : ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite"];
 
@@ -30,7 +31,7 @@ async function callGeminiSafe(apiKey: string, payload: Record<string, unknown>) 
       },
       body: JSON.stringify(payload),
       // A stuck model call must not hold the shop's request (and its reserved quota) forever.
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     if (res.status === 404) {
@@ -110,7 +111,7 @@ Deno.serve(async (req) => {
     // 1. حجز الحصة الشهرية ذرياً قبل الاتصال بالنموذج؛ فشل التحقق أو تجاوز الحد يوقف الطلب.
     const qRes = await sb.rpc("consume_ai_quota", {
       p_org: orgId,
-      p_mode: mode,
+      p_mode: quotaMode(mode),
       p_model: Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite",
     });
     const refused = !qRes.error && qRes.data && (qRes.data as Record<string, unknown>).reason === "consent_required";
@@ -125,6 +126,35 @@ Deno.serve(async (req) => {
     const quota = qRes.data as Record<string, unknown>;
     usageId = typeof quota.usage_id === "number" ? quota.usage_id : Number.isSafeInteger(Number(quota.usage_id)) ? Number(quota.usage_id) : null;
     delete quota.usage_id;
+
+    // Reading a debt-book page or a spoken sale: two models read the same thing, and the app keeps
+    // only what they agree on. One reading alone is not enough for money, so both must answer.
+    if (mode === "notebook" || mode === "speak") {
+      let request: Record<string, unknown>;
+      if (mode === "notebook") {
+        const org = await sb.from("organizations").select("id").eq("id", orgId).maybeSingle();
+        if (org.error || !org.data) return done({ error: "Org access denied" }, 403);
+        request = notebookRequest(input.image!);
+      } else {
+        // Names only (no prices, debts or phones), so the spoken item is spelled as the shop saved it.
+        const [org, pr, ct] = await Promise.all([
+          sb.from("organizations").select("id").eq("id", orgId).maybeSingle(),
+          sb.from("v_products_safe").select("name").eq("org_id", orgId).eq("is_active", true).order("name").limit(600),
+          sb.from("v_contacts_safe").select("name").eq("org_id", orgId).eq("is_active", true).in("kind", ["customer", "both"]).order("name").limit(400),
+        ]);
+        if (org.error || !org.data) return done({ error: "Org access denied" }, 403);
+        if (pr.error || ct.error) return done({ error: `Could not read shop data: ${(pr.error ?? ct.error)!.message}` }, 503);
+        const names = (rows: Array<{ name: string }> | null) => [...new Set((rows ?? []).map((r) => r.name))];
+        request = speakRequest(input.audio!, { products: names(pr.data), customers: names(ct.data) });
+      }
+      const reads = await Promise.all(READER_MODELS.map((models) => callGeminiSafe(geminiKey, request, models, 45_000)));
+      // A model that is down falls back to another; two answers of the same model would only agree with themselves.
+      if (reads[0].model === reads[1].model) {
+        const others = READER_MODELS[0].filter((m) => m !== reads[0].model);
+        reads[1] = await callGeminiSafe(geminiKey, request, others, 45_000);
+      }
+      return done({ ok: true, mode, quota, models: reads.map((r) => r.model), reads: reads.map((r) => JSON.parse(cleanJson(r.text))) });
+    }
 
     // 2. بيانات الشركة الحية عبر RLS بصلاحيات المستخدم نفسه. أي خطأ يوقف الطلب بدل إرسال سياق ناقص.
     // Only what each mode needs leaves for the AI provider: the camera reads a picture with the
