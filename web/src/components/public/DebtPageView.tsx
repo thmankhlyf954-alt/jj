@@ -9,6 +9,7 @@ import { arabicDate, clock, qtyText } from "@/lib/share";
 import { parseIssueDate } from "@/lib/statement";
 import { supabase } from "@/lib/supabase";
 import { useTr } from "@/components/premium/i18n";
+import { ShopOwnerLine } from "./InstallApp";
 import { Notice, PublicShell } from "./PublicShell";
 
 type State = { s: "loading" } | { s: "none" } | { s: "error" } | { s: "ok"; page: DebtPage };
@@ -100,6 +101,7 @@ export function DebtPageView() {
       )}
       {page.more && <p className="mt-3 text-center text-[12.5px] text-[var(--p-muted)]">{tr("تظهر آخر 200 فاتورة و200 دفعة؛ المجاميع أعلاه تشمل كل شيء.", "The latest 200 sales and 200 payments are listed; the totals above cover everything.")}</p>}
       <p className="mt-5 text-center text-[12.5px] leading-6 text-[var(--p-muted)]">{tr("للمشاهدة فقط. إن وجدت خطأ فراجع صاحب المحل. هذا الرابط يخصك، فلا ترسله لغيرك.", "View only. If something is wrong, ask the shop. This link is yours; do not pass it on.")}</p>
+      <ShopOwnerLine />
     </PublicShell>
   );
 }

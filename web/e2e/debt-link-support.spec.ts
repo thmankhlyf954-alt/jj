@@ -37,6 +37,9 @@ for (const theme of ["light", "dark"]) {
     await expect(page.getByText("29,250.00")).toHaveCount(0); // not the line's total
     await expect(page.getByText("أُلغيت")).toHaveCount(1);
     expect(asked).toEqual({ p_token: T });
+    const own = page.getByRole("link", { name: /عندك محل؟/ });
+    expect(new URL(await own.evaluate((l: HTMLAnchorElement) => l.href)).hash).toBe(""); // the customer's own link is not passed on
+    await expect(own).toHaveAttribute("href", /^https?:\/\/[^/]+(\/jj)?\/$/);
     await fits(page);
     await page.screenshot({ path: `test-results/debt-${theme}.png`, fullPage: true });
   });
@@ -178,9 +181,21 @@ for (const theme of ["light", "dark"]) {
     await page.addInitScript(() => localStorage.setItem("sb-mock-auth-token", "null"));
     await page.goto("/");
     await expect(page.getByRole("button", { name: "الدخول بحساب جوجل" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "نزّل تطبيق أندرويد" })).toHaveAttribute("href", "https://github.com/thmankhlyf954-alt/jj/releases/latest/download/sama.apk");
     await check();
     await page.getByRole("navigation", { name: "صفحاتنا" }).scrollIntoViewIfNeeded();
     await page.waitForTimeout(400);
     await page.screenshot({ path: `test-results/social-login-${theme}.png` });
   });
 }
+
+test("the download is not offered on an iPhone, where the file cannot be installed", async ({ browser }) => {
+  const ctx = await browser.newContext({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", viewport: { width: 390, height: 800 } });
+  const page = await ctx.newPage();
+  await mockBackend(page);
+  await page.addInitScript(() => localStorage.setItem("sb-mock-auth-token", "null"));
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "إنستغرام" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "نزّل تطبيق أندرويد" })).toHaveCount(0);
+  await ctx.close();
+});
