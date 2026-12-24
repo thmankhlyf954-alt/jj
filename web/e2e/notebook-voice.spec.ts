@@ -119,7 +119,14 @@ test("a name already saved, or typed twice, and an unclear amount are never adde
   await type(sheet, "زيد الحلاق", "300");
   await sheet.getByRole("button", { name: "عدّل زيد", exact: true }).click();
   await expect(sheet.getByLabel("المبلغ", { exact: true })).toHaveValue("1500");
-  await sheet.getByRole("button", { name: "أضف", exact: true }).click();
+  // Closed in the middle of a change: the row is still there.
+  await sheet.getByRole("button", { name: "إغلاق" }).last().click();
+  await expect(sheet).toHaveCount(0);
+  await page.getByRole("button", { name: /دفترك القديم/ }).first().click();
+  await expect(sheet.locator("[data-row]")).toHaveCount(2);
+  await sheet.getByRole("button", { name: "عدّل زيد", exact: true }).click();
+  await sheet.getByRole("button", { name: "عدّل", exact: true }).click();
+  await expect(sheet.locator("[data-row]")).toHaveCount(2);
   // Another phone saves the same name meanwhile.
   names = [...names, { id: "c2", name: "زيد الحلاق", kind: "customer", phone: null, currency: "SYP" }];
   await sheet.getByRole("button", { name: /^حفظ 2/ }).click();
@@ -370,6 +377,73 @@ test("one listening failed: the sale is asked about in three taps, not refused; 
   await s.getByRole("button", { name: "قبضت المبلغ كاملاً" }).click();
   await s.getByRole("button", { name: "ضعها في الفاتورة" }).click();
   await expect(page.getByRole("region", { name: "فاتورة البيع" })).toContainText("صابون غار حلبي");
+});
+
+test("an item added by voice to an open debt invoice leaves the debt and the customer as they were", async ({ page }) => {
+  await mic(page, 0.4);
+  const calls = await mockBackend(page);
+  await page.route("https://mock.supabase.co/rest/v1/v_contacts_safe*", (r) => r.fulfill({ json: [{ id: "c1", name: "أبو محمد", kind: "customer", phone: null, currency: "SYP" }] }));
+  const plain = { ...heard, heard: "2 صابون", customer: "", payment: "unknown", items: [said("صابون", "2")] };
+  await brain(page, [plain, plain]);
+  await openSales(page);
+  await page.getByRole("button", { name: /مياه معدنية/ }).first().click();
+  const bill = page.getByRole("region", { name: "فاتورة البيع" });
+  await bill.getByRole("button", { name: "دَين", exact: true }).click();
+  await bill.locator("select").first().selectOption("c1");
+  await page.getByRole("button", { name: "طيّ الفاتورة" }).click();
+  await speak(page);
+  await expect(bill).toContainText("صابون غار حلبي");
+  await page.getByRole("button", { name: "طيّ الفاتورة" }).click();
+  // «نقدي» about one item would turn the whole debt into cash: it is asked, not done.
+  await page.unroute(BRAIN);
+  const cash = { ...plain, heard: "بعت 3 مياه نقدي", payment: "cash", items: [said("مياه", "3")] };
+  await brain(page, [cash, cash]);
+  await speak(page);
+  await expect(doubt(page).locator("[data-whole]")).toBeVisible();
+  await doubt(page).getByRole("button", { name: "إغلاق" }).last().click();
+  await page.getByRole("button", { name: "بيع", exact: true }).last().click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
+  expect(calls.find((c) => c.fn === "record_shop_trade")!.args).toMatchObject({ p_contact: "c1", p_paid_minor: "0" });
+});
+
+test("money already received on a debt survives a spoken item; «بيع» waits for the voice; an emptied invoice starts clean", async ({ page }) => {
+  await mic(page, 0.4);
+  const calls = await mockBackend(page);
+  await page.route("https://mock.supabase.co/rest/v1/rpc/create_contact", (r) => r.fulfill({ json: "c9" }));
+  const V = { heard: "سامر أخد 2 صابون بالدين", intent: "sale", customer: "سامر", payment: "credit", paid: "", items: [said("صابون", "2")] };
+  await brain(page, [V, V]);
+  await openSales(page);
+  await page.getByRole("button", { name: /مياه معدنية/ }).first().click();
+  const bill = page.getByRole("region", { name: "فاتورة البيع" }), sell = page.getByRole("button", { name: "بيع", exact: true }).last();
+  await bill.getByRole("button", { name: "دَين", exact: true }).click();
+  await bill.getByPlaceholder(/زبون جديد/).fill("سامر");
+  await bill.locator("input[inputmode=\"decimal\"]").last().fill("0.50");
+  await page.getByRole("button", { name: "طيّ الفاتورة" }).click();
+  await page.getByRole("button", { name: "بيع بالصوت" }).click();
+  await expect(bar(page)).toHaveAttribute("data-voice", "listening");
+  await expect(sell).toBeDisabled();
+  await speak(page);
+  await expect(doubt(page).getByLabel("دفع الآن (اختياري)")).toHaveValue("0.50");
+  await doubt(page).getByRole("button", { name: "ضعها في الفاتورة" }).click();
+  await sell.click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
+  expect(calls.find((c) => c.fn === "record_shop_trade")!.args).toMatchObject({ p_contact: "c9", p_paid_minor: "50" });
+  // A debt whose items were all removed is over: the next spoken sale is a new one, in cash.
+  const W = { ...V, heard: "2 صابون", customer: "", payment: "unknown" };
+  const two = await page.context().newPage();
+  await mic(two, 0.4);
+  const later = await mockBackend(two); await brain(two, [W, W]);
+  await openSales(two);
+  await two.getByRole("button", { name: /مياه معدنية/ }).first().click();
+  const next = two.getByRole("region", { name: "فاتورة البيع" });
+  await next.getByRole("button", { name: "دَين", exact: true }).click();
+  await next.getByPlaceholder(/زبون جديد/).fill("سامر");
+  await next.getByRole("button", { name: /^حذف مياه/ }).click();
+  await speak(two);
+  await expect(next).toContainText("صابون غار حلبي");
+  await two.getByRole("button", { name: "بيع", exact: true }).last().click();
+  await expect.poll(() => later.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
+  expect(later.find((c) => c.fn === "record_shop_trade")!.args).toMatchObject({ p_contact: null, p_paid_minor: "300" });
 });
 
 test("nothing is sent before the owner agrees; a failed reading and a finished day record nothing", async ({ page }) => {
