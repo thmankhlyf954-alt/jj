@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Mic, RotateCw, Trash2, X } from "lucide-react";
 import { invokeSpeak } from "@/lib/aiBrain";
+import { plainName } from "@/lib/mistake-guard";
 import { formatMinor } from "@/lib/money";
 import { hasSound, MAX_SECONDS, startRecording, toBase64, type Recording, type Sound } from "@/lib/recorder";
 import type { ShopContact, ShopContext, ShopProduct } from "@/lib/shop";
@@ -17,14 +18,17 @@ import { Sheet, type Notify } from "./ShopScreens";
 
 export type SpokenInvoice = {
   lines: Array<{ product: ShopProduct; qty: string; price: string }>;
-  credit: boolean; personId: string; newPerson: string; paid: string;
+  /** null: nothing was said about payment, so the invoice keeps its own. */
+  credit: boolean | null; personId: string; newPerson: string; paid: string;
 };
+/** The payment of the invoice that is open now. */
+export type OpenBill = { started: boolean; credit: boolean; personId: string; newPerson: string; paid: string };
 const BARS = 28;
 
 /** Stands where the search box is, for as long as the seller speaks. */
-export function VoiceSale({ ctx, products, people, notify, onInvoice, onUse, onClose }: {
+export function VoiceSale({ ctx, products, people, notify, onInvoice, bill, onUse, onClose }: {
   /** What is on the invoice already, by item. */
-  onInvoice: Map<string, string>;
+  onInvoice: Map<string, string>; bill: OpenBill;
   ctx: ShopContext; products: ShopProduct[]; people: ShopContact[]; notify: Notify; onUse: (v: SpokenInvoice) => void; onClose: () => void;
 }) {
   const tr = useTr();
@@ -38,6 +42,9 @@ export function VoiceSale({ ctx, products, people, notify, onInvoice, onUse, onC
   const [sale, setSale] = useState<SpokenSale | null>(null);
   const rec = useRef<Recording | null>(null), sound = useRef<Sound | null>(null), sending = useRef<AbortController | null>(null);
   const live = useRef(true), starting = useRef(false);
+  // The invoice and the item list as they are when the answer comes, not when the words were sent.
+  const now = useRef({ bill, products, people, onInvoice, onUse });
+  useEffect(() => { now.current = { bill, products, people, onInvoice, onUse }; });
 
   const send = useCallback(async () => {
     const s = sound.current;
@@ -48,16 +55,19 @@ export function VoiceSale({ ctx, products, people, notify, onInvoice, onUse, onC
       const answer = await invokeSpeak(ctx.orgId, toBase64(s.bytes), s.type, ctl.signal);
       if (!live.current || ctl.signal.aborted) return;
       sound.current = null;
+      const { bill: b, products, people, onInvoice, onUse } = now.current;
       const got = mergeSpoken(answer.reads, products, people);
       if (!got.isSale) { setPhase("again"); setError(`${got.heard ? tr(`سمعت «${got.heard}».`, `Heard “${got.heard}”.`) : tr("لم يتضح.", "Not clear.")} ${tr("قل العدد ثم الصنف", "Say the number, then the item")}`); return; }
-      if (isPlain(got, (id) => onInvoice.has(id))) {
+      // On an invoice already begun, other words about payment would change all of it: asked first.
+      const other = b.started && got.credit !== null && (got.credit !== b.credit || (got.credit && (got.customerId !== b.personId || !!got.paid)));
+      if (!other && isPlain(got, (id) => onInvoice.has(id))) {
         notify("ok", `«${got.heard}»`);
-        onUse({ lines: got.lines.map((l) => ({ product: products.find((p) => p.id === l.productId)!, qty: l.qty, price: "" })), credit: got.credit === true, personId: got.credit ? got.customerId ?? "" : "", newPerson: "", paid: got.credit ? got.paid : "" });
+        onUse({ lines: got.lines.map((l) => ({ product: products.find((p) => p.id === l.productId)!, qty: l.qty, price: "" })), credit: b.started ? null : got.credit ?? false, personId: got.credit ? got.customerId ?? "" : "", newPerson: "", paid: got.credit ? got.paid : "" });
         return;
       }
       setSale(got);
     } catch (e) { if (live.current && !ctl.signal.aborted) { setPhase("again"); setError(explain(e)); } }
-  }, [ctx.orgId, explain, notify, onInvoice, onUse, people, products, tr]);
+  }, [ctx.orgId, explain, notify, tr]);
 
   const finish = useCallback(async () => {
     const r = rec.current;
@@ -105,7 +115,7 @@ export function VoiceSale({ ctx, products, people, notify, onInvoice, onUse, onC
   if (blocked) return <Sheet title={tr("البيع بالصوت", "Sale by voice")} onClose={onClose}>{gate}</Sheet>;
   if (sale) return (
     <Sheet title={tr("أكمل الناقص", "Fill in what is missing")} onClose={onClose}>
-      <Review ctx={ctx} sale={sale} onInvoice={onInvoice} products={products} people={people} onUse={onUse} onAgain={() => { setSale(null); void start(); }} />
+      <Review ctx={ctx} sale={sale} bill={bill} onInvoice={onInvoice} products={products} people={people} onUse={onUse} onAgain={() => { setSale(null); void start(); }} />
     </Sheet>
   );
   return (
@@ -126,17 +136,25 @@ export function VoiceSale({ ctx, products, people, notify, onInvoice, onUse, onC
   );
 }
 
-function Review({ ctx, sale, onInvoice, products, people, onUse, onAgain }: { ctx: ShopContext; sale: SpokenSale; onInvoice: Map<string, string>; products: ShopProduct[]; people: ShopContact[]; onUse: (v: SpokenInvoice) => void; onAgain: () => void }) {
+function Review({ ctx, sale, bill, onInvoice, products, people, onUse, onAgain }: { ctx: ShopContext; sale: SpokenSale; bill: OpenBill; onInvoice: Map<string, string>; products: ShopProduct[]; people: ShopContact[]; onUse: (v: SpokenInvoice) => void; onAgain: () => void }) {
   const tr = useTr();
   const [lines, setLines] = useState<SpokenLine[]>(sale.lines);
-  const [credit, setCredit] = useState<boolean | null>(sale.credit);
-  const [personId, setPersonId] = useState(sale.customerId ?? "");
-  const [newPerson, setNewPerson] = useState(sale.customer);
-  const [paid, setPaid] = useState(sale.paid);
+  // Added to an open debt: its customer and payment stay, unless something else was said.
+  const named = !!sale.customerId || !!sale.customer || sale.customerHints.length > 0;
+  const debt = bill.started && bill.credit && sale.credit !== false, typed = plainName(bill.newPerson);
+  const said = plainName(people.find((p) => p.id === sale.customerId)?.name ?? sale.customer);
+  const keep = debt && (!named || (!!sale.customerId && sale.customerId === bill.personId) || (!bill.personId && !!typed && typed === said));
+  // Money already received on this invoice is never dropped; two payments are added up by the seller, not here.
+  const [before] = useState(() => (debt ? bill.paid.trim() : ""));
+  const twoPaid = !!before && (!!sale.paid || sale.paidHints.length > 0);
+  const [credit, setCredit] = useState<boolean | null>(keep ? true : sale.credit);
+  const [personId, setPersonId] = useState(keep ? bill.personId : sale.customerId ?? "");
+  const [newPerson, setNewPerson] = useState(keep ? bill.newPerson : sale.customer);
+  const [paid, setPaid] = useState(twoPaid ? "" : sale.paid || before);
   const byId = (id: string | null) => products.find((p) => p.id === id);
   const set = (id: number, patch: Partial<SpokenLine>) => setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   const lineOk = (l: SpokenLine) => !!byId(l.productId) && readQuantity(l.qty) !== null;
-  const paidOk = !paid.trim() || readAmount(paid) !== null;
+  const paidOk = paid.trim() ? readAmount(paid) !== null || /^0+$/.test(paid.trim()) : !twoPaid;
   const ok = lines.length > 0 && lines.every(lineOk) && credit !== null && (!credit || ((!!personId || !!newPerson.trim()) && paidOk));
   function use() {
     if (!ok) return;
@@ -183,6 +201,7 @@ function Review({ ctx, sale, onInvoice, products, people, onUse, onAgain }: { ct
         <button type="button" aria-pressed={credit === false} onClick={() => setCredit(false)}>{tr("قبضت المبلغ كاملاً", "Paid in full")}</button>
         <button type="button" aria-pressed={credit === true} onClick={() => setCredit(true)}>{tr("دَين", "On credit")}</button>
       </div>
+      {bill.started && <p className="text-[13px] text-[var(--muted)]" data-whole>{tr("في الفاتورة أصناف قبلها، والدفع هنا للفاتورة كلها.", "The invoice has other items; the payment here is for all of it.")}</p>}
       {credit === null && <p className="text-[13px] font-semibold text-[var(--pome)]">{tr("نقداً أم دين؟ اختر.", "Cash or credit? Choose.")}{sale.paid || sale.paidHints.length ? ` ${tr(`سمعت أنه دفع ${sale.paid || sale.paidHints.join(" أو ")}: إن بقي عليه شيء فاختر «دَين».`, `A payment of ${sale.paid || sale.paidHints.join(" or ")} was heard: if something is left, choose “On credit”.`)}` : ""}</p>}
       {credit && (
         <div className="space-y-2">
@@ -193,8 +212,9 @@ function Review({ ctx, sale, onInvoice, products, people, onUse, onAgain }: { ct
           {!personId && <input className="field" value={newPerson} onChange={(e) => setNewPerson(e.target.value)} placeholder={tr("اسم زبون جديد", "New customer name")} />}
           {!personId && !newPerson.trim() && <p className="text-[13px] font-semibold text-[var(--pome)]">{sale.customerHints.length ? tr(`الاسم غير واضح (${sale.customerHints.join(" أو ")}؟). اختره.`, `The name is unclear (${sale.customerHints.join(" or ")}?). Choose it.`) : tr("على من الدين؟", "Who owes it?")}</p>}
           <input className="field num" dir="ltr" inputMode="decimal" value={paid} onChange={(e) => setPaid(e.target.value)} placeholder={tr("دفع الآن (اختياري)", "Paid now (optional)")} aria-label={tr("دفع الآن (اختياري)", "Paid now (optional)")} />
-          {sale.paidHints.length > 0 && !paid && <p className="text-[13px] font-semibold text-[var(--pome)]">{tr(`ذكرت دفعة لم تتضح (${sale.paidHints.join(" أو ")}؟). اكتبها إن وُجدت.`, `A payment was mentioned but unclear (${sale.paidHints.join(" or ")}?). Type it if there was one.`)}</p>}
-          {!paidOk && <p className="text-[13px] font-semibold text-[var(--pome)]">{tr("اكتب المبلغ أرقاماً فقط.", "Write the amount in digits only.")}</p>}
+          {twoPaid && !paid.trim() && <p className="text-[13px] font-semibold text-[var(--pome)]" data-two-paid>{tr(`كان المقبوض على الفاتورة ${before}، وسمعت ${sale.paid || sale.paidHints.join(" أو ")}. اكتب مجموع ما قبضته.`, `${before} was already received on the invoice, and ${sale.paid || sale.paidHints.join(" or ")} was heard. Type all that was received.`)}</p>}
+          {!twoPaid && sale.paidHints.length > 0 && !paid && <p className="text-[13px] font-semibold text-[var(--pome)]">{tr(`ذكرت دفعة لم تتضح (${sale.paidHints.join(" أو ")}؟). اكتبها إن وُجدت.`, `A payment was mentioned but unclear (${sale.paidHints.join(" or ")}?). Type it if there was one.`)}</p>}
+          {!paidOk && !!paid.trim() && <p className="text-[13px] font-semibold text-[var(--pome)]">{tr("اكتب المبلغ أرقاماً فقط.", "Write the amount in digits only.")}</p>}
         </div>
       )}
       <div className="sticky -bottom-4 -mx-4 -mb-4 space-y-2 border-t border-[var(--line)] bg-[var(--page)] px-4 pb-4 pt-3">

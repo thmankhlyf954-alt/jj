@@ -218,7 +218,8 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       if (!had) return [...cur, { key: seq.current++, productId: s.product.id, name: s.product.name, qty: s.qty, price, pack: null, byPack: false }];
       return cur.map((l) => (l === had ? { ...l, qty: qtyText(parseQty(l.qty) + parseQty(s.qty)) } : l));
     }, ls));
-    setCredit(v.credit); setPersonId(v.personId); setNewPerson(v.newPerson); setNewPhone(""); setPay(v.paid);
+    // Payment that was not spoken about stays as it is: an open debt is never turned into cash.
+    if (v.credit !== null) { setCredit(v.credit); setPersonId(v.personId); if (v.newPerson.trim() !== newPerson.trim()) setNewPhone(""); setNewPerson(v.newPerson); setPay(v.paid); }
     setSheetOpen(true); setVoice(false);
   };
   // Manual entry without camera: the typed name becomes a new item, or an empty line is added
@@ -454,7 +455,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   return (
     <div className="pt-4">
       <div className="mb-2 flex justify-end empty:hidden"><FxBadge ctx={ctx} /></div>
-      {voice ? <VoiceSale ctx={ctx} notify={notify} onInvoice={onInvoice} products={products} people={people} onUse={fillSpoken} onClose={() => setVoice(false)} /> : (
+      {voice ? <VoiceSale ctx={ctx} notify={notify} onInvoice={onInvoice} bill={{ started: lines.length > 0, credit, personId, newPerson, paid: pay }} products={products} people={people} onUse={fillSpoken} onClose={() => setVoice(false)} /> : (
         <input className="field !min-h-12" value={query} onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addOnEnter(); } }} enterKeyHint={sales ? "search" : "done"}
           placeholder={sales ? tr("ابحث عن صنف أو اكتب اسماً جديداً", "Search items or type a new name") : tr("اسم الصنف الذي اشتريته", "Name of the item you bought")} />
@@ -595,7 +596,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
               </div>
             )}
             <div className="border-t border-[var(--line)] p-2.5">
-              <button type="button" onClick={submit} disabled={busy || total <= 0n} aria-label={sales ? tr("بيع", "Sell") : tr("شراء", "Buy")}
+              <button type="button" onClick={submit} disabled={busy || voice || total <= 0n} aria-label={sales ? tr("بيع", "Sell") : tr("شراء", "Buy")}
                 className="flex w-full items-center gap-3 rounded-2xl bg-[var(--p-green,#18B879)] px-4 py-3 text-white shadow-md disabled:opacity-60">
                 <span className="text-[19px] font-extrabold">{busy ? tr("جارِ الحفظ…", "Saving…") : sales ? tr("بيع", "Sell") : tr("شراء", "Buy")}</span>
                 <FxMoney ctx={ctx} minor={total} className="ms-auto text-end text-lg font-bold" subClassName="!text-[12px] !text-white/85" />

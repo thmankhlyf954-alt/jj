@@ -20,6 +20,13 @@ export function saveDraft(org: string, currency: string, d: Draft, kv: KV | null
 export function dropDraft(org: string, currency: string, kv: KV | null = store()): void {
   try { kv?.removeItem(at(org, currency)); } catch { /* nothing kept */ }
 }
+/** The answer to a row sent by a sheet that is closed by now: only that row changes in what is kept. */
+export function settleRow(org: string, currency: string, row: DraftRow, kv: KV | null = store()): void {
+  const d = readDraft(org, currency, kv);
+  if (!d?.rows.some((r) => r.key === row.key)) return;
+  const rows = d.rows.flatMap((r) => (r.key !== row.key ? [r] : row.state === "saved" ? [] : [{ ...r, state: row.state }]));
+  if (rows.length) saveDraft(org, currency, { ...d, rows }, kv); else dropDraft(org, currency, kv);
+}
 /** Null when there is nothing, or when what is there is not complete and exact. */
 export function readDraft(org: string, currency: string, kv: KV | null = store()): Draft | null {
   try {

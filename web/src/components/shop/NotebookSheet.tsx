@@ -9,7 +9,7 @@ import { formatMinor } from "@/lib/money";
 import { plainName } from "@/lib/mistake-guard";
 import { MAX_ROWS, rowMinor, thousands } from "@/lib/notebook";
 import { openPage, turnPage } from "@/lib/page-photo";
-import { dropDraft, readDraft, saveDraft, type DraftRow } from "@/lib/notebook-draft";
+import { dropDraft, readDraft, saveDraft, settleRow, type DraftRow } from "@/lib/notebook-draft";
 import { addOpeningDebt, customersNow, type ShopContact, type ShopContext } from "@/lib/shop";
 import { useTr } from "@/components/premium/i18n";
 import { Sheet, type Notify } from "./ShopScreens";
@@ -43,15 +43,20 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
   const [typing, setTyping] = useState("");
   /** «× ألف» works once for each amount typed: a second tap would make it a thousand times too big. */
   const [timed, setTimed] = useState(false);
+  /** The row being changed: it stays in the list, and on the phone, until «أضف» replaces it. */
+  const [changing, setChanging] = useState<number | null>(null);
   const camera = useRef<HTMLInputElement>(null), gallery = useRef<HTMLInputElement>(null);
   const nameBox = useRef<HTMLInputElement>(null), amountBox = useRef<HTMLInputElement>(null);
   const live = useRef(true), nextId = useRef(rows.reduce((m, r) => Math.max(m, r.id), 0) + 1);
   /** Also after the sheet is closed: a save that is still on its way keeps the phone's copy right. */
   const setRows = (next: (rs: Row[]) => Row[]) => {
-    all.current = next(all.current);
+    const was = all.current;
+    all.current = next(was);
+    // Closed: the sheet may be open again with new rows, so only the answered row is touched.
+    if (!live.current) { for (const r of all.current) if (!was.includes(r)) settleRow(ctx.orgId, ctx.currency, r); return; }
     const left = all.current.filter((r) => r.state !== "saved");
     if (left.length) saveDraft(ctx.orgId, ctx.currency, { oldLira: oldLira === true, rows: left }); else dropDraft(ctx.orgId, ctx.currency);
-    if (live.current) setRowsNow(all.current);
+    setRowsNow(all.current);
   };
   const loadPeople = useCallback(async () => { try { const p = await customersNow(supabase, ctx); if (live.current) setPeople(p); } catch { /* asked again before saving */ } }, [ctx]);
   useEffect(() => { live.current = true; const t = setTimeout(() => void loadPeople(), 0); return () => { live.current = false; clearTimeout(t); }; }, [loadPeople]);
@@ -90,16 +95,17 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
     const n = name.replace(/\s+/g, " ").trim(), v = minorOf(amount);
     if (!n) { setTyping(tr("اكتب الاسم.", "Write the name.")); nameBox.current?.focus(); return; }
     if (known.has(plainName(n))) { setTyping(tr("هذا الاسم مسجّل عندك. عدّل حسابه من «الديون»، أو ميّز اسمه.", "This name is already saved. Change the account in Debts, or tell the names apart.")); nameBox.current?.focus(); return; }
-    if (rows.some((r) => plainName(r.name) === plainName(n))) { setTyping(tr("كتبت هذا الاسم قبل قليل. ميّز بينهما، أو عدّل السطر الأول.", "You typed this name already. Tell them apart, or change the first row.")); nameBox.current?.focus(); return; }
+    if (rows.some((r) => r.id !== changing && plainName(r.name) === plainName(n))) { setTyping(tr("كتبت هذا الاسم قبل قليل. ميّز بينهما، أو عدّل السطر الأول.", "You typed this name already. Tell them apart, or change the first row.")); nameBox.current?.focus(); return; }
     if (v === null) { setTyping(tr("اكتب المبلغ أرقاماً فقط، مثل 1500، دون نقطة للآلاف.", "Write the amount in digits only, like 1500, without a dot for thousands.")); amountBox.current?.focus(); return; }
-    if (rows.length >= MAX_ROWS) { setTyping(tr("احفظ هذه الأسطر أولاً ثم أكمل.", "Save these rows first, then go on.")); return; }
-    setRows((rs) => [...rs, { id: nextId.current++, name: n, amount: amount.trim(), minor: v, key: newKey(), state: "edit", error: "" }]);
-    setName(""); setAmount(""); setTimed(false); setTyping("");
+    if (rows.length >= MAX_ROWS && changing === null) { setTyping(tr("احفظ هذه الأسطر أولاً ثم أكمل.", "Save these rows first, then go on.")); return; }
+    const row: Row = { id: changing ?? nextId.current++, name: n, amount: amount.trim(), minor: v, key: newKey(), state: "edit", error: "" };
+    setRows((rs) => (rs.some((r) => r.id === row.id) ? rs.map((r) => (r.id === row.id ? row : r)) : [...rs, row]));
+    setChanging(null); setName(""); setAmount(""); setTimed(false); setTyping("");
     nameBox.current?.focus();
   }
   function reopen(r: Row) {
     if ((name.trim() || amount.trim()) && !window.confirm(tr("ما تكتبه الآن سيُمسح. تعدّل هذا السطر؟", "What you are typing will be cleared. Change this row?"))) return;
-    setRows((rs) => rs.filter((x) => x.id !== r.id)); setName(r.name); setAmount(r.amount); setTimed(true); setTyping("");
+    setChanging(r.id); setName(r.name); setAmount(r.amount); setTimed(true); setTyping("");
     amountBox.current?.focus();
   }
   const edit = (id: number, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
@@ -181,11 +187,11 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
           {error && <p className="text-[13.5px] font-semibold text-[var(--pome)]" role="alert">{error}</p>}
           <form className="tile space-y-2 p-2.5" onSubmit={add}>
             <input ref={nameBox} className="field" value={name} disabled={saving} enterKeyHint="next" autoComplete="off" placeholder={tr("اسم الزبون", "Customer name")} aria-label={tr("الاسم", "Name")}
-              onChange={(e) => { setName(e.target.value); setTyping(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); amountBox.current?.focus(); } }} />
+              onChange={(e) => { setName(e.target.value); setTyping(""); if (!e.target.value && !amount) setChanging(null); }} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); amountBox.current?.focus(); } }} />
             <div className="grid grid-cols-[1fr_auto_auto] gap-2">
-              <input ref={amountBox} className="field num min-w-0 text-center text-[17px] font-bold" dir="ltr" inputMode="decimal" enterKeyHint="done" autoComplete="off" disabled={saving} value={amount} placeholder={tr("المبلغ", "Amount")} aria-label={tr("المبلغ", "Amount")} onChange={(e) => { setAmount(e.target.value); setTimed(false); setTyping(""); }} />
+              <input ref={amountBox} className="field num min-w-0 text-center text-[17px] font-bold" dir="ltr" inputMode="decimal" enterKeyHint="done" autoComplete="off" disabled={saving} value={amount} placeholder={tr("المبلغ", "Amount")} aria-label={tr("المبلغ", "Amount")} onChange={(e) => { setAmount(e.target.value); setTimed(false); setTyping(""); if (!e.target.value && !name) setChanging(null); }} />
               <button type="button" className="btn btn-soft !px-3" disabled={!times || timed || saving} onClick={() => { if (times) { setAmount(times); setTimed(true); } amountBox.current?.focus(); }} aria-label={tr("ضرب المبلغ بألف", "Times a thousand")}>{tr("× ألف", "× 1000")}</button>
-              <button type="submit" className="btn btn-primary !px-3" disabled={saving}><Plus className="h-5 w-5" />{tr("أضف", "Add")}</button>
+              <button type="submit" className="btn btn-primary !px-3" disabled={saving}>{changing === null ? <Plus className="h-5 w-5" /> : <Check className="h-5 w-5" />}{changing === null ? tr("أضف", "Add") : tr("عدّل", "Change")}</button>
             </div>
             {typing ? <p className="text-[13.5px] font-semibold text-[var(--pome)]" role="alert">{typing}</p>
               : preview !== null ? <p className="text-[13.5px]" data-preview>{oldLira ? tr("من القديمة، يُحفظ بالليرة الجديدة:", "From the old lira, saved in new lira:") : lira ? tr("يُحفظ بالليرة الجديدة كما كتبته:", "Saved in new lira as typed:") : tr("يُحفظ:", "Saved as:")} <b>{money(preview)}</b></p>
@@ -194,14 +200,14 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
           {rows.length > 0 && (
             <ul className="space-y-1.5">
               {[...rows].reverse().map((r) => (
-                <li key={r.id} className={`tile px-2.5 py-1.5 ${r.state === "saved" ? "opacity-70" : ""} ${r.error ? "!border-[var(--pome)]" : ""}`} data-row data-state={r.state}>
+                <li key={r.id} className={`tile px-2.5 py-1.5 ${r.state === "saved" ? "opacity-70" : ""} ${r.error ? "!border-[var(--pome)]" : r.id === changing ? "!border-[var(--p-royal,#1D4ED8)]" : ""}`} data-row data-state={r.state}>
                   <div className="flex items-center gap-1">
                     <span className="min-w-0 flex-1 truncate font-semibold">{r.name}</span>
                     <b>{money(r.minor)}</b>
                     {r.state === "saved" ? <span className="flex items-center gap-1 ps-2 text-[13px] font-semibold text-[var(--p-green,#18B879)]"><Check className="h-4 w-4" />{tr("حُفظ", "Saved")}</span>
                       : r.state === "edit" && <>
                         <button type="button" className="p-2.5 text-[var(--muted)]" disabled={saving} onClick={() => reopen(r)} aria-label={tr(`عدّل ${r.name}`, `Change ${r.name}`)}><Pencil className="h-4 w-4" /></button>
-                        <button type="button" className="p-2.5 text-[var(--muted)]" disabled={saving} onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))} aria-label={tr(`احذف ${r.name}`, `Delete ${r.name}`)}><Trash2 className="h-4 w-4" /></button>
+                        <button type="button" className="p-2.5 text-[var(--muted)]" disabled={saving} onClick={() => { setRows((rs) => rs.filter((x) => x.id !== r.id)); if (changing === r.id) setChanging(null); }} aria-label={tr(`احذف ${r.name}`, `Delete ${r.name}`)}><Trash2 className="h-4 w-4" /></button>
                       </>}
                   </div>
                   {r.error && <p className="pb-1 text-[13px] font-semibold text-[var(--pome)]">{r.error}</p>}

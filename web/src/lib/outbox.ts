@@ -145,7 +145,7 @@ function setMakingRoom(kv: KV, key: string, value: string): void {
     const all = kv as KV & { length?: number; key?: (i: number) => string | null };
     const copies: string[] = [];
     if (typeof all.length === "number" && typeof all.key === "function") {
-      for (let i = 0; i < all.length; i++) { const k = all.key(i); if (k?.startsWith("sama-cache:")) copies.push(k); }
+      for (let i = 0; i < all.length; i++) { const k = all.key(i); if (k?.startsWith("sama-cache:") && !k.startsWith("sama-cache:notebook:")) copies.push(k); } // typed rows are no copy: the server does not have them
     }
     const org = key.slice(PREFIX.length).split(":")[0];
     const rank = (k: string) => (!k.includes(org) ? 0 : k.startsWith("sama-cache:products:") ? 2 : 1);

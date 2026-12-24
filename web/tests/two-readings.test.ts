@@ -4,7 +4,8 @@ import { alike, pairUp, readAmount, readQuantity } from "../src/lib/two-readings
 import { rowMinor, thousands } from "../src/lib/notebook.ts";
 import { isPlain, mergeSpoken, nearItems } from "../src/lib/spoken-sale.ts";
 import { numbersSaid } from "../src/lib/spoken-numbers.ts";
-import { dropDraft, readDraft, saveDraft } from "../src/lib/notebook-draft.ts";
+import { dropDraft, readDraft, saveDraft, settleRow } from "../src/lib/notebook-draft.ts";
+import { writeOutbox } from "../src/lib/outbox.ts";
 import { isShareCancel } from "../src/lib/share.ts";
 import { encodeWav, hasSound, toBase64 } from "../src/lib/recorder.ts";
 
@@ -278,4 +279,20 @@ test("another word for an item never picks a different thing, and a set-aside li
     assert.deepEqual([s.isSale, s.credit, s.paid, s.customerId, s.lines[0].qty], [true, null, "", null, ""]);
     assert.deepEqual(s.lines[0].qtyHints, ["2"]); assert.deepEqual(s.paidHints, ["500"]); assert.deepEqual(s.customerHints, ["أبو محمد"]);
   }
+});
+
+test("a late answer changes only its own row; typed debts are not cleared to make room", () => {
+  const m = new Map<string, string>(); let room = 1e9;
+  const kv = { getItem: (k: string) => m.get(k) ?? null, removeItem: (k: string) => { m.delete(k); }, get length() { return m.size; }, key: (i: number) => [...m.keys()][i] ?? null,
+    setItem: (k: string, v: string) => { let n = v.length; for (const [x, y] of m) if (x !== k) n += y.length; if (n > room) throw new Error("full"); m.set(k, v); } };
+  const row = (id: number, state: "edit" | "sent") => ({ id, name: `ز${id}`, amount: "5", minor: 500n, key: `notebook-${String(id).padStart(32, "0")}`, state });
+  saveDraft("o", "SYP", { oldLira: false, rows: [row(1, "sent"), row(2, "edit")] }, kv);
+  settleRow("o", "SYP", { ...row(1, "sent"), state: "saved" }, kv);
+  assert.deepEqual(readDraft("o", "SYP", kv)?.rows.map((r) => r.id), [2]);
+  settleRow("o", "SYP", { ...row(7, "sent"), state: "saved" }, kv);
+  assert.deepEqual(readDraft("o", "SYP", kv)?.rows.map((r) => r.id), [2]);
+  kv.setItem("sama-cache:products:o:SYP", "x".repeat(500));
+  room = 700;
+  try { writeOutbox("sama-outbox:o:u", [{ note: "y".repeat(400) }] as never, kv as never); } catch { /* may not fit */ }
+  assert.deepEqual(readDraft("o", "SYP", kv)?.rows.map((r) => r.id), [2]); assert.equal(m.has("sama-cache:products:o:SYP"), false);
 });
