@@ -2,25 +2,19 @@
 // «انقل دفترك القديم»: the photographed page stays on top of the screen and the shopkeeper types each
 // name and amount under it. The picture never leaves the phone and nothing reads it: a trial on real
 // handwriting (24 Dec 2026) read «٥٦٠ ألف» as 56 thousand, so the only eyes on the numbers are his.
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Camera, Check, Image as ImageIcon, Pencil, Plus, RotateCw, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor } from "@/lib/money";
 import { plainName } from "@/lib/mistake-guard";
 import { MAX_ROWS, rowMinor, thousands } from "@/lib/notebook";
 import { openPage, turnPage } from "@/lib/page-photo";
-import { isOffline } from "@/lib/offline-read";
+import { dropDraft, readDraft, saveDraft, type DraftRow } from "@/lib/notebook-draft";
 import { addOpeningDebt, customersNow, type ShopContact, type ShopContext } from "@/lib/shop";
 import { useTr } from "@/components/premium/i18n";
 import { Sheet, type Notify } from "./ShopScreens";
 
-type Row = {
-  id: number; name: string; amount: string; minor: bigint;
-  /** One key for the life of the row: sending it again can never add the customer twice. */
-  key: string;
-  /** sent: the reply was lost, so the row is locked and may only be sent again as it is. */
-  state: "edit" | "sent" | "saved"; error: string;
-};
+type Row = DraftRow & { error: string };
 const newKey = () => {
   const b = crypto.getRandomValues(new Uint8Array(16));
   return `notebook-${Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("")}`;
@@ -31,15 +25,18 @@ const ZOOMS = [100, 160, 240, 340];
 export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; notify: Notify; onClose: () => void; onDone: () => void }) {
   const tr = useTr();
   const lira = ctx.currency === "SYP";
-  const [oldLira, setOldLira] = useState<boolean | null>(lira ? null : false);
+  // What was typed stays on the phone until it is saved, so ✕ closes at once and loses nothing.
+  const [draft] = useState(() => readDraft(ctx.orgId, ctx.currency));
+  const [oldLira, setOldLira] = useState<boolean | null>(lira ? draft?.oldLira ?? null : false);
   const [photo, setPhoto] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!draft);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [people, setPeople] = useState<ShopContact[]>([]);
-  const [rows, setRows] = useState<Row[]>([]);
+  const [rows, setRowsNow] = useState<Row[]>(() => (draft?.rows ?? []).map((r) => ({ ...r, error: "" })));
+  const all = useRef(rows);
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
   const [pageTotal, setPageTotal] = useState("");
@@ -48,8 +45,16 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
   const [timed, setTimed] = useState(false);
   const camera = useRef<HTMLInputElement>(null), gallery = useRef<HTMLInputElement>(null);
   const nameBox = useRef<HTMLInputElement>(null), amountBox = useRef<HTMLInputElement>(null);
-  const live = useRef(true), nextId = useRef(1);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const live = useRef(true), nextId = useRef(rows.reduce((m, r) => Math.max(m, r.id), 0) + 1);
+  /** Also after the sheet is closed: a save that is still on its way keeps the phone's copy right. */
+  const setRows = (next: (rs: Row[]) => Row[]) => {
+    all.current = next(all.current);
+    const left = all.current.filter((r) => r.state !== "saved");
+    if (left.length) saveDraft(ctx.orgId, ctx.currency, { oldLira: oldLira === true, rows: left }); else dropDraft(ctx.orgId, ctx.currency);
+    if (live.current) setRowsNow(all.current);
+  };
+  const loadPeople = useCallback(async () => { try { const p = await customersNow(supabase, ctx); if (live.current) setPeople(p); } catch { /* asked again before saving */ } }, [ctx]);
+  useEffect(() => { live.current = true; const t = setTimeout(() => void loadPeople(), 0); return () => { live.current = false; clearTimeout(t); }; }, [loadPeople]);
 
   const money = (v: bigint) => <span className="num" dir="ltr">{formatMinor(v, ctx.decimals)}</span>;
   const minorOf = (t: string) => rowMinor(t, oldLira === true, ctx.decimals);
@@ -61,31 +66,17 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
   const written = pageTotal.trim() ? minorOf(pageTotal) : null;
   const differs = written !== null && written !== sum;
 
-  /** false: the sheet stays open, so the phone's Back button keeps working on it. */
-  const close = (): boolean => {
-    if (saving) return false;
-    if (rows.some((r) => r.state === "sent") ? !window.confirm(tr("سطر أُرسل ولم يصل رده: قد يكون حُفظ. اضغط «حفظ» مرة أخرى لتتأكد. تغلق رغم ذلك؟", "A row was sent but not answered: it may have been saved. Press Save again to be sure. Close anyway?"))
-      : (left.length > 0 || !!name.trim() || !!amount.trim()) && !window.confirm(tr("أسطر لم تُحفظ بعد ستضيع. تغلق؟", "Rows that are not saved yet will be lost. Close?"))) return false;
-    onClose();
-    return true;
-  };
-
-  /** Opens the typing screen; the saved names are needed first, so that no debt is added twice. */
+  /** Typing needs no connection: the picture opens at once, the saved names are checked before saving. */
   async function begin(file?: File) {
     if (busy) return;
     setError("");
-    if (isOffline()) { setError(tr("نقل الديون يحتاج الإنترنت للحفظ.", "Moving debts needs the internet to save them.")); return; }
+    if (!file) { setOpen(true); return; }
     setBusy(true);
     try {
-      let shot: string | null = null;
-      if (file) { try { shot = await openPage(file); } catch { throw new Error("open"); } }
-      const names = open ? people : await customersNow(supabase, ctx);
-      if (!live.current) return;
-      if (shot) { setPhoto(shot); setZoom(1); }
-      setPeople(names); setOpen(true);
-    } catch (e) {
-      if (live.current) setError(e instanceof Error && e.message === "open" ? tr("تعذر فتح الصورة. جرّب صورة أخرى.", "The picture could not be opened. Try another.") : tr("تعذر الوصول إلى أسماء زبائنك. أعد المحاولة.", "Your customers could not be reached. Try again."));
-    } finally { if (live.current) setBusy(false); }
+      const shot = await openPage(file);
+      if (live.current) { setPhoto(shot); setZoom(1); setOpen(true); }
+    } catch { if (live.current) setError(tr("تعذر فتح الصورة", "The picture could not be opened")); }
+    finally { if (live.current) setBusy(false); }
   }
   async function turn() {
     if (!photo || busy) return;
@@ -116,7 +107,6 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
   async function save() {
     if (saving || !left.length) return;
     if (name.trim() || amount.trim()) { setTyping(tr("هذا السطر لم يُضف بعد. اضغط «أضف» أو امسحه.", "This row is not added yet. Press Add, or clear it.")); nameBox.current?.focus(); return; }
-    if (isOffline()) { notify("err", tr("الحفظ هنا يحتاج الإنترنت.", "Saving here needs the internet.")); return; }
     if (pageTotal.trim() && written === null) { notify("err", tr("مجموع الصفحة غير مفهوم. اكتبه أرقاماً فقط أو امسحه.", "The page total is not a number. Write digits only, or clear it.")); return; }
     if (differs && !window.confirm(tr("المجموع لا يطابق مجموع الصفحة. تحفظ رغم ذلك؟", "The total does not match the page. Save anyway?"))) return;
     setSaving(true);
@@ -126,30 +116,32 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
       // Without that answer nothing is saved: an old list could let the same debt in twice.
       let now: ShopContact[];
       try { now = await customersNow(supabase, ctx); }
-      catch { notify("err", tr("تعذر التأكد من الأسماء المسجّلة، فلم يُحفظ شيء. أعد المحاولة.", "The saved names could not be checked, so nothing was saved. Try again.")); return; }
+      catch { notify("err", tr("الشبكة ضعيفة، لم يُحفظ شيء. أعد «حفظ».", "The line is weak; nothing was saved. Press Save again.")); return; }
       const names = new Set(now.map((p) => plainName(p.name)));
       if (live.current) setPeople(now);
       for (const r of left) {
         if (r.state === "edit" && names.has(plainName(r.name))) { failed++; edit(r.id, { error: tr("سُجّل هذا الاسم قبل لحظات من جهاز آخر. لم يُضف مرة ثانية.", "This name was just saved from another phone. It was not added twice.") }); continue; }
+        // Written down as sent before it leaves: if the app closes now, it can only be sent again as it is.
+        edit(r.id, { state: "sent", error: "" });
         try {
           const got = await addOpeningDebt(supabase, ctx, { key: r.key, name: r.name, amountMinor: r.minor });
           if (got === "saved") { done++; names.add(plainName(r.name)); edit(r.id, { state: "saved", error: "" }); }
-          else { failed++; edit(r.id, { state: "sent", error: tr("انقطع الاتصال قبل وصول الرد. اضغط «حفظ» مرة أخرى: لن يتكرر.", "The connection dropped before the answer. Press Save again: it will not be doubled.") }); break; }
-        } catch (e) { failed++; edit(r.id, { error: e instanceof Error ? e.message : String(e) }); }
+          else { failed++; edit(r.id, { error: tr("الشبكة ضعيفة. أعد «حفظ»، ولن يتكرر.", "The line is weak. Press Save again; it will not be doubled.") }); break; }
+        } catch (e) { failed++; edit(r.id, { state: r.state, error: e instanceof Error ? e.message : String(e) }); }
+        if (!live.current) break;
       }
-    } finally { setSaving(false); }
+    } finally { if (live.current) setSaving(false); }
     if (done) { notify("ok", tr(`حُفظت ديون ${done} من الزبائن`, `Saved the debts of ${done} customers`)); onDone(); }
     if (failed && !done) notify("err", tr("لم يُحفظ شيء. راجع الأسطر المؤشّر عليها.", "Nothing was saved. Check the marked rows."));
   }
 
   const preview = minorOf(amount), times = thousands(amount);
   return (
-    <Sheet title={tr("انقل دفترك القديم", "Move your old debt book")} onClose={close}>
+    <Sheet title={tr("انقل دفترك القديم", "Move your old debt book")} onClose={onClose}>
       <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void begin(f); }} />
       <input ref={gallery} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void begin(f); }} />
       {!open ? (
         <div className="space-y-3">
-          <p className="text-[15px] leading-7">{tr("صوّر صفحة من دفترك، فتبقى الصورة أمامك وأنت تكتب الأسماء والمبالغ تحتها. يجمع التطبيق المبالغ ويمنع تكرار الأسماء.", "Photograph a page of your book: it stays in front of you while you type the names and amounts under it. The app adds them up and stops repeated names.")}</p>
           {lira && (
             <div>
               <p className="mb-1 font-semibold">{tr("المبالغ في دفترك بأي ليرة؟", "Which lira is your book in?")}</p>
@@ -165,7 +157,6 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
             <button type="button" className="btn btn-soft !min-h-14" disabled={oldLira === null || busy} onClick={() => gallery.current?.click()}><ImageIcon className="h-5 w-5" />{tr("من الصور", "From photos")}</button>
           </div>
           <button type="button" className="btn btn-soft w-full" disabled={oldLira === null || busy} onClick={() => void begin()}>{tr("اكتب دون صورة", "Type without a photo")}</button>
-          <p className="text-[13px] leading-6 text-[var(--muted)]">{tr("الصورة تبقى في هاتفك: لا تُرسل إلى أي مكان ولا تُحفظ.", "The picture stays on your phone: it is not sent anywhere or saved.")}</p>
         </div>
       ) : (
         <div className="space-y-3">
@@ -183,6 +174,11 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
               </div>
             </div>
           )}
+          {!photo && <div className="flex gap-2">
+            <button type="button" className="btn btn-soft flex-1" disabled={busy} onClick={() => camera.current?.click()} aria-label={tr("صوّر الصفحة", "Take a photo")}><Camera className="h-5 w-5" /></button>
+            <button type="button" className="btn btn-soft flex-1" disabled={busy} onClick={() => gallery.current?.click()} aria-label={tr("من الصور", "From photos")}><ImageIcon className="h-5 w-5" /></button>
+          </div>}
+          {error && <p className="text-[13.5px] font-semibold text-[var(--pome)]" role="alert">{error}</p>}
           <form className="tile space-y-2 p-2.5" onSubmit={add}>
             <input ref={nameBox} className="field" value={name} disabled={saving} enterKeyHint="next" autoComplete="off" placeholder={tr("اسم الزبون", "Customer name")} aria-label={tr("الاسم", "Name")}
               onChange={(e) => { setName(e.target.value); setTyping(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); amountBox.current?.focus(); } }} />
@@ -225,8 +221,8 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
           <div className="sticky -bottom-4 -mx-4 -mb-4 border-t border-[var(--line)] bg-[var(--page)] px-4 pb-4 pt-3">
             {saved > 0 && !left.length ? (
               <div className="grid grid-cols-2 gap-2">
-                <button type="button" className="btn btn-primary !min-h-12" onClick={() => { setRows([]); setPhoto(null); setPageTotal(""); setOpen(false); if (lira) setOldLira(null); }}>{tr("صفحة أخرى", "Another page")}</button>
-                <button type="button" className="btn btn-soft !min-h-12" onClick={close}>{tr("انتهيت", "Done")}</button>
+                <button type="button" className="btn btn-primary !min-h-12" onClick={() => { setRows(() => []); setPhoto(null); setPageTotal(""); setOpen(false); if (lira) setOldLira(null); }}>{tr("صفحة أخرى", "Another page")}</button>
+                <button type="button" className="btn btn-soft !min-h-12" onClick={onClose}>{tr("انتهيت", "Done")}</button>
               </div>
             ) : (
               <button type="button" className="btn btn-primary flex w-full items-center justify-center gap-2 !min-h-12 text-base" disabled={!left.length || saving} onClick={() => void save()}>

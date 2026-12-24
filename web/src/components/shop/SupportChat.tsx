@@ -148,8 +148,8 @@ export function SupportChat({ ctx }: { ctx: ShopContext }) {
         <section className="mb-3 rounded-2xl border border-[var(--p-line)] bg-[var(--p-surface)] p-4 text-[13.5px] leading-6">
           <p className="font-bold">{tr("المساعد يحتاج موافقة صاحب المحل", "The assistant needs the owner's permission")}</p>
           <p className="mt-1 text-[var(--p-muted)]">{tr(
-            "ليجيب عن أرقام محلك، يرسل المساعد إلى خدمة Google Gemini: أسماء الأصناف وأسعارها وتكلفتها، وديون الزبائن والموردين، وآخر الفواتير، وأرصدة الحسابات. وعند تصوير فاتورة تُرسل صورتها. أما «احكِ وهو يكتب» فيُرسل صوتك وحده إلى خدمة Cloudflare. لا تُرسل أرقام الهواتف ولا كلمات المرور، ولا يحفظ التطبيق نص الأسئلة. لا يسجّل المساعد أي عملية بنفسه.",
-            "To answer about your figures, the assistant sends Google Gemini your item names, prices and costs, customer and supplier balances, recent invoices and account balances; a photographed invoice is sent too. “Say it, it writes” sends only your voice, to Cloudflare. Phone numbers and passwords are not sent, the app keeps no question text, and the assistant never records an operation itself.")}</p>
+            "ليجيب عن أرقام محلك، يرسل المساعد إلى خدمة Google Gemini: أسماء الأصناف وأسعارها وتكلفتها، وديون الزبائن والموردين، وآخر الفواتير، وأرصدة الحسابات. وعند تصوير فاتورة تُرسل صورتها. أما البيع بالصوت فيُرسل صوتك وحده إلى خدمة Cloudflare. لا تُرسل أرقام الهواتف ولا كلمات المرور، ولا يحفظ التطبيق نص الأسئلة. لا يسجّل المساعد أي عملية بنفسه.",
+            "To answer about your figures, the assistant sends Google Gemini your item names, prices and costs, customer and supplier balances, recent invoices and account balances; a photographed invoice is sent too. A sale by voice sends only your voice, to Cloudflare. Phone numbers and passwords are not sent, the app keeps no question text, and the assistant never records an operation itself.")}</p>
           {owner ? (
             <button type="button" className="btn btn-pome mt-3 w-full" disabled={consentBusy} onClick={() => void changeConsent(true)}>{consentBusy ? "…" : tr("أوافق، فعّل المساعد", "I agree, turn it on")}</button>
           ) : (

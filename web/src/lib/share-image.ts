@@ -1,6 +1,7 @@
 // Sends a rendered screen part (the statement «paper») as a PNG picture: the Android share sheet
 // in the app (WhatsApp shows it as a photo), the browser's share with files, or a download.
 import { isNative } from "./native-share.ts";
+import { isShareCancel } from "./share.ts";
 
 /** Elements marked stmt-noprint (buttons, notes) are left out of the picture. */
 const keep = (n: HTMLElement) => !(n.classList && n.classList.contains("stmt-noprint"));
@@ -18,14 +19,14 @@ export async function shareNodeAsImage(node: HTMLElement, fileName: string, titl
   if (isNative()) {
     const [{ Filesystem, Directory }, { Share }] = await Promise.all([import("@capacitor/filesystem"), import("@capacitor/share")]);
     const saved = await Filesystem.writeFile({ path: safe, data: dataUrl.split(",")[1], directory: Directory.Cache });
-    await Share.share({ title, files: [saved.uri], dialogTitle: title });
+    try { await Share.share({ title, files: [saved.uri], dialogTitle: title }); } catch (e) { if (!isShareCancel(e)) throw e; }
     return;
   }
   const blob = await (await fetch(dataUrl)).blob();
   const file = new File([blob], safe, { type: "image/png" });
   const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean; share?: (d: { files: File[]; title?: string }) => Promise<void> };
   if (nav.canShare?.({ files: [file] }) && nav.share) {
-    try { await nav.share({ files: [file], title }); return; } catch (e) { if (e instanceof Error && e.name === "AbortError") return; }
+    try { await nav.share({ files: [file], title }); return; } catch (e) { if (isShareCancel(e)) return; }
   }
   // A blob link inside the page keeps the file name (a bare data: link saves as "download").
   const url = URL.createObjectURL(blob);

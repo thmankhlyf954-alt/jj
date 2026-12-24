@@ -1,4 +1,5 @@
-// Records a short sentence and hands it over as 16 kHz mono WAV, the same on every phone.
+// Records a short sentence, small enough for a weak mobile line: ten seconds are about 20 KB as Opus
+// (as WAV they were 430 KB and never arrived, 24 Dec 2026). WAV is kept for phones without Opus.
 export const MAX_SECONDS = 30;
 const RATE = 16_000;
 
@@ -27,35 +28,49 @@ export function hasSound(samples: Float32Array): boolean {
   return loud > RATE / 20;
 }
 
-export type Recording = { stop: () => Promise<Float32Array>; cancel: () => void };
+export type Sound = { samples: Float32Array; bytes: Uint8Array; type: string };
+export type Recording = {
+  stop: () => Promise<Sound>; cancel: () => void;
+  /** How loud it is right now, 0 to 1. */
+  level: () => number;
+};
+const SMALL = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus"];
 
 /** Throws the browser's own error when the microphone is refused or missing. */
 export async function startRecording(): Promise<Recording> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-  const release = () => stream.getTracks().forEach((t) => t.stop());
+  const small = SMALL.find((t) => MediaRecorder.isTypeSupported?.(t));
+  let meter: AudioContext | null = null, ear: AnalyserNode | null = null;
+  const release = () => { stream.getTracks().forEach((t) => t.stop()); void meter?.close().catch(() => {}); meter = null; ear = null; };
   let rec: MediaRecorder;
   const chunks: Blob[] = [];
   try {
-    rec = new MediaRecorder(stream);
+    rec = new MediaRecorder(stream, small ? { mimeType: small, audioBitsPerSecond: 16_000 } : undefined);
     rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     rec.start();
   } catch (e) { release(); throw e; }
+  // The moving bars are a courtesy: without them the recording is just as good.
+  try { meter = new AudioContext(); ear = meter.createAnalyser(); ear.fftSize = 512; meter.createMediaStreamSource(stream).connect(ear); } catch { ear = null; }
+  const wave = new Float32Array(512);
   return {
+    level: () => { if (!ear) return 0; ear.getFloatTimeDomainData(wave); let m = 0; for (const v of wave) m = Math.max(m, Math.abs(v)); return Math.min(1, m * 1.6); },
     cancel: () => { try { if (rec.state !== "inactive") rec.stop(); } catch { /* already stopped */ } release(); },
     stop: async () => {
       await new Promise<void>((done) => { if (rec.state === "inactive") { done(); return; } rec.onstop = () => done(); rec.stop(); });
       release();
       const blob = new Blob(chunks, { type: rec.mimeType });
-      if (!blob.size) return new Float32Array(0);
-      const ctx = new AudioContext();
+      const none: Sound = { samples: new Float32Array(0), bytes: new Uint8Array(0), type: "audio/wav" };
+      if (!blob.size) return none;
+      const raw = await blob.arrayBuffer(), ctx = new AudioContext();
       try {
-        const heard = await ctx.decodeAudioData(await blob.arrayBuffer());
+        const heard = await ctx.decodeAudioData(raw.slice(0));
         const length = Math.min(Math.ceil(heard.duration * RATE), (MAX_SECONDS + 2) * RATE);
-        if (!length) return new Float32Array(0);
+        if (!length) return none;
         const off = new OfflineAudioContext(1, length, RATE);
         const src = off.createBufferSource();
         src.buffer = heard; src.connect(off.destination); src.start();
-        return (await off.startRendering()).getChannelData(0);
+        const samples = (await off.startRendering()).getChannelData(0);
+        return small ? { samples, bytes: new Uint8Array(raw), type: small.split(";")[0] } : { samples, bytes: encodeWav(samples), type: "audio/wav" };
       } finally { void ctx.close(); }
     },
   };

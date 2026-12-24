@@ -1,6 +1,6 @@
 // Sharing and opening links from the shop screens, both in the Android app and in a browser.
 import { Capacitor } from "@capacitor/core";
-import { whatsappLink } from "./share.ts";
+import { isShareCancel, whatsappLink } from "./share.ts";
 
 export function isNative(): boolean {
   return Capacitor.isNativePlatform();
@@ -16,13 +16,13 @@ export function openExternal(url: string): void {
 export async function shareText(title: string, text: string): Promise<void> {
   if (isNative()) {
     const { Share } = await import("@capacitor/share");
-    await Share.share({ title, text, dialogTitle: title });
+    try { await Share.share({ title, text, dialogTitle: title }); } catch (e) { if (!isShareCancel(e)) throw e; }
     return;
   }
   const nav = navigator as Navigator & { share?: (d: { title?: string; text?: string }) => Promise<void> };
   if (nav.share) {
     try { await nav.share({ title, text }); return; } catch (e) {
-      if (e instanceof Error && e.name === "AbortError") return;
+      if (isShareCancel(e)) return;
     }
   }
   openExternal(whatsappLink(null, text));

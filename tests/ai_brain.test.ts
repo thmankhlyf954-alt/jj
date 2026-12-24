@@ -56,6 +56,7 @@ test("a debt-book page and a spoken sale: checked before any quota, counted as a
   assert.deepEqual(parseRequest({ org_id: ORG, mode: "speak" }), { orgId: ORG, mode: "speak" });
   assert.equal(quotaMode("speak"), "command"); assert.equal(quotaMode("cfo"), "cfo");
   assert.deepEqual(modeInput("speak", { audio_base64: "AAAA" }), { ok: true, audio: { data: "AAAA", mimeType: "audio/wav" } });
+  assert.deepEqual(modeInput("speak", { audio_base64: "AAAA", mime_type: "audio/webm;codecs=opus" }), { ok: true, audio: { data: "AAAA", mimeType: "audio/webm" } });
   assert.equal(modeInput("speak", { audio_base64: "" }).ok, false);
   assert.equal(modeInput("speak", { audio_base64: "a<b" }).ok, false);
   assert.equal(modeInput("speak", { audio_base64: "A".repeat(MAX_AUDIO_B64 + 1) }).ok, false);
