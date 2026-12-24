@@ -265,3 +265,17 @@ test("an item is found under the name people say; a near spelling is offered, ne
   // The very name wins over another word for it.
   assert.equal(go("بعت 2 موبايل نقدا", "موبايل", [{ id: "a", name: "موبايل" }, { id: "b", name: "هاتف" }]).line.productId, "a");
 });
+
+test("another word for an item never picks a different thing, and a set-aside listening decides nothing", () => {
+  const go = (w: string, ...names: string[]) => { const r = said({ heard: `بعت 2 ${w} نقدا`, customer: "", payment: "cash", items: [one(w, "2")] }); return mergeSpoken([r, r], names.map((name) => ({ id: name, name })), []).lines[0]; };
+  for (const [w, name] of [["تلفون", "جوال طحين"], ["هاتف", "جوال رز"], ["هاتف", "جوال"], ["موبايل", "زيت موبيل"], ["تلفون", "كفر موبايل"], ["تلفون", "موبايل كفر"], ["رز", "حليب ارز"]]) assert.equal(go(w, name).productId, null, `${w} / ${name}`);
+  assert.ok(go("تلفون", "كفر موبايل").options.includes("كفر موبايل"));
+  assert.equal(go("رز", "ارز", "رز بسمتي").productId, null);
+  assert.equal(go("كيلو رز", "ارز").productId, "ارز");
+  const ok = said({ heard: "أبو محمد أخد 2 سكر دين ودفع 500", paid: "500", items: [one("سكر", "2")] });
+  for (const pair of [[ok, { ...ok, intent: "other" }], [{ ...ok, heard: "بِعتُ سَبعة 7 سُكَّر" }, ok]]) {
+    const s = mergeSpoken(pair, items, folk);
+    assert.deepEqual([s.isSale, s.credit, s.paid, s.customerId, s.lines[0].qty], [true, null, "", null, ""]);
+    assert.deepEqual(s.lines[0].qtyHints, ["2"]); assert.deepEqual(s.paidHints, ["500"]); assert.deepEqual(s.customerHints, ["أبو محمد"]);
+  }
+});
