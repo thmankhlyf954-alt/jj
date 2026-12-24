@@ -31,6 +31,14 @@ test("purchases: the carton and the piece mixed up, and a cost above the selling
   assert.deepEqual(buy(480000n, 24), []);
   let [w] = buy(480000n); assert.equal(w.rule, "cost-high"); assert.equal(w.carton, 24);
   [w] = buy(20000n, 24); assert.equal(w.rule, "cost-low"); assert.equal(w.carton, 24); assert.equal(w.usual, 480000n);
+  // One zero too many is a zero, not a carton; near the carton price is the carton.
+  [w] = buy(200000n); assert.equal(w.zeros, 1); assert.equal(w.carton, null);
+  [w] = buy(450000n); assert.equal(w.carton, 24);
+  // A small carton is under five times: caught when it is exactly the other unit's price.
+  const four = { ...soap, price_minor: "90000", pack_size: 4 };
+  [w] = checkTrade("purchase", L(20000n, 1000n, 4), [four]); assert.equal(w.rule, "cost-low"); assert.equal(w.carton, 4);
+  [w] = checkTrade("purchase", L(80000n), [four]); assert.equal(w.rule, "cost-high"); assert.equal(w.carton, 4);
+  assert.deepEqual(checkTrade("purchase", L(60000n), [four]), []);
   assert.deepEqual(buy(25000n), []);
   [w] = buy(25001n); assert.equal(w.rule, "cost-above-price"); assert.equal(w.usual, 25000n);
   assert.deepEqual(rules(buy(600001n, 24)), ["cost-above-price"]);
@@ -39,6 +47,9 @@ test("purchases: the carton and the piece mixed up, and a cost above the selling
 test("a price or barcode typed as the quantity is caught; a normal quantity is not", () => {
   assert.deepEqual(sell(25000n, 999_999n), []);
   assert.deepEqual(rules(sell(25000n, 6281001000n)), ["quantity"]);
+  // Agreeing to a thousand pieces once is not agreeing to a barcode later.
+  assert.notEqual(sell(25000n, 1_000_000n)[0].key, sell(25000n, 6281001000n)[0].key);
+  assert.equal(sell(25000n, 1_000_000n)[0].key, sell(25000n, 2_000_000n)[0].key);
 });
 
 test("nothing to compare with, or data it cannot read: silence, never an error", () => {

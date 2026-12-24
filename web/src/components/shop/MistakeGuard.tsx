@@ -40,17 +40,29 @@ function GuardDialog({ list, decimals, onBack, onRight }: { list: GuardWarning[]
   const tr = useTr();
   const [ready, setReady] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
+  const right = useRef<HTMLButtonElement>(null);
   useBackLayer(true, onBack);
-  useEffect(() => { const t = setTimeout(() => setReady(true), SETTLE_MS); back.current?.focus(); return () => clearTimeout(t); }, []);
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    const t = setTimeout(() => setReady(true), SETTLE_MS);
+    back.current?.focus();
+    return () => { clearTimeout(t); before?.focus?.({ preventScroll: true }); };
+  }, []);
   useEffect(() => {
     // Escape answers this question only; the sheet under it stays open with what was typed.
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopImmediatePropagation(); onBack(); } };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.stopImmediatePropagation(); onBack(); return; }
+      if (e.key !== "Tab") return;
+      // Tab moves between the two answers, never to the numbers behind them.
+      e.preventDefault();
+      (document.activeElement === back.current && right.current && !right.current.disabled ? right : back).current?.focus();
+    };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onBack]);
   const title = tr("لحظة، تأكد من الرقم", "Wait, check the number");
   return (
-    <div className="sama premium !min-h-0" dir="rtl">
+    <div className="sama premium !min-h-0" dir={tr("rtl", "ltr")}>
       <div className="fixed inset-0 z-[70] flex flex-col justify-end" role="alertdialog" aria-modal="true" aria-label={title}>
         <div className="sheet-backdrop absolute inset-0" aria-hidden />
         <div className="sheet relative mx-auto flex max-h-[85dvh] w-full max-w-xl flex-col px-4 pb-[max(env(safe-area-inset-bottom),16px)] pt-4">
@@ -59,8 +71,8 @@ function GuardDialog({ list, decimals, onBack, onRight }: { list: GuardWarning[]
             {list.map((w) => <Finding key={w.key} w={w} decimals={decimals} tr={tr} />)}
           </ul>
           <div className="mt-4 space-y-2">
-            <button ref={back} type="button" onClick={onBack} className="btn btn-primary w-full !min-h-12 text-base">{tr("أرجع وأصحّح", "Go back and fix")}</button>
-            <button type="button" onClick={onRight} disabled={!ready} className="btn btn-soft w-full !min-h-12">{tr("الرقم صحيح، احفظ", "It is right, save")}</button>
+            <button ref={back} type="button" aria-disabled={!ready} onClick={() => { if (ready) onBack(); }} className="btn btn-primary w-full !min-h-12 text-base">{tr("أرجع وأصحّح", "Go back and fix")}</button>
+            <button ref={right} type="button" onClick={onRight} disabled={!ready} className="btn btn-soft w-full !min-h-12">{tr("الرقم صحيح، احفظ", "It is right, save")}</button>
           </div>
         </div>
       </div>

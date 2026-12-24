@@ -330,11 +330,19 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     total = cartTotal(cart);
   } catch (e) { parseError = errText(e, tr); }
   const count = lines.length;
+  const invoiceNow = opSig(cart, total, pay, credit, ownMoney, personId, newPerson, newPhone);
+  const invoiceRef = useRef(invoiceNow);
+  useEffect(() => { invoiceRef.current = invoiceNow; });
 
   // «بيع» / «شراء»: a number that looks like a slip is asked about first; then the same save goes on.
   function submit() {
     if (parseError || inFlight.current) { void finish(); return; }
-    guard.ask([...checkTrade(kind, cart, products), ...(credit && !personId ? checkNewName(newPerson, people) : [])], () => void finish());
+    const shown = invoiceNow;
+    guard.ask([...checkTrade(kind, cart, products), ...(credit && !personId ? checkNewName(newPerson, people) : [])], () => {
+      // A fresh price list may have arrived while the question was open: never save other figures than those shown now.
+      if (invoiceRef.current !== shown) { notify("err", tr("تغيّر سعر في الفاتورة. راجع المجموع ثم اضغط مرة أخرى.", "A price on the invoice changed. Check the total, then press again.")); return; }
+      void finish();
+    });
   }
   async function finish() {
     if (parseError) return notify("err", parseError);

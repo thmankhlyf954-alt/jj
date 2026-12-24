@@ -45,7 +45,7 @@ function far(typed: bigint, usual: bigint): "high" | "low" | null {
 }
 
 const warn = (rule: GuardRule, id: string, name: string, typed: bigint, usual: bigint, carton: number | null = null): GuardWarning =>
-  ({ rule, key: rule === "quantity" ? `${rule}|${id}` : `${rule}|${id}|${typed}|${usual}`, name, typed, usual, zeros: rule === "quantity" ? 0 : zerosApart(typed, usual), carton });
+  ({ rule, key: rule === "quantity" ? `${rule}|${id}|${typed.toString().length}` : `${rule}|${id}|${typed}|${usual}`, name, typed, usual, zeros: rule === "quantity" ? 0 : zerosApart(typed, usual), carton });
 
 /** Never throws: a guard that fails says nothing. */
 const quiet = (run: () => GuardWarning[]): GuardWarning[] => { try { return run(); } catch { return []; } };
@@ -71,9 +71,13 @@ export function checkTrade(kind: "sales" | "purchase", lines: GuardLine[], produ
       const usual = cost * per;
       if (l.unitMinor === usual) continue;
       const f = far(l.unitMinor, usual);
-      const size = p.pack_size && p.pack_size > 1 ? p.pack_size : null;
-      if (f === "high") out.push(warn("cost-high", p.id, p.name, l.unitMinor, usual, l.pack ? null : size));
-      else if (f === "low") out.push(warn("cost-low", p.id, p.name, l.unitMinor, usual, l.pack ? size : null));
+      const size = l.pack || (p.pack_size && p.pack_size > 1 ? p.pack_size : null);
+      // The other unit's price: the piece's in carton mode, the carton's in piece mode.
+      const other = !size ? 0n : l.pack ? cost : cost * BigInt(size);
+      const near = other > 0n && (l.unitMinor > other ? l.unitMinor - other : other - l.unitMinor) * 4n <= other;
+      const mixed = other > 0n && (l.unitMinor === other || (f !== null && near && zerosApart(l.unitMinor, usual) === 0));
+      if (mixed) out.push(warn(l.pack ? "cost-low" : "cost-high", p.id, p.name, l.unitMinor, usual, size));
+      else if (f) out.push(warn(f === "high" ? "cost-high" : "cost-low", p.id, p.name, l.unitMinor, usual));
       else if (price > 0n && l.unitMinor > price * per) out.push(warn("cost-above-price", p.id, p.name, l.unitMinor, price * per));
     }
     return out;

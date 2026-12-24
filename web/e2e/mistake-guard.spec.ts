@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockBackend, type Calls } from "./mock";
+import { mockBackend, PRODUCTS, type Calls } from "./mock";
 
 const trades = (c: Calls) => c.filter((x) => x.fn === "record_shop_trade");
 const dlg = (p: Page) => p.getByRole("alertdialog", { name: "لحظة، تأكد من الرقم" });
@@ -116,4 +116,94 @@ test("stock and item prices: asked about in their own sheets, which stay open wi
   await dlg(page).getByRole("button", { name: "الرقم صحيح، احفظ" }).click();
   await expect.poll(() => calls.filter((c) => c.fn === "save_product").length).toBe(1);
   expect(calls.find((c) => c.fn === "save_product")!.args.p_price_minor).toBe("15000");
+});
+
+test("a double press low on «بيع», or a double Enter, never dismisses the question unseen; Back and Tab stay inside it", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const calls = await mockBackend(page);
+  await openSales(page);
+  await price(page).fill("15");
+  const sell = page.getByRole("button", { name: "بيع", exact: true }).last();
+  const box = (await sell.boundingBox())!;
+  await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height - 6);
+  await expect(dlg(page)).toBeVisible();
+  await page.goBack(); // the phone's Back button
+  await expect(dlg(page)).toHaveCount(0);
+  await expect(price(page)).toHaveValue("15");
+  await page.waitForTimeout(800);
+  await sell.focus();
+  await page.keyboard.press("Enter"); await page.keyboard.press("Enter");
+  await page.waitForTimeout(800);
+  await expect(dlg(page)).toBeVisible();
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press("Tab");
+    expect(await dlg(page).evaluate((d) => d.contains(document.activeElement))).toBe(true);
+  }
+  expect(trades(calls)).toHaveLength(0);
+});
+
+test("a price that changes while the question is open is never saved unseen", async ({ page }) => {
+  const calls = await mockBackend(page);
+  await openSales(page); // the list is now saved on the device
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route("https://mock.supabase.co/rest/v1/v_products_safe*", async (r) => { await held; return r.fulfill({ json: PRODUCTS.map((p) => (p.id === "p1" ? { ...p, price_minor: "90" } : p)) }); });
+  await openSales(page);
+  await page.getByRole("button", { name: "طيّ الفاتورة" }).click();
+  await page.getByRole("button", { name: /مياه معدنية/ }).first().click();
+  await page.getByRole("button", { name: "فتح الفاتورة" }).click();
+  await price(page).first().fill("15");
+  await page.getByRole("button", { name: "بيع", exact: true }).last().click();
+  await expect(dlg(page)).toBeVisible();
+  release();
+  await expect(price(page).nth(1)).toHaveValue("0.90");
+  await dlg(page).getByRole("button", { name: "الرقم صحيح، احفظ" }).click();
+  await expect(page.getByText("تغيّر سعر في الفاتورة")).toBeVisible();
+  expect(trades(calls)).toHaveLength(0);
+  await page.getByRole("button", { name: "بيع", exact: true }).last().click();
+  await expect.poll(() => trades(calls).length).toBe(1);
+  expect(trades(calls)[0].args.p_paid_minor).toBe("1590");
+});
+
+test("the app's own «press again» warning still works after the question", async ({ page, context }) => {
+  const calls = await mockBackend(page);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المخزون", { exact: true }).first().click();
+  await page.getByRole("button", { name: "فاتورة مورد" }).click();
+  await page.getByText("صابون غار حلبي").first().click();
+  await page.getByPlaceholder("سعر الشراء").fill("900"); // more than the saved cash: refused once, a second press keeps it
+  await context.setOffline(true);
+  const buy = page.getByRole("button", { name: "شراء", exact: true });
+  await buy.click();
+  await dlg(page).getByRole("button", { name: "الرقم صحيح، احفظ" }).click();
+  await expect(page.getByText(/اضغط الزر مرة ثانية/).first()).toBeVisible();
+  expect(trades(calls)).toHaveLength(0);
+  await buy.click();
+  await expect(page.getByText(/حُفظ الشراء على الجهاز/)).toBeVisible();
+  await expect(dlg(page)).toHaveCount(0);
+  await context.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => trades(calls).length, { timeout: 15_000 }).toBe(1);
+});
+
+test("receiving stock: a carton price typed for the piece is named; confirming records it once; English reads left to right", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("sama-lang", "en"));
+  const calls = await mockBackend(page);
+  await page.route("https://mock.supabase.co/rest/v1/v_products_safe*", (r) => r.fulfill({ json: PRODUCTS.map((p) => ({ ...p, pack_size: p.id === "p2" ? 4 : null })) }));
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("dialog").getByText("Inventory", { exact: true }).first().click();
+  await page.getByRole("button", { name: /Receive stock: صابون/ }).click();
+  const sheet = page.getByRole("dialog", { name: /Receive stock/ });
+  await sheet.getByLabel(/^Cost per carton/).last().fill("0.90"); // the piece's cost
+  await sheet.getByRole("button", { name: "Receive and update stock" }).click();
+  const q = page.getByRole("alertdialog", { name: "Wait, check the number" });
+  await expect(q).toContainText("Is this the piece price?");
+  expect(await q.evaluate((d) => getComputedStyle(d).direction)).toBe("ltr");
+  await q.getByRole("button", { name: "It is right, save" }).click();
+  await expect.poll(() => trades(calls).length).toBe(1);
+  expect(trades(calls)[0].args.p_paid_minor).toBe("90");
 });
