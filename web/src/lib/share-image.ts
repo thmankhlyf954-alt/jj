@@ -1,6 +1,7 @@
 // Sends a rendered screen part (the statement «paper») as a PNG picture: the Android share sheet
 // in the app (WhatsApp shows it as a photo), the browser's share with files, or a download.
-import { isNative, isShareCancel } from "./native-share.ts";
+import { isNative } from "./native-share.ts";
+import { isShareCancel } from "./share.ts";
 
 /** Elements marked stmt-noprint (buttons, notes) are left out of the picture. */
 const keep = (n: HTMLElement) => !(n.classList && n.classList.contains("stmt-noprint"));

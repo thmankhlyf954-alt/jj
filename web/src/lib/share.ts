@@ -99,3 +99,6 @@ export function receiptText(r: Receipt, shop: string, decimals: number): string 
   out.push("تم إنشاء الفاتورة ببرنامج سما المحاسبي");
   return out.join("\n");
 }
+
+/** The seller changed his mind on the share sheet («Share canceled» in the app): not an error. */
+export const isShareCancel = (e: unknown): boolean => e instanceof Error && (e.name === "AbortError" || /^share cancell?ed$/i.test(e.message.trim()));

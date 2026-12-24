@@ -5,7 +5,7 @@ import { rowMinor, thousands } from "../src/lib/notebook.ts";
 import { isPlain, mergeSpoken, nearItems } from "../src/lib/spoken-sale.ts";
 import { numbersSaid } from "../src/lib/spoken-numbers.ts";
 import { dropDraft, readDraft, saveDraft } from "../src/lib/notebook-draft.ts";
-import { isShareCancel } from "../src/lib/native-share.ts";
+import { isShareCancel } from "../src/lib/share.ts";
 import { encodeWav, hasSound, toBase64 } from "../src/lib/recorder.ts";
 
 test("a written amount is read only when it can mean one thing", () => {
