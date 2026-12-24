@@ -188,6 +188,21 @@ jobs:
           grep -nE "CAMERA|RECORD_AUDIO|barcode_ui|login-callback" android/app/src/main/AndroidManifest.xml
           grep -q 'android:host="login-callback"' android/app/src/main/AndroidManifest.xml
 
+      - name: Keep the APK small
+        # Phones are ARM: the barcode reader's x86 copies (emulators) are left out, and its ARM ones are
+        # compressed in the file. Half the download; nothing of the app is removed.
+        working-directory: web/android
+        run: |
+          python3 - <<'PY'
+          p = "app/build.gradle"
+          s = open(p, encoding="utf-8").read()
+          mark = "    defaultConfig {\n"
+          assert s.count(mark) == 1, "defaultConfig"
+          s = s.replace(mark, "    packagingOptions { jniLibs { useLegacyPackaging true } }\n" + mark + "        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }\n", 1)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          grep -nE "abiFilters|useLegacyPackaging" app/build.gradle
+
       - name: Set app version
         working-directory: web/android
         run: |
@@ -234,6 +249,14 @@ jobs:
             --out "$RUNNER_TEMP/out/sama.apk" "$RUNNER_TEMP/aligned.apk"
           rm -f "$ks"
           "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/out/sama.apk" | grep -E "SHA-256|DN"
+
+      - name: Check what is inside the APK
+        working-directory: web/android
+        run: |
+          apk=$(find app/build/outputs/apk -name "*.apk" | head -1); [ -n "$apk" ]
+          ls -l "$apk"; unzip -lv "$apk" 'lib/*'
+          for abi in arm64-v8a armeabi-v7a; do unzip -l "$apk" "lib/$abi/libbarhopper_v3.so" | grep -q barhopper || { echo "::error::قارئ الباركود ناقص لـ $abi"; exit 1; }; done
+          if unzip -l "$apk" | grep -qE "lib/x86"; then echo "::error::ملفات x86 ما زالت في التطبيق"; exit 1; fi
 
       - name: Upload release APK
         if: ${{ steps.mode.outputs.release == 'true' }}

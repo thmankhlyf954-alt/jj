@@ -525,7 +525,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const entries = useMemo(() => entriesFor(fullAccess, manager, platformOwner), [fullAccess, manager, platformOwner]);
 
   // Answers from support, and (platform owner) messages waiting for one: read on opening, on return
-  // to the app, every minute, and right after a conversation was read.
+  // to the app, every three minutes, and right after a conversation was read.
   const [support, setSupport] = useState({ mine: 0, inbox: 0 });
   const supportOrg = phase === "ready" ? ctx?.orgId : undefined;
   useEffect(() => {
@@ -536,7 +536,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       void loadUnread(supabase, supportOrg).then((u) => { if (live) setSupport((c) => (c.mine === u.mine && c.inbox === u.inbox ? c : u)); }).catch(() => undefined);
     };
     read();
-    const t = window.setInterval(read, 60000);
+    const t = window.setInterval(read, 180000);
     document.addEventListener("visibilitychange", read);
     window.addEventListener(SUPPORT_EVENT, read);
     return () => { live = false; window.clearInterval(t); document.removeEventListener("visibilitychange", read); window.removeEventListener(SUPPORT_EVENT, read); };

@@ -1,6 +1,7 @@
 "use client";
 // استلام بضاعة سريع: شراء صنف واحد من شاشة المخزون، بالقطعة أو بالكرتونة.
 // يمر بنفس دالة الشراء المختبرة (record_shop_trade): قيد متوازن، تكلفة دقيقة، ومنع التكرار.
+import { saveWait } from "@/lib/save-wait";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor, parseQty } from "@/lib/money";
@@ -132,14 +133,15 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
         return;
       }
       if (isOffline()) { queue(lines, contactId); setBusy(false); return; }
+      const wait = saveWait();
       if (credit && !contactId && newPerson.trim()) {
         // Keep the new supplier, so a retry after a lost reply reuses it (same trade key, no duplicate).
-        const got = await addContactAnyway(supabase, ctx, newPerson, "supplier", "");
+        const got = await addContactAnyway(supabase, ctx, newPerson, "supplier", "", wait);
         contactId = got.id; keep(got.id);
         if (got.offline) { queue(lines, contactId); setBusy(false); return; }
       }
       let done: Awaited<ReturnType<typeof recordTrade>>;
-      try { done = await recordTrade(supabase, ctx, "purchase", lines, paid, contactId); }
+      try { done = await recordTrade(supabase, ctx, "purchase", lines, paid, contactId, "box", wait); }
       catch (e) {
         if (canKeepOffline(e)) { const r = resolvedTrade(e, lines, contactId); queue(r.lines, r.contactId); setBusy(false); return; }
         throw e;

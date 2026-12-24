@@ -8,8 +8,13 @@ let epoch = 0;
 export const readEpoch = (): number => epoch;
 export function staleReads(): void { epoch++; }
 
+// Raised when an operation was recorded online: a read that started before it lacks it, so a later
+// one asks again instead of joining it.
+let writes = 0;
+export function wrote(): void { writes++; }
+
 export function sharedRead<T>(name: string, run: () => PromiseLike<T>): Promise<T> {
-  const key = `${epoch}:${name}`;
+  const key = `${epoch}:${writes}:${name}`;
   const cur = inFlight.get(key) as Promise<T> | undefined;
   if (cur) return cur;
   const p = Promise.resolve(run()).finally(() => { inFlight.delete(key); });
