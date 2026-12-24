@@ -7,7 +7,7 @@ import { alike, pairUp, readAmount, readQuantity } from "./two-readings.ts";
 export type Named = { id: string; name: string };
 export type SpokenLine = {
   id: number; said: string;
-  /** The saved item, only when both readings name exactly it; otherwise the shopkeeper chooses. */
+  /** The saved item, when both readings name exactly it (or the only good one does, and then the quantity is asked). */
   productId: string | null;
   /** Saved items that may be meant, nearest first. */
   options: string[];
@@ -47,17 +47,26 @@ const PACK = /^(كرتونه|كرتون|كراتين|كرتونين|كرتونت
 /** A word without its «و» only when the word itself is not a unit: «وقية» stays. */
 const unitForm = (w: string) => { const f = w.replace(/^ال/, ""); return PACK.test(f) || GRAM.test(f) || KG.test(f) || UNIT.test(f) ? f : f.replace(/^و(ال)?/, ""); };
 const isUnit = (w: string) => { const f = unitForm(w); return PACK.test(f) || GRAM.test(f) || KG.test(f) || UNIT.test(f); };
+/** One thing under the names shops give it: «رز» is «ارز», «تلفون» is «هاتف». Not «جوال» (also a sack) nor «موبيل» (also an oil). */
+const SAME = new Map(([["ارز", "رز"], ["هاتف", "تلفون تليفون تلفونات موبايل هواتف"], ["بسكويت", "بسكوت بسكوته بسكويته بسكوتات"], ["سماعه", "سماع"], ["بطاريه", "بطاري"], ["شاحن", "شواحن"]] as const)
+  .flatMap(([one, others]) => others.split(" ").map((w) => [plainName(w), one] as const)));
 const canon = (w: string) => (GRAM.test(w) ? "غرام" : KG.test(w) ? "كيلو" : bare(w));
-const itemWords = (s: string) => spokenWords(s).map(canon).filter((w) => w.length > 1 || /\d/.test(w));
+const oneName = (w: string) => { const c = canon(w); return SAME.get(c) ?? c; };
+const itemWords = (s: string, form = canon) => spokenWords(s).map(form).filter((w) => w.length > 1 || /\d/.test(w));
 
-/** The one saved item this can be: the same name, or the only one that has every word that was said. */
+/**
+ * The one saved item this can be: the same name, or the only one that has every word that was said.
+ * Another word for it counts only when it is the whole name: «رز» is «ارز», but «تلفون» is not «كفر موبايل».
+ */
 function theItem(said: string, products: Named[]): Named | null {
   const same = products.filter((p) => plainName(p.name) === plainName(said));
   if (same.length) return same.length === 1 ? same[0] : null;
   for (const words of [itemWords(said), itemWords(said).filter((w) => !isUnit(w))]) {
     if (!words.some((w) => !/^\d/.test(w))) continue;
     const has = products.filter((p) => { const n = itemWords(p.name); return words.every((w) => n.includes(w)); });
-    if (has.length) return has.length === 1 ? has[0] : null;
+    const other = products.filter((p) => { const n = itemWords(p.name, oneName); return words.every((w) => n.includes(SAME.get(w) ?? w)); });
+    if (has.length) return has.length === 1 && other.length === 1 ? has[0] : null;
+    if (other.length) return other.length === 1 && itemWords(other[0].name, oneName).filter((w) => !isUnit(w)).length === words.filter((w) => !isUnit(w)).length ? other[0] : null;
   }
   return null;
 }
@@ -171,7 +180,7 @@ function check(read: Record<string, unknown> | undefined, products: Named[]): Ch
   };
 }
 
-const FILLER = new Set(spokenWords("اخذ اخد اخذت اخدت اخدو اخذو خد خذ بعت بيع باع بعنا اشترى شرى شرا اعطيت عطيت عطيتو اعطي عطي سجل سجلي سجلها اكتب على عليه عليها عند عندي من عن الى مع في هو هي هاد هذا هاي دين حساب نقد نقدي نقدا كاش غرام غرامات كرتونه كرتون دزينه وقيه دفع دفعت باقي سعر وحده واحده بس كمان يعني طيب ليره ليرات سوري سوريه اجمالي مجموع كل كلها"));
+const FILLER = new Set(spokenWords("اخذ اخد اخذت اخدت اخدو اخذو خد خذ بعت بعد بعته بعتو بعتله بعتلو بعتلك باعت باعو بيع باع بعنا اشترى شرى شرا اعطيت عطيت عطيتو اعطي عطي سجل سجلي سجلها اكتب على عليه عليها عند عندي من عن الى مع في هو هي هاد هذا هاي دين حساب نقد نقدي نقدا كاش غرام غرامات كرتونه كرتون دزينه وقيه دفع دفعت باقي سعر وحده واحده بس كمان يعني طيب ليره ليرات سوري سوريه اجمالي مجموع كل كلها"));
 /** Words of the sentence that no item, customer or number took. */
 function leftOver(read: Record<string, unknown> | undefined): string[] {
   const used = [...rawItems(read).flatMap((i) => spokenWords(i.said)), ...spokenWords(text(read?.customer))].map(bare);
@@ -186,10 +195,10 @@ const seen = (...v: Array<string | null>) => [...new Set(v.filter((x): x is stri
 
 /** Saved items close to what was said: whole words first, then similar spelling. */
 export function nearItems(said: string, products: Named[], max = 4): string[] {
-  const words = plainName(said).split(" ").map((w) => w.replace(/^ال/, "")).filter((w) => w.length > 1);
+  const words = plainName(said).split(" ").map((w) => oneName(w)).filter((w) => w.length > 1);
   return products.map((p) => {
-    const parts = plainName(p.name).split(" ").map((w) => w.replace(/^ال/, ""));
-    const hits = words.filter((w) => parts.some((x) => x === w || (w.length > 2 && alike(x, w) >= 0.75))).length;
+    const parts = plainName(p.name).split(" ").map((w) => oneName(w));
+    const hits = words.filter((w) => parts.some((x) => x === w || (w.length > 2 && alike(x, w) >= (w.length > 4 ? 0.6 : 0.75)))).length;
     return { id: p.id, s: (words.length ? hits / words.length : 0) + alike(said, p.name) / 2 };
   }).filter((x) => x.s >= 0.45).sort((a, b) => b.s - a.s).slice(0, max).map((x) => x.id);
 }
@@ -197,42 +206,45 @@ export function nearItems(said: string, products: Named[], max = 4): string[] {
 export function mergeSpoken(reads: unknown, products: Named[], people: Named[]): SpokenSale {
   const [a, b] = (Array.isArray(reads) ? reads : []) as Array<Record<string, unknown> | undefined>;
   // Harakat in the text are the mark of a sentence the listener made up.
-  const clear = [a, b].every((r) => (text(r?.heard, 800).match(/[\u064B-\u0652]/g) ?? []).length < 3);
-  const checked = [check(a, products), check(b, products)], sure = checked[0].sure && checked[1].sure;
+  const good = [a, b].map((r) => r?.intent === "sale" && rawItems(r).length > 0 && (text(r.heard, 800).match(/[\u064B-\u0652]/g) ?? []).length < 3);
+  // One good listening is enough to ask about, never enough to fill in: every number is left to be chosen.
+  const checked = [check(a, products), check(b, products)], both = good[0] && good[1], sure = checked[0].sure && checked[1].sure && both;
   // When a reading lost a number, what was really said is shown instead of what it wrote.
-  const numbersHeard = [...new Set([a, b].flatMap((r) => numbersSaid(text(r?.heard, 800))))].filter((n) => n < 1000).map(String).slice(0, 4);
+  // Not from a listening that was set aside, and not what was named as money.
+  const money = new Set([a, b].flatMap((r, i) => [text(r?.paid, 20), checked[i].paidHint, ...rawItems(r).flatMap((x) => [x.price, x.total])]).filter(Boolean).map(Number));
+  const numbersHeard = [...new Set([a, b].flatMap((r, i) => (good[i] || !(good[0] || good[1]) ? numbersSaid(text(r?.heard, 800)) : [])))].filter((n) => !money.has(n)).filter((n) => n < 1000).map(String).slice(0, 4);
   const byName = (list: Named[], name: string) => { const n = plainName(name); return n ? list.filter((p) => plainName(p.name) === n) : []; };
   const indexed = (r: unknown) => rawItems(r).map((i, at) => ({ ...i, at }));
-  const lines = pairUp(indexed(a), indexed(b), (x, y) => { const near = alike(x.said, y.said); return near >= 0.5 ? 1 + near : 0; })
+  const lines = pairUp(good[1] && !good[0] ? [] : indexed(a), good[0] && !good[1] ? [] : indexed(b), (x, y) => { const near = alike(x.said, y.said); return near >= 0.5 ? 1 + near : 0; })
     .map(([x, y], id): SpokenLine => {
       const one = (x ?? y)!;
       const px = x ? theItem(x.said, products) : null, py = y ? theItem(y.said, products) : null;
-      const both = px && py && px.id === py.id ? px.id : null;
+      const saved = px && py ? (px.id === py.id ? px.id : null) : !both ? (px ?? py)?.id ?? null : null;
       const qx = x ? checked[0].qty[x.at] : null, qy = y ? checked[1].qty[y.at] : null;
       const otherUnit = (x && checked[0].unit[x.at]) || (y && checked[1].unit[y.at]);
-      const qty = agree(qx, qy);
+      const qty = sure ? agree(qx, qy) : null;
       return {
-        id, said: one.said, productId: both,
+        id, said: one.said, productId: saved,
         options: [...new Set([px, py].flatMap((p) => (p ? [p.id] : [])).concat(nearItems(one.said, products)))].slice(0, 5),
-        qty: qty ?? "", qtyHints: qty ? [] : otherUnit ? [] : sure ? seen(qx, qy) : numbersHeard,
+        qty: qty ?? "", qtyHints: qty ? [] : otherUnit ? [] : sure ? seen(qx, qy) : [...new Set([...seen(qx, qy), ...numbersHeard])],
         priceHints: seen(...(x ? checked[0].priceHints[x.at] : []), ...(y ? checked[1].priceHints[y.at] : [])),
       };
     });
   const names = [text(a?.customer), text(b?.customer)];
-  const same = !!names[0] && plainName(names[0]) === plainName(names[1]);
+  const same = both && !!names[0] && plainName(names[0]) === plainName(names[1]);
   const known = same ? byName(people, names[0]) : [];
   const pay = [a?.payment, b?.payment];
-  const agreedPaid = agree(checked[0].paid, checked[1].paid);
+  const agreedPaid = both ? agree(checked[0].paid, checked[1].paid) : null;
   // "He took two and paid 500": a payment was named, so whether the rest is a debt is asked, never assumed.
   const part = !sure || [a?.paid, b?.paid].some((v) => text(v, 20) !== "") || checked.some((c) => c.paidHint !== null);
   return {
-    heard: text(a?.heard, 400) || text(b?.heard, 400),
-    isSale: clear && a?.intent === "sale" && b?.intent === "sale" && lines.length > 0,
+    heard: text((good[1] && !good[0] ? b : a)?.heard, 400) || text(b?.heard, 400),
+    isSale: (good[0] || good[1]) && lines.length > 0,
     lines,
     customerId: known.length === 1 ? known[0].id : null,
     customer: same && !known.length ? names[0] : "",
     customerHints: same ? (known.length > 1 ? [names[0]] : []) : [...new Set(names.filter(Boolean))],
-    credit: pay[0] !== pay[1] ? null : pay[0] === "credit" ? true : pay[0] === "cash" && !part ? false : null,
+    credit: !both || pay[0] !== pay[1] ? null : pay[0] === "credit" ? true : pay[0] === "cash" && !part ? false : null,
     paid: agreedPaid ?? "", paidHints: agreedPaid ? [] : seen(checked[0].paidHint, checked[1].paidHint),
     saidCredit: pay.includes("credit"),
     missed: [...new Set([...leftOver(a), ...leftOver(b)])].slice(0, 6),

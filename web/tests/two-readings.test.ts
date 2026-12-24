@@ -165,7 +165,7 @@ test("one listening heard «كيلوين», the other «كيلو»: neither is p
 test("a sentence the listener made up, or was not a sale, fills nothing; a lost word is pointed out", () => {
   const junk = said({ heard: "بَعَدْتِ لَا تُصَابُونَ وَكِيلُ رَزْنَقْدِ", items: [one("رز", "1")] });
   assert.equal(mergeSpoken([junk, junk], items, folk).isSale, false);
-  assert.equal(mergeSpoken([said({ intent: "other" }), said()], items, folk).isSale, false);
+  assert.equal(mergeSpoken([said({ intent: "other" }), said({ intent: "unclear" })], items, folk).isSale, false);
   const lost = said({ heard: "أبو محمد أخذ 2 سكر وكيل الشايب الدين", items: [one("سكر", "2")] });
   assert.deepEqual(mergeSpoken([lost, lost], items, folk).missed, ["الشايب"]);
 });
@@ -237,4 +237,45 @@ test("typed debts are kept exactly on the phone; damaged ones are not guessed", 
 test("changing one's mind on the share sheet is not an error", () => {
   assert.equal(isShareCancel(new Error("Share canceled")), true); assert.equal(isShareCancel(Object.assign(new Error("x"), { name: "AbortError" })), true);
   assert.equal(isShareCancel(new Error("disk full")), false);
+});
+
+test("one good listening is enough to ask, never enough to fill in a number", () => {
+  const ok = said({ heard: "2 سكر نقدي", customer: "", payment: "cash", items: [one("سكر", "2")] });
+  const lost = { heard: "", intent: "unclear", items: [] };
+  const made = said({ heard: "بَعَدْتِ لَا تُصَابُونَ وَكِيلُ", items: [one("صابون", "9")] });
+  for (const bad of [lost, made, { ...ok, intent: "other" }]) for (const pair of [[ok, bad], [bad, ok]]) {
+    const s = mergeSpoken(pair, items, folk);
+    assert.equal(s.isSale, true); assert.equal(s.lines.length, 1); assert.equal(s.lines[0].productId, "s"); assert.equal(s.lines[0].qty, "");
+    assert.ok(s.lines[0].qtyHints.includes("2")); assert.equal(s.credit === false, false); assert.equal(isPlain(s, () => false), false);
+  }
+  assert.equal(mergeSpoken([lost, lost], items, folk).isSale, false);
+});
+
+test("an item is found under the name people say; a near spelling is offered, never picked", () => {
+  const shop = ["ارز", "بسكويت", "قطعه", "مسامير", "هاتف", "اختمار"].map((name) => ({ id: name, name }));
+  const go = (h: string, s: string, list = shop) => { const r = said({ heard: h, customer: "", payment: "cash", items: [one(s, "2")] }); const m = mergeSpoken([r, r], list, []); return { line: m.lines[0], plain: isPlain(m, () => false) }; };
+  for (const [h, s, id] of [["بعت 2 رز نقدا", "رز", "ارز"], ["بعت 2 الرز نقدا", "الرز", "ارز"], ["بعت 2 تلفون نقدا", "تلفون", "هاتف"], ["بعد اثنين موبايل نقداً", "موبايل", "هاتف"], ["بعت اثنين بسكوت نقدا", "بسكوت", "بسكويت"], ["بعت اثنين بسكويت نقداً", "بسكويت", "بسكويت"]]) {
+    const g = go(h, s); assert.equal(g.line.productId, id, h); assert.equal(g.line.qty, "2", h); assert.equal(g.plain, true, h);
+  }
+  const near = go("بعت 2 مسامر نقدا", "مسامر");
+  assert.equal(near.line.productId, null); assert.equal(near.line.options[0], "مسامير"); assert.equal(near.plain, false);
+  // Two that carry the name: asked, never picked.
+  const two = go("بعت 2 تلفون نقدا", "تلفون", [{ id: "a", name: "موبايل سامسونج" }, { id: "b", name: "هاتف ايفون" }]);
+  assert.equal(two.line.productId, null); assert.deepEqual([...two.line.options].sort(), ["a", "b"]);
+  // The very name wins over another word for it.
+  assert.equal(go("بعت 2 موبايل نقدا", "موبايل", [{ id: "a", name: "موبايل" }, { id: "b", name: "هاتف" }]).line.productId, "a");
+});
+
+test("another word for an item never picks a different thing, and a set-aside listening decides nothing", () => {
+  const go = (w: string, ...names: string[]) => { const r = said({ heard: `بعت 2 ${w} نقدا`, customer: "", payment: "cash", items: [one(w, "2")] }); return mergeSpoken([r, r], names.map((name) => ({ id: name, name })), []).lines[0]; };
+  for (const [w, name] of [["تلفون", "جوال طحين"], ["هاتف", "جوال رز"], ["هاتف", "جوال"], ["موبايل", "زيت موبيل"], ["تلفون", "كفر موبايل"], ["تلفون", "موبايل كفر"], ["رز", "حليب ارز"]]) assert.equal(go(w, name).productId, null, `${w} / ${name}`);
+  assert.ok(go("تلفون", "كفر موبايل").options.includes("كفر موبايل"));
+  assert.equal(go("رز", "ارز", "رز بسمتي").productId, null);
+  assert.equal(go("كيلو رز", "ارز").productId, "ارز");
+  const ok = said({ heard: "أبو محمد أخد 2 سكر دين ودفع 500", paid: "500", items: [one("سكر", "2")] });
+  for (const pair of [[ok, { ...ok, intent: "other" }], [{ ...ok, heard: "بِعتُ سَبعة 7 سُكَّر" }, ok]]) {
+    const s = mergeSpoken(pair, items, folk);
+    assert.deepEqual([s.isSale, s.credit, s.paid, s.customerId, s.lines[0].qty], [true, null, "", null, ""]);
+    assert.deepEqual(s.lines[0].qtyHints, ["2"]); assert.deepEqual(s.paidHints, ["500"]); assert.deepEqual(s.customerHints, ["أبو محمد"]);
+  }
 });

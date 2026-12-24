@@ -49,7 +49,7 @@ export function VoiceSale({ ctx, products, people, notify, onInvoice, onUse, onC
       if (!live.current || ctl.signal.aborted) return;
       sound.current = null;
       const got = mergeSpoken(answer.reads, products, people);
-      if (!got.isSale) { setPhase("again"); setError(got.heard ? `«${got.heard}»؟` : tr("لم يتضح", "Not clear")); return; }
+      if (!got.isSale) { setPhase("again"); setError(`${got.heard ? tr(`سمعت «${got.heard}».`, `Heard “${got.heard}”.`) : tr("لم يتضح.", "Not clear.")} ${tr("قل العدد ثم الصنف", "Say the number, then the item")}`); return; }
       if (isPlain(got, (id) => onInvoice.has(id))) {
         notify("ok", `«${got.heard}»`);
         onUse({ lines: got.lines.map((l) => ({ product: products.find((p) => p.id === l.productId)!, qty: l.qty, price: "" })), credit: got.credit === true, personId: got.credit ? got.customerId ?? "" : "", newPerson: "", paid: got.credit ? got.paid : "" });
@@ -168,7 +168,9 @@ function Review({ ctx, sale, onInvoice, products, people, onUse, onAgain }: { ct
                 </select>
                 <input className="field num min-w-0 text-center font-bold" dir="ltr" inputMode="decimal" value={l.qty} placeholder={tr("العدد", "Qty")} onChange={(e) => set(l.id, { qty: e.target.value })} aria-label={tr(`العدد: ${l.said}`, `Quantity: ${l.said}`)} />
               </div>
+              {!p && l.options.length > 0 && <div className="mt-2 flex flex-wrap gap-2">{l.options.map((id) => byId(id)).filter((x): x is ShopProduct => !!x).map((x) => <button key={x.id} type="button" className="btn btn-soft !min-h-11 max-w-full truncate !px-4" onClick={() => set(l.id, { productId: x.id })}>{x.name}</button>)}</div>}
               {!p && <p className="mt-1 text-[13px] font-semibold text-[var(--pome)]">{tr("لم أعرف أي صنف تقصد. اختره من القائمة.", "It is not clear which item you mean. Choose it from the list.")}</p>}
+              {readQuantity(l.qty) === null && l.qtyHints.length > 0 && <div className="mt-2 flex flex-wrap gap-2">{l.qtyHints.map((q) => <button key={q} type="button" className="btn btn-soft num !min-h-11 min-w-12" dir="ltr" aria-label={tr(`العدد ${q}`, `Quantity ${q}`)} onClick={() => set(l.id, { qty: q })}>{q}</button>)}</div>}
               {readQuantity(l.qty) === null && <p className="mt-1 text-[13px] font-semibold text-[var(--pome)]">{l.qtyHints.length ? tr(`العدد غير واضح (${l.qtyHints.join(" أو ")}؟). اكتبه.`, `The quantity is unclear (${l.qtyHints.join(" or ")}?). Type it.`) : tr("اكتب العدد.", "Type the quantity.")}</p>}
               {p && <p className="mt-1 text-[13px] text-[var(--muted)]">{tr("السعر المحفوظ:", "Saved price:")} <span className="num" dir="ltr">{BigInt(p.price_minor) > 0n ? formatMinor(BigInt(p.price_minor), ctx.decimals) : "—"}</span></p>}
               {p && onInvoice.has(p.id) && <p className="mt-1 text-[13px] font-semibold text-[#8a5a00]">{tr(`في الفاتورة منه ${onInvoice.get(p.id)} الآن، ويُضاف هذا إليها.`, `${onInvoice.get(p.id)} of it is on the invoice now; this is added to it.`)}</p>}
