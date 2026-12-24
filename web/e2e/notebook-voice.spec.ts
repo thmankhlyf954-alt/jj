@@ -361,6 +361,7 @@ test("nothing is sent before the owner agrees; a failed reading and a finished d
   await expect(page.getByText("يلزم إذن صاحب المحل")).toBeVisible();
   await expect(bar(page)).toHaveCount(0);
   await page.getByRole("button", { name: "أوافق" }).click();
+  await expect(bar(page)).toHaveAttribute("data-voice", "listening"); // it listens by itself once allowed
   expect(asked).toBe(0);
   await speak(page);
   await expect(bar(page).getByRole("alert")).toContainText("أعد المحاولة");
