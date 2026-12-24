@@ -2,6 +2,8 @@
 // operations the screen then puts in the queue: the queued copy takes over the same key, so if the
 // first one did arrive it is answered from it, never recorded twice. The queue itself keeps the long
 // limit (supabase.ts), so a slow line still delivers.
+import { isNetworkError } from "./op-key.ts";
+
 export const SAVE_WAIT_MS = 10_000;
 /** Right after the line did not answer: the next customer is not made to wait as long again. */
 export const NEXT_WAIT_MS = 4_000;
@@ -22,7 +24,12 @@ type Cuttable<T> = PromiseLike<T> & { abortSignal?: (s: AbortSignal) => PromiseL
 /** The request, given up when the wait is over (when there is one). */
 export const within = <T>(q: PromiseLike<T>, wait?: AbortSignal): PromiseLike<T> => {
   const c = q as Cuttable<T>;
-  return wait && typeof c.abortSignal === "function" ? c.abortSignal(wait) : q;
+  if (!wait || typeof c.abortSignal !== "function") return q;
+  return c.abortSignal(wait).then((r) => {
+    // Any answer, a refusal too, means that the line works.
+    if (wait.aborted) savedInTime(false); else if (!isNetworkError((r as { error?: { message?: string } | null })?.error?.message ?? "")) savedInTime(true);
+    return r;
+  }, (e: unknown) => { if (wait.aborted) savedInTime(false); throw e; });
 };
 /** Waits for work that must go on by itself; false when the wait ended first. */
 export async function finishesWithin(work: Promise<unknown>, wait?: AbortSignal): Promise<boolean> {

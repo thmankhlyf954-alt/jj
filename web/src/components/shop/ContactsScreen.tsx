@@ -3,6 +3,7 @@
 // Reads only through the existing, tested data functions (listContacts, listBalances, addContact).
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { FileText, Phone, Plus, Search, Truck, UserPlus, Users } from "lucide-react";
+import { saveWait } from "@/lib/save-wait";
 import { supabase } from "@/lib/supabase";
 import { Money as FxMoney } from "@/components/premium/fx";
 import { openExternal } from "@/lib/native-share";
@@ -160,7 +161,7 @@ export function ContactsScreen({ ctx, notify, onDone }: { ctx: ShopContext; noti
     if (!name.trim()) { notify("err", tr("اكتب الاسم", "Enter a name")); return; }
     setBusy(true);
     try {
-      const got = await addContactAnyway(supabase, ctx, name, kind, phone);
+      const got = await addContactAnyway(supabase, ctx, name, kind, phone, saveWait());
       notify("ok", got.offline
         ? tr(`حُفظ ${name.trim()} على الجهاز وسيُرسل عند عودة الإنترنت`, `${name.trim()} saved on this device; it will be sent when the internet is back`)
         : side === "customers" ? tr(`أُضيف العميل ${name.trim()}`, `Customer ${name.trim()} added`) : tr(`أُضيف المورد ${name.trim()}`, `Supplier ${name.trim()} added`));

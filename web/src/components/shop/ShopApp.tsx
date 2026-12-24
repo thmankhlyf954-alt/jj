@@ -323,11 +323,11 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     }
   }, [notify, tr, deviceCheck]);
 
-  // Still the account's device? On return to the app, when the connection comes back, every three minutes.
+  // Still the account's device? On return to the app, when the connection comes back, every minute.
   useEffect(() => {
     if (phase !== "ready") return;
     const again = () => { if (document.visibilityState === "visible") void deviceCheck(); };
-    const t = window.setInterval(again, 180000); // also before every send, and the server refuses a replaced device
+    const t = window.setInterval(again, 60000);
     document.addEventListener("visibilitychange", again);
     window.addEventListener("online", again);
     return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", again); window.removeEventListener("online", again); };

@@ -250,6 +250,14 @@ jobs:
           rm -f "$ks"
           "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/out/sama.apk" | grep -E "SHA-256|DN"
 
+      - name: Check what is inside the APK
+        working-directory: web/android
+        run: |
+          apk=$(find app/build/outputs/apk -name "*.apk" | head -1); [ -n "$apk" ]
+          ls -l "$apk"; unzip -lv "$apk" 'lib/*'
+          for abi in arm64-v8a armeabi-v7a; do unzip -l "$apk" "lib/$abi/libbarhopper_v3.so" | grep -q barhopper || { echo "::error::قارئ الباركود ناقص لـ $abi"; exit 1; }; done
+          if unzip -l "$apk" | grep -qE "lib/x86"; then echo "::error::ملفات x86 ما زالت في التطبيق"; exit 1; fi
+
       - name: Upload release APK
         if: ${{ steps.mode.outputs.release == 'true' }}
         uses: actions/upload-artifact@v5

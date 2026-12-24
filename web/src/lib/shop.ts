@@ -522,7 +522,6 @@ export async function addContactAnyway(sb: SupabaseClient, ctx: ShopContext, nam
   try { return { id: await addContact(sb, ctx, name, kind, phone, wait), offline: false }; }
   catch (e) {
     // A lost reply is safe to keep too: the queued name takes over the same key (adoptPending).
-    if (wait?.aborted) savedInTime(false);
     if (canKeepOffline(e)) return { id: queueOfflineContact(ctx, name, kind, phone), offline: true };
     throw e;
   }
@@ -663,11 +662,9 @@ export async function recordTrade(
   } catch (e) {
     // The lines now carry the saved items' ids and the real contact, so a queued copy of this
     // trade has the same fingerprint and takes over the lost attempt's key (never a duplicate).
-    if (wait?.aborted) savedInTime(false);
     if (e instanceof Error) Object.assign(e, { resolvedLines: resolved.map(({ productId, line }) => ({ ...line, productId })), resolvedContact: contactId });
     throw e;
   }
-  savedInTime(true);
   const r = data as { invoice_id?: string; number?: string; replayed?: boolean } | null;
   if (!r?.invoice_id || !r.number) fail("لم تُسجَّل العملية");
   if (!r.replayed) moveStockCopy(ctx.orgId, ctx.branchId, [{ kind, lines: wire }]);
@@ -722,6 +719,9 @@ function adoptPending<T extends OutboxItem>(ctx: ShopContext, scope: string, pay
   return pending.reused ? { ...item, key: pending.key, date: pending.date, attempts: Math.max(1, item.attempts), copiesUnsure: true } : item;
 }
 
+/** This very operation was sent a moment ago and never answered. */
+const inDoubtNow = (ctx: ShopContext, scope: string, payload: unknown): boolean => isRetry(`${ctx.userId}:${scope}`, payload);
+
 /** Keeps the operation on the device, then frees its slot: if it cannot be kept, a retry still has the key. */
 function enqueue<T extends OutboxItem>(ctx: ShopContext, scope: string | null, item: T): T {
   const box = outboxKey(ctx.orgId, ctx.userId);
@@ -740,8 +740,14 @@ export function queueOfflineTrade(ctx: ShopContext, kind: "sales" | "purchase", 
   const wire = tradeWire(active.map((l) => ({ productId: l.productId ?? "", line: l })));
   // A sale the server would refuse for stock is refused now, not later when nobody is watching.
   // Stock is refused outright, like online; only the cash estimate can be passed by a second press.
-  if (kind === "sales") checkOfflineStock(ctx, wire);
-  else if (!opts.force) checkOfflineCash(ctx, paidMinor);
+  // Not when this very trade was just sent and its answer lost: it may be recorded, and this phone's
+  // figures cannot tell. Refusing it here would hide a recorded sale; the server decides.
+  const slot = `trade:${ctx.orgId}:${kind}`;
+  const same = tradePayload(ctx, kind, contactId, wire.map(({ name: _n, barcode: _b, ...w }) => w), paidMinor).payload;
+  if (!inDoubtNow(ctx, slot, same)) {
+    if (kind === "sales") checkOfflineStock(ctx, wire);
+    else if (!opts.force) checkOfflineCash(ctx, paidMinor);
+  }
   const trade = makeOfflineTrade({
     kind, orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, cashboxId: ctx.cashboxId, contactId,
     lines: wire.map((w) => ({ productId: w.product_id || null, name: w.name, qtyMilli: BigInt(w.qty_milli), unitMinor: BigInt(w.unit_minor), barcode: w.barcode })),
@@ -759,8 +765,8 @@ export function queueOfflineSale(ctx: ShopContext, lines: CartLine[], paidMinor:
 }
 
 export function queueOfflineExpense(ctx: ShopContext, amountMinor: bigint, what: string, note: string, opts: { force?: boolean } = {}) {
-  if (!opts.force) checkOfflineCash(ctx, amountMinor);
   const memo = expenseMemo(what, note);
+  if (!opts.force && !inDoubtNow(ctx, `expense:${ctx.orgId}`, expensePayload(ctx, amountMinor, memo))) checkOfflineCash(ctx, amountMinor);
   const item = makeOfflineExpense({ orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, amountMinor, memo, date: todayISO() });
   return enqueue(ctx, `expense:${ctx.orgId}`, adoptPending(ctx, `expense:${ctx.orgId}`, expensePayload(ctx, amountMinor, memo), "shop-exp", item));
 }
@@ -771,9 +777,9 @@ export function queueOfflineExpense(ctx: ShopContext, amountMinor: bigint, what:
  * the day's rate on the server, so they need a connection.
  */
 export function queueOfflinePayment(ctx: ShopContext, b: Balance, amountMinor: bigint, opts: { force?: boolean } = {}) {
-  if (!opts.force && b.side === "payable") checkOfflineCash(ctx, amountMinor);
   // A name already sent is paid under its real id, so a lost online attempt's key is taken over.
   b = { ...b, contactId: realIdOf(ctx, b.contactId) ?? b.contactId };
+  if (!opts.force && b.side === "payable" && !inDoubtNow(ctx, `pay:${ctx.orgId}:${b.contactId}`, paymentPayload(ctx, b, amountMinor))) checkOfflineCash(ctx, amountMinor);
   const item = makeOfflinePayment({
     orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, cashboxId: ctx.cashboxId,
     contactId: b.contactId, contactName: b.name, side: b.side, amountMinor,
@@ -1207,8 +1213,8 @@ export async function listLinkedDebts(sb: SupabaseClient, ctx: ShopContext): Pro
   return parseLinkedDebts(data);
 }
 
-export async function getLinkedDebt(sb: SupabaseClient, ctx: ShopContext, contactId: string): Promise<LinkedDebt | null> {
-  const { data, error } = await sb.rpc("get_linked_debt", { p_org: ctx.orgId, p_contact: contactId });
+export async function getLinkedDebt(sb: SupabaseClient, ctx: ShopContext, contactId: string, wait?: AbortSignal): Promise<LinkedDebt | null> {
+  const { data, error } = await within(sb.rpc("get_linked_debt", { p_org: ctx.orgId, p_contact: contactId }), wait);
   if (error) fail("تعذر تحميل الدَّين المربوط", error.message);
   return parseLinkedDebt(data);
 }

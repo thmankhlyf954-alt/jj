@@ -764,10 +764,11 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
       if (offlineOk && typeof navigator !== "undefined" && navigator.onLine === false) { queue(); setBusy(false); return; }
       let paid: { replayed: boolean };
       try {
-        const link = ld ?? (b.side === "receivable" && !linksFresh && !isLocalId(b.contactId) ? await getLinkedDebt(supabase, ctx, b.contactId) : null);
+        const wait = offlineOk ? saveWait() : undefined;
+        const link = ld ?? (b.side === "receivable" && !linksFresh && !isLocalId(b.contactId) ? await getLinkedDebt(supabase, ctx, b.contactId, wait) : null);
         paid = link && link.due !== null
           ? await receiveLinkedPayment(supabase, ctx, b.contactId, v, link.due)
-          : await settleBalance(supabase, ctx, b, v, offlineOk ? saveWait() : undefined);
+          : await settleBalance(supabase, ctx, b, v, wait);
       } catch (e) {
         if (offlineOk && canKeepOffline(e)) { queue(); setBusy(false); return; }
         throw e;

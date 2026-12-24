@@ -44,3 +44,21 @@ test("a line that does not answer: the sale is kept in seconds, and sent later o
   expect(new Set(sent.map((s) => s.p_key)).size).toBe(2);
   expect(sent.every((s) => JSON.stringify(s.p_lines) === JSON.stringify(sent[0].p_lines))).toBe(true);
 });
+
+test("a sale that did arrive is kept too when this phone thinks the stock is short", async ({ page }) => {
+  await page.clock.install();
+  await mockBackend(page);
+  await page.route("https://mock.supabase.co/rest/v1/v_stock_on_hand*", (r) => r.fulfill({ json: [{ product_id: "p2", branch_id: "b1", qty_milli: "0" }] }));
+  let dead = false; const keys: string[] = [];
+  await page.route("https://mock.supabase.co/**", (r) => (dead && !r.request().url().includes("record_shop_trade") ? undefined : r.fallback()));
+  await page.route("https://mock.supabase.co/rest/v1/rpc/record_shop_trade", (r) => { keys.push(JSON.parse(r.request().postData() || "{}").p_key); if (!dead) return r.fulfill({ json: { invoice_id: "i1", number: "S2026-1", replayed: true } }); });
+  await page.goto("/"); await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click(); await page.getByRole("dialog").getByText("المبيعات والفواتير").click();
+  await soap(page).waitFor(); await page.waitForTimeout(500);
+  dead = true;
+  await soap(page).click(); await sell(page).click(); await page.waitForTimeout(300); await page.clock.runFor(10_500);
+  await expect(page.getByText("حُفظ البيع على الجهاز").first()).toBeVisible();
+  dead = false;
+  for (let i = 0; i < 4 && keys.length < 2; i++) { await page.clock.runFor(61_000); await page.waitForTimeout(400); }
+  expect(keys).toHaveLength(2); expect(keys[0]).toBe(keys[1]);
+});

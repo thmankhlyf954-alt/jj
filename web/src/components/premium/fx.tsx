@@ -3,6 +3,7 @@
 // ومتزامن بين المكونات عبر حدث النافذة «sama-fx» وحدث storage بين التبويبات.
 // القيم المخزنة والمرسلة للقاعدة تبقى بعملة المحل وحدها؛ هنا العرض والتحويل الدقيق للإدخال فقط.
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { wrote } from "@/lib/read-memo";
 import { supabase } from "@/lib/supabase";
 import { formatMinor, parseMinor } from "@/lib/money";
 import {
@@ -136,6 +137,7 @@ export function useFx(orgId: string) {
       const d = new Date();
       const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
       const { error } = await supabase.rpc("set_exchange_rate", { p_org: orgId, p_base: "USD", p_quote: local, p_rate: rate, p_date: today, p_source: "manual" });
+      if (!error) wrote(); // debts linked to the dollar are read again at the new rate
       return error ? "local" : "shared";
     } catch { return "local"; }
   }, [key, orgId]);
