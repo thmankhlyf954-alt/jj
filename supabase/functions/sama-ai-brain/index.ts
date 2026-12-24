@@ -14,16 +14,22 @@ const jsonRes = (body: unknown, status = 200) =>
     headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" },
   });
 
-async function callGeminiSafe(apiKey: string, payload: Record<string, unknown>, wanted?: readonly string[], timeoutMs = 25_000) {
+async function callGeminiSafe(apiKey: string, payload: Record<string, unknown>, wanted?: readonly string[], timeoutMs = 25_000, tries = 1) {
   const custom = Deno.env.get("GEMINI_MODEL")?.trim();
   const models = wanted ? [...wanted] : custom
-    ? [custom, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite"]
-    : ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite"];
+    ? [custom, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"]
+    : ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"];
 
   let lastErr = "Gemini request failed";
-  for (const model of Array.from(new Set(models))) {
+  // Each model in turn; with tries > 1 a busy one is asked again after the others.
+  const turns = Array.from({ length: tries }, () => Array.from(new Set(models))).flat();
+  const until = Date.now() + 95_000; // the function itself is stopped at 150 seconds
+  for (const [turn, model] of turns.entries()) {
+    if (turn && Date.now() > until) break;
+    if (turn && turn % new Set(models).size === 0) await new Promise((r) => setTimeout(r, 2_500));
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-    const res = await fetch(url, {
+    let res: Response;
+    try { res = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -32,7 +38,10 @@ async function callGeminiSafe(apiKey: string, payload: Record<string, unknown>, 
       body: JSON.stringify(payload),
       // A stuck model call must not hold the shop's request (and its reserved quota) forever.
       signal: AbortSignal.timeout(timeoutMs),
-    });
+    }); } catch (e) {
+      if (turn === turns.length - 1 || tries === 1) throw e;
+      lastErr = "The AI service is busy; try again"; continue; // slow: the next model may answer
+    }
 
     if (res.status === 404) {
       lastErr = `Model ${model} unavailable (404)`;
@@ -41,7 +50,8 @@ async function callGeminiSafe(apiKey: string, payload: Record<string, unknown>, 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       lastErr = data?.error?.message ?? `HTTP ${res.status}`;
-      if (res.status >= 500 || res.status === 429) continue;
+      // The provider's own limits and rush hours are not the shop's allowance: said plainly.
+      if (res.status >= 500 || res.status === 429) { lastErr = "The AI service is busy; try again"; console.error("gemini busy", model, res.status); continue; }
       throw new Error(lastErr);
     }
     const text = geminiText(data);
@@ -147,12 +157,8 @@ Deno.serve(async (req) => {
         const names = (rows: Array<{ name: string }> | null) => [...new Set((rows ?? []).map((r) => r.name))];
         request = speakRequest(input.audio!, { products: names(pr.data), customers: names(ct.data) });
       }
-      const reads = await Promise.all(READER_MODELS.map((models) => callGeminiSafe(geminiKey, request, models, 45_000)));
-      // A model that is down falls back to another; two answers of the same model would only agree with themselves.
-      if (reads[0].model === reads[1].model) {
-        const others = READER_MODELS[0].filter((m) => m !== reads[0].model);
-        reads[1] = await callGeminiSafe(geminiKey, request, others, 45_000);
-      }
+      // The two lists share no model, so the readings never come from the same one.
+      const reads = await Promise.all(READER_MODELS[mode].map((models) => callGeminiSafe(geminiKey, request, models, 45_000, 2)));
       return done({ ok: true, mode, quota, models: reads.map((r) => r.model), reads: reads.map((r) => JSON.parse(cleanJson(r.text))) });
     }
 
@@ -321,6 +327,6 @@ Deno.serve(async (req) => {
     return done({ ok: true, mode, model, quota, reply: text });
   } catch (err) {
     const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
-    return done({ error: timedOut ? "The AI took too long; try again" : err instanceof Error ? err.message : "Internal AI error" }, timedOut ? 504 : 500);
+    return done({ error: timedOut ? "The AI took too long; try again" : err instanceof Error ? err.message : "Internal AI error" }, timedOut ? 504 : err instanceof Error && /busy/.test(err.message) ? 503 : 500);
   }
 });

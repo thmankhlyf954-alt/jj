@@ -20,6 +20,7 @@ export function useAiGate(ctx: ShopContext, what: string) {
   const explain = (e: unknown): string => {
     const m = e instanceof Error ? e.message : String(e);
     if (isConsentError(e)) { setConsent(false); return tr("يلزم أن يوافق صاحب المحل أولاً.", "The shop owner has to agree first."); }
+    if (/busy/i.test(m)) return tr("خدمة القراءة مزدحمة الآن. لم يُسجَّل شيء، أعد المحاولة بعد دقيقة.", "The reading service is busy now. Nothing was recorded; try again in a minute.");
     if (/quota/i.test(m)) return tr("انتهت حصة الذكاء الاصطناعي لهذا الشهر. اكتب يدوياً، أو كبّر باقتك.", "This month's AI allowance is used up. Enter it by hand, or upgrade the plan.");
     if (/invalid org_id or mode/i.test(m)) return tr("هذه الميزة لم تصل إلى الخادم بعد. جرّبها لاحقاً.", "This feature has not reached the server yet. Try later.");
     if (/failed to send|fetch|network|timeout|too long; try/i.test(m)) return tr("انقطع الاتصال أو تأخر الرد. لم يُسجَّل شيء، أعد المحاولة.", "The connection dropped or was slow. Nothing was recorded; try again.");
