@@ -348,6 +348,28 @@ test("a number both readings lost is asked for, a lost word is pointed out", asy
   await expect(s.getByText("(2؟)")).toBeVisible();
   await expect(s.locator("[data-missed]")).toContainText("الشايب");
   await expect(s.getByRole("button", { name: "ضعها في الفاتورة" })).toBeDisabled();
+  await s.getByRole("button", { name: "العدد 2", exact: true }).click();
+  await expect(s.getByLabel("العدد: صابون")).toHaveValue("2");
+});
+
+test("one listening failed: the sale is asked about in three taps, not refused; the ways to add rest meanwhile", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await mic(page, 0.4); await mockBackend(page);
+  const good = { ...heard, heard: "بعت 2 صابون", customer: "", payment: "unknown", items: [said("صابون", "2")] };
+  await brain(page, [{ heard: "", intent: "unclear", items: [] }, good]);
+  await openSales(page);
+  await expect(page.getByRole("button", { name: "بيع بالصوت" })).toBeVisible(); await fits(page);
+  await page.screenshot({ path: "test-results/add-ways.png" });
+  await page.getByRole("button", { name: "بيع بالصوت" }).click();
+  await expect(page.getByRole("button", { name: "إضافة يدوية بدون كاميرا" })).toBeDisabled();
+  await speak(page);
+  const s = doubt(page);
+  await expect(s.getByRole("button", { name: "ضعها في الفاتورة" })).toBeDisabled();
+  await page.waitForTimeout(300); await page.screenshot({ path: "test-results/voice-one.png" });
+  await s.getByRole("button", { name: "العدد 2", exact: true }).click();
+  await s.getByRole("button", { name: "قبضت المبلغ كاملاً" }).click();
+  await s.getByRole("button", { name: "ضعها في الفاتورة" }).click();
+  await expect(page.getByRole("region", { name: "فاتورة البيع" })).toContainText("صابون غار حلبي");
 });
 
 test("nothing is sent before the owner agrees; a failed reading and a finished day record nothing", async ({ page }) => {

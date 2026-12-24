@@ -63,6 +63,16 @@ function Initial({ name, size = 40 }: { name: string; size?: number }) {
   );
 }
 
+/** One way of adding an item to the invoice: a coloured sign with its name, like the signs of the home screen. */
+function AddWay({ icon: Icon, tone: color, on, disabled, onClick, label, children }: { icon: typeof Mic; tone: string; on?: boolean; disabled: boolean; onClick: () => void; label: string; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} aria-label={label} className={`tile flex min-w-0 flex-col items-center gap-1.5 px-1 py-2.5 ${on ? "!border-[var(--p-royal,#1D4ED8)]" : disabled ? "opacity-45" : ""}`}>
+      <span className="grid h-9 w-9 place-items-center rounded-xl text-white" style={{ background: color }}><Icon className="h-5 w-5" /></span>
+      <span className="max-w-full truncate text-[13.5px] font-bold">{children}</span>
+    </button>
+  );
+}
+
 export function Sheet({ title, onClose, children }: { title: string; /** May answer false: the sheet stays open. */ onClose: () => unknown; children: ReactNode }) {
   const tr = useTr();
   useBackLayer(true, onClose); // the phone's Back button closes the sheet
@@ -444,19 +454,18 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   return (
     <div className="pt-4">
       <div className="mb-2 flex justify-end empty:hidden"><FxBadge ctx={ctx} /></div>
-      {voice ? <VoiceSale ctx={ctx} notify={notify} onInvoice={onInvoice} products={products} people={people} onUse={fillSpoken} onClose={() => setVoice(false)} /> : <div className="flex gap-2">
-        <div className="relative min-w-0 flex-1">
-        <input className={`field ${sales && products.length > 0 ? "!pe-12" : ""}`} value={query} onChange={(e) => setQuery(e.target.value)}
+      {voice ? <VoiceSale ctx={ctx} notify={notify} onInvoice={onInvoice} products={products} people={people} onUse={fillSpoken} onClose={() => setVoice(false)} /> : (
+        <input className="field !min-h-12" value={query} onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addOnEnter(); } }} enterKeyHint={sales ? "search" : "done"}
           placeholder={sales ? tr("ابحث عن صنف أو اكتب اسماً جديداً", "Search items or type a new name") : tr("اسم الصنف الذي اشتريته", "Name of the item you bought")} />
-        {sales && products.length > 0 && <button type="button" onClick={() => setVoice(true)} className="absolute inset-y-0 end-0 grid w-12 place-items-center text-[var(--p-royal,#1D4ED8)]" aria-label={tr("بيع بالصوت", "Sale by voice")}><Mic className="h-5 w-5" /></button>}
-        </div>
-        <button onClick={addManual} className="btn btn-primary shrink-0 !px-3" aria-label={tr("إضافة يدوية بدون كاميرا", "Add manually, without camera")}>
-          <Plus className="h-5 w-5" /><span className="text-[14px] font-bold">{tr("يدوي", "Manual")}</span>
-        </button>
-        <button onClick={() => void startScan()} className="btn btn-night !px-3" aria-label={tr("مسح الباركود بالكاميرا", "Scan barcode with camera")}><Camera className="h-5 w-5" /></button>
-        {sales && <button onClick={() => void imageMatch.start()} className="btn btn-soft !px-3" aria-label={tr("التعرّف على القطعة بالصورة", "Recognise item by photo")}><ScanSearch className="h-5 w-5" /></button>}
-      </div>}
+      )}
+      {/* The ways to add an item, side by side and named; they rest while the seller speaks. */}
+      <div className="mt-2.5 grid auto-cols-fr grid-flow-col gap-2">
+        {sales && products.length > 0 && <AddWay icon={Mic} tone="#1D4ED8" on={voice} disabled={voice} onClick={() => setVoice(true)} label={tr("بيع بالصوت", "Sale by voice")}>{tr("بالصوت", "Voice")}</AddWay>}
+        <AddWay icon={Camera} tone="#0F7A4F" disabled={voice} onClick={() => void startScan()} label={tr("مسح الباركود بالكاميرا", "Scan barcode with camera")}>{tr("باركود", "Barcode")}</AddWay>
+        {sales && <AddWay icon={ScanSearch} tone="#6D4BC3" disabled={voice} onClick={() => void imageMatch.start()} label={tr("التعرّف على القطعة بالصورة", "Recognise item by photo")}>{tr("بالصورة", "Photo")}</AddWay>}
+        <AddWay icon={Plus} tone="#B45309" disabled={voice} onClick={addManual} label={tr("إضافة يدوية بدون كاميرا", "Add manually, without camera")}>{tr("يدوي", "Manual")}</AddWay>
+      </div>
       {sales && photoHint && (
         <button onClick={() => { setPhotoHint(false); void imageMatch.start(); }} className="tile mt-2 flex w-full min-w-0 items-center gap-2 p-3 text-start text-sm">
           <ScanSearch className="h-5 w-5 shrink-0 text-[var(--p-royal,#1D4ED8)]" />
