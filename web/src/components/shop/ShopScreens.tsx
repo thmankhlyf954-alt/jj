@@ -13,6 +13,8 @@ import { codeKey, findByCode } from "@/lib/barcode";
 import { isPack } from "@/lib/pack";
 import { useBarcodeScan } from "./BarcodeCamera";
 import { useImageMatch } from "./ImageMatch";
+import { useMistakeGuard } from "./MistakeGuard";
+import { checkNewName, checkTrade } from "@/lib/mistake-guard";
 import { CategoryChips, LoadFailed, dateText, matchCategory, opSig, useSoftConfirm } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import type { LinkedDebt } from "@/lib/linked-debt";
@@ -125,6 +127,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const [failed, setFailed] = useState(false);
   const autoScanned = useRef(false);
   const soft = useSoftConfirm();
+  const guard = useMistakeGuard(ctx.orgId, ctx.decimals);
 
   const load = useCallback(async () => {
     // The saved copy shows at once (weak connection); the fresh list replaces it when it arrives.
@@ -328,6 +331,11 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   } catch (e) { parseError = errText(e, tr); }
   const count = lines.length;
 
+  // «بيع» / «شراء»: a number that looks like a slip is asked about first; then the same save goes on.
+  function submit() {
+    if (parseError || inFlight.current) { void finish(); return; }
+    guard.ask([...checkTrade(kind, cart, products), ...(credit && !personId ? checkNewName(newPerson, people) : [])], () => void finish());
+  }
   async function finish() {
     if (parseError) return notify("err", parseError);
     // A second tap before the first one is answered does nothing: one press, one sale.
@@ -547,7 +555,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
               </div>
             )}
             <div className="border-t border-[var(--line)] p-2.5">
-              <button type="button" onClick={() => void finish()} disabled={busy || total <= 0n} aria-label={sales ? tr("بيع", "Sell") : tr("شراء", "Buy")}
+              <button type="button" onClick={submit} disabled={busy || total <= 0n} aria-label={sales ? tr("بيع", "Sell") : tr("شراء", "Buy")}
                 className="flex w-full items-center gap-3 rounded-2xl bg-[var(--p-green,#18B879)] px-4 py-3 text-white shadow-md disabled:opacity-60">
                 <span className="text-[19px] font-extrabold">{busy ? tr("جارِ الحفظ…", "Saving…") : sales ? tr("بيع", "Sell") : tr("شراء", "Buy")}</span>
                 <FxMoney ctx={ctx} minor={total} className="ms-auto text-end text-lg font-bold" subClassName="!text-[12px] !text-white/85" />
@@ -557,6 +565,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         </div>
       )}
       {count > 0 && <div className={sheetOpen ? "h-[62dvh]" : "h-36"} aria-hidden />}
+      {guard.view}
     </div>
   );
 }

@@ -18,6 +18,8 @@ import { parsePackSize } from "@/lib/pack";
 import { alertsOf, countAlerts, daysSince, groupByCategory, INV_ALERTS, INV_SORTS, shelfValue, sortItems, unitProfit, type InvAlert, type InvSort, type SalesActivity } from "@/lib/inventory-view";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import { DualPrice, FxBadge, FxHint, useDual } from "@/components/premium/fx";
+import { useMistakeGuard } from "./MistakeGuard";
+import { checkItem, type GuardWarning } from "@/lib/mistake-guard";
 
 const errText = (e: unknown, tr?: Tr) => (e instanceof Error ? e.message : tr ? tr("حدث خطأ", "Something went wrong") : "حدث خطأ");
 export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }: {
@@ -285,6 +287,13 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
 
   // Saved, but a later step (its quantity) failed: the next try goes on with this item.
   const savedId = useRef<string | null>(null);
+  const guard = useMistakeGuard(ctx.orgId, ctx.decimals);
+  // A price that looks like a slip is asked about first; a number that cannot be read is refused by save().
+  function submit() {
+    let found: GuardWarning[] = [];
+    try { found = checkItem(item, name.trim(), parseMinor(price || "0", ctx.decimals), parseMinor(cost || "0", ctx.decimals)); } catch { found = []; }
+    guard.ask(found, () => void save());
+  }
   async function save() {
     setBusy(true);
     try {
@@ -318,7 +327,7 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
     setBusy(false);
   }
 
-  return (
+  return (<>
     <Sheet title={item ? tr("تعديل صنف", "Edit item") : tr("صنف جديد", "New item")} onClose={onClose}>
       {skuScan.camera}
       <div className="space-y-3">
@@ -394,8 +403,9 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
         )}
         {item ? <ItemPhotos ctx={ctx} notify={notify} productId={item.id} nameOf={nameOf} />
           : <p className="text-xs text-[var(--muted)]">{tr("للتعرّف على القطعة بالصورة: احفظ الصنف، ثم افتحه واضغط «صوّر القطعة».", "To recognise this item by photo: save it, then open it and tap “Photograph”.")}</p>}
-        <button onClick={() => void save()} disabled={busy || !name.trim()} className="btn btn-primary w-full !min-h-12 text-base">{busy ? tr("جارِ الحفظ…", "Saving…") : tr("حفظ", "Save")}</button>
+        <button onClick={submit} disabled={busy || !name.trim()} className="btn btn-primary w-full !min-h-12 text-base">{busy ? tr("جارِ الحفظ…", "Saving…") : tr("حفظ", "Save")}</button>
       </div>
     </Sheet>
-  );
+    {guard.view}
+  </>);
 }

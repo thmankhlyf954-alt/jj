@@ -15,6 +15,8 @@ import { Sheet, type Notify } from "./ShopScreens";
 import { cartonsText, opSig, unitText, useSoftConfirm } from "./ShopBits";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { DualPrice, FxHint, useDual } from "@/components/premium/fx";
+import { useMistakeGuard } from "./MistakeGuard";
+import { checkNewName, checkTrade } from "@/lib/mistake-guard";
 
 const BUYERS = ["owner", "admin", "accountant"];
 export const canReceive = (ctx: ShopContext, item: StockItem) => BUYERS.includes(ctx.role) && item.track_stock;
@@ -44,6 +46,7 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
   const [paidNow, setPaidNow] = useState("");
   const [busy, setBusy] = useState(false);
   const soft = useSoftConfirm();
+  const guard = useMistakeGuard(ctx.orgId, ctx.decimals);
 
   useEffect(() => {
     listContacts(supabase, ctx, "supplier").then(setPeople).catch(() => setPeople([]));
@@ -86,6 +89,13 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
     setByCarton(toCarton);
   }
 
+  function submit() {
+    if (calc.err) { notify("err", calc.err); return; }
+    guard.ask([
+      ...checkTrade("purchase", [{ productId: item.id, name: item.name, qtyMilli: calc.qtyMilli, unitMinor: calc.unitMinor, pack: byCarton ? pack : null }], [item]),
+      ...(credit && !personId ? checkNewName(newPerson, people) : []),
+    ], () => void save());
+  }
   async function save() {
     if (calc.err) return notify("err", calc.err);
     const sig = opSig("receive", item.id, qty, price, byCarton, pay, personId, newPerson, paidNow);
@@ -144,7 +154,7 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
   }
 
   const after = item.qtyMilli + calc.pieces;
-  return (
+  return (<>
     <Sheet title={tr(`استلام بضاعة: ${item.name}`, `Receive stock: ${item.name}`)} onClose={onClose}>
       <div className="space-y-3">
         {pack && (
@@ -199,10 +209,11 @@ export function ReceiveSheet({ ctx, notify, item, onClose, onDone, openReceipt }
             <input className="field num" inputMode="decimal" value={paidNow} onChange={(e) => setPaidNow(e.target.value)} placeholder={tr("دفعت له الآن (اختياري)", "Paid now (optional)")} />
           </div>
         )}
-        <button onClick={() => void save()} disabled={busy || calc.total <= 0n || !!calc.err} className="btn btn-primary w-full !min-h-12 text-base">
+        <button onClick={submit} disabled={busy || calc.total <= 0n || !!calc.err} className="btn btn-primary w-full !min-h-12 text-base">
           {busy ? tr("جارِ الحفظ…", "Saving…") : tr("استلام وتحديث المخزون", "Receive and update stock")}
         </button>
       </div>
     </Sheet>
-  );
+    {guard.view}
+  </>);
 }
