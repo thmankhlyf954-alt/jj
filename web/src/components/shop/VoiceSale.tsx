@@ -19,7 +19,9 @@ export type SpokenInvoice = {
   credit: boolean; personId: string; newPerson: string; paid: string;
 };
 
-export function VoiceSale({ ctx, products, people, onUse, onClose }: {
+export function VoiceSale({ ctx, products, people, onInvoice, onUse, onClose }: {
+  /** What is on the invoice already, by item. */
+  onInvoice: Map<string, string>;
   ctx: ShopContext; products: ShopProduct[]; people: ShopContact[]; onUse: (v: SpokenInvoice) => void; onClose: () => void;
 }) {
   const tr = useTr();
@@ -80,7 +82,8 @@ export function VoiceSale({ ctx, products, people, onUse, onClose }: {
     finally { starting.current = false; }
   }
 
-  const close = () => { if (phase !== "reading") onClose(); };
+  /** false: stays open while the answer is on its way. */
+  const close = (): boolean => { if (phase === "reading") return false; onClose(); return true; };
   return (
     <Sheet title={tr("احكِ وهو يكتب", "Say it, it writes")} onClose={close}>
       {gate}
@@ -100,12 +103,12 @@ export function VoiceSale({ ctx, products, people, onUse, onClose }: {
           <p className="text-[13px] leading-6 text-[var(--muted)]">{tr("يُرسل صوتك وأسماء أصنافك وزبائنك إلى Google Gemini لفهمه، ولا يحتفظ التطبيق بالتسجيل.", "Your voice and the names of your items and customers go to Google Gemini to be understood; the app keeps no recording.")}</p>
         </div>
       )}
-      {!blocked && sale && <Review ctx={ctx} sale={sale} products={products} people={people} onUse={onUse} onAgain={() => { setSale(null); setError(""); }} />}
+      {!blocked && sale && <Review ctx={ctx} sale={sale} onInvoice={onInvoice} products={products} people={people} onUse={onUse} onAgain={() => { setSale(null); setError(""); }} />}
     </Sheet>
   );
 }
 
-function Review({ ctx, sale, products, people, onUse, onAgain }: { ctx: ShopContext; sale: SpokenSale; products: ShopProduct[]; people: ShopContact[]; onUse: (v: SpokenInvoice) => void; onAgain: () => void }) {
+function Review({ ctx, sale, onInvoice, products, people, onUse, onAgain }: { ctx: ShopContext; sale: SpokenSale; onInvoice: Map<string, string>; products: ShopProduct[]; people: ShopContact[]; onUse: (v: SpokenInvoice) => void; onAgain: () => void }) {
   const tr = useTr();
   const [lines, setLines] = useState<SpokenLine[]>(sale.lines);
   const [credit, setCredit] = useState<boolean | null>(sale.credit);
@@ -149,6 +152,7 @@ function Review({ ctx, sale, products, people, onUse, onAgain }: { ctx: ShopCont
               {!p && <p className="mt-1 text-[13px] font-semibold text-[var(--pome)]">{tr("لم أعرف أي صنف تقصد. اختره من القائمة.", "It is not clear which item you mean. Choose it from the list.")}</p>}
               {readQuantity(l.qty) === null && <p className="mt-1 text-[13px] font-semibold text-[var(--pome)]">{l.qtyHints.length ? tr(`العدد غير واضح (${l.qtyHints.join(" أو ")}؟). اكتبه.`, `The quantity is unclear (${l.qtyHints.join(" or ")}?). Type it.`) : tr("اكتب العدد.", "Type the quantity.")}</p>}
               {p && <p className="mt-1 text-[13px] text-[var(--muted)]">{l.price ? tr("السعر الذي قلته:", "The price you said:") : tr("السعر المحفوظ:", "Saved price:")} <span className="num" dir="ltr">{l.price || (BigInt(p.price_minor) > 0n ? formatMinor(BigInt(p.price_minor), ctx.decimals) : "—")}</span></p>}
+              {p && onInvoice.has(p.id) && <p className="mt-1 text-[13px] font-semibold text-[#8a5a00]">{tr(`في الفاتورة منه ${onInvoice.get(p.id)} الآن، ويُضاف هذا إليها.`, `${onInvoice.get(p.id)} of it is on the invoice now; this is added to it.`)}</p>}
               {l.priceHints.length > 0 && <p className="mt-1 text-[13px] font-semibold text-[var(--pome)]">{tr(`ذكرت سعراً لم يتضح (${l.priceHints.join(" أو ")}؟). وُضع السعر المحفوظ، فراجعه في الفاتورة.`, `A price was mentioned but unclear (${l.priceHints.join(" or ")}?). The saved price is used; check it on the invoice.`)}</p>}
             </li>
           );
@@ -158,7 +162,7 @@ function Review({ ctx, sale, products, people, onUse, onAgain }: { ctx: ShopCont
         <button type="button" aria-pressed={credit === false} onClick={() => setCredit(false)}>{tr("قبضت المبلغ كاملاً", "Paid in full")}</button>
         <button type="button" aria-pressed={credit === true} onClick={() => setCredit(true)}>{tr("دَين", "On credit")}</button>
       </div>
-      {credit === null && <p className="text-[13px] font-semibold text-[var(--pome)]">{tr("لم تقل: نقداً أم دين؟ اختر.", "You did not say: cash or credit? Choose.")}</p>}
+      {credit === null && <p className="text-[13px] font-semibold text-[var(--pome)]">{tr("نقداً أم دين؟ اختر.", "Cash or credit? Choose.")}{sale.paid || sale.paidHints.length ? ` ${tr(`سمعت أنه دفع ${sale.paid || sale.paidHints.join(" أو ")}: إن بقي عليه شيء فاختر «دَين».`, `A payment of ${sale.paid || sale.paidHints.join(" or ")} was heard: if something is left, choose “On credit”.`)}` : ""}</p>}
       {credit && (
         <div className="space-y-2">
           <select className="field" value={personId} onChange={(e) => setPersonId(e.target.value)} aria-label={tr("الزبون", "Customer")}>
@@ -172,7 +176,7 @@ function Review({ ctx, sale, products, people, onUse, onAgain }: { ctx: ShopCont
           {!paidOk && <p className="text-[13px] font-semibold text-[var(--pome)]">{tr("اكتب المبلغ أرقاماً فقط.", "Write the amount in digits only.")}</p>}
         </div>
       )}
-      <div className="sticky bottom-0 -mx-4 space-y-2 border-t border-[var(--line)] bg-[var(--page)] px-4 pb-1 pt-3">
+      <div className="sticky -bottom-4 -mx-4 -mb-4 space-y-2 border-t border-[var(--line)] bg-[var(--page)] px-4 pb-4 pt-3">
         <button type="button" className="btn btn-primary w-full !min-h-12 text-base" disabled={!ok} onClick={use}>{tr("ضعها في الفاتورة", "Put it on the invoice")}</button>
         <button type="button" className="btn btn-soft w-full" onClick={onAgain}><Mic className="h-5 w-5" />{tr("أعد الكلام", "Say it again")}</button>
       </div>

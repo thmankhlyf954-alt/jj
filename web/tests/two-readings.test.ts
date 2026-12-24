@@ -8,7 +8,7 @@ import { encodeWav, hasSound, toBase64 } from "../src/lib/recorder.ts";
 test("a written amount is read only when it can mean one thing", () => {
   const good: Array<[string, string]> = [["١٢٥٠٠", "12500"], ["12,500", "12500"], ["1,234,567", "1234567"], ["١٢٬٥٠٠", "12500"], [" 850 ", "850"], ["12.50", "12.50"], ["1,250.75", "1250.75"], ["007", "7"], ["۳۲۵", "325"], ["١٢٫٥", "12.5"]];
   for (const [a, b] of good) assert.equal(readAmount(a), b, a);
-  for (const a of ["1.500", "12,5", "1,25", "12,50", "1.250.000", "0", "0.00", "", "٨؟٠", "5000 ل", "-50", "1/2", "12 500 x", "1234567890123", null, 5, undefined]) assert.equal(readAmount(a), null, String(a));
+  for (const a of ["1.500", "12,5", "1,25", "12,50", "1.250.000", "0", "0.00", "", "٨؟٠", "5000 ل", "-50", "1/2", "1500 500", "1 500", "1500\n500", "12 500 x", "1234567890123", null, 5, undefined]) assert.equal(readAmount(a), null, String(a));
 });
 
 test("a spoken quantity", () => {
@@ -79,6 +79,14 @@ test("whatever the readings differ on is left to the shopkeeper", () => {
   assert.equal(s.credit, null); assert.equal(s.paid, ""); assert.deepEqual(s.paidHints, ["500"]);
   assert.equal(s.lines[0].qty, ""); assert.deepEqual(s.lines[0].qtyHints, ["2", "12"]); assert.equal(s.lines[0].price, ""); assert.deepEqual(s.lines[0].priceHints, ["250"]);
   assert.equal(s.lines[1].productId, null); assert.deepEqual(s.lines[1].options.slice(0, 2).sort(), ["t5", "tk"]);
+});
+
+test("«took two and paid 500» is never taken as paid in full", () => {
+  for (const [p, q] of [["500", "500"], ["500", ""], ["", "500"]]) {
+    const s = mergeSpoken([said({ payment: "cash", paid: p }), said({ payment: "cash", paid: q })], items, folk);
+    assert.equal(s.credit, null); assert.equal(s.customerId, "m");
+  }
+  assert.equal(mergeSpoken([said({ payment: "cash" }), said({ payment: "cash" })], items, folk).credit, false);
 });
 
 test("an item the shop does not have is never matched by itself; a name shared by two is asked about", () => {

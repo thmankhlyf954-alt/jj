@@ -208,3 +208,74 @@ test("silence is not sent, a refused microphone is explained, and what is not a 
   await speak(three);
   await expect(u.getByRole("alert")).toContainText("أبو محمد دفع 500");
 });
+
+test("the phone's Back button: closes the picture first, asks before losing rows, and never leaves while saving", async ({ page }) => {
+  const calls = await mockBackend(page);
+  await brain(page, [A, B]);
+  const sheet = await openNotebook(page);
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route("https://mock.supabase.co/rest/v1/rpc/create_contact", async (r) => { calls.push({ fn: "create_contact", args: r.request().postDataJSON() }); await held; return r.fulfill({ json: "c" }); });
+  await sheet.getByRole("button", { name: "الصفحة كاملة" }).click();
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "إغلاق الصورة" })).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  const asked: string[] = [];
+  page.on("dialog", (d) => { asked.push(d.message()); void d.dismiss(); });
+  await page.goBack(); await expect.poll(() => asked.length).toBe(1);
+  await page.goBack(); await expect.poll(() => asked.length).toBe(2);
+  await expect(sheet.locator("[data-row]")).toHaveCount(4);
+  await sheet.locator("[data-row]").nth(0).getByRole("button", { name: "مطابق" }).click();
+  await sheet.getByRole("button", { name: /^حفظ 1/ }).click();
+  await expect.poll(() => made(calls).length).toBe(1);
+  await page.goBack(); await page.goBack();
+  await expect(sheet).toBeVisible();
+  release();
+  await expect(sheet.locator('[data-state="saved"]')).toHaveCount(1);
+});
+
+test("a row that was sent stays sendable after another failure, and an unchecked list stops the save", async ({ page }) => {
+  const calls = await mockBackend(page);
+  await brain(page, [A, B]);
+  const sheet = await openNotebook(page);
+  await contactOk(page, calls, (n) => (n === 1 ? "drop" : n === 2 ? "refuse" : "ok"));
+  const first = sheet.locator("[data-row]").nth(0);
+  await first.getByRole("button", { name: "مطابق" }).click();
+  const save = sheet.getByRole("button", { name: /^حفظ 1/ });
+  await save.click(); await expect(first).toHaveAttribute("data-state", "sent");
+  await save.click(); await expect(first).toContainText("لم يُحفظ الدين");
+  await page.route("https://mock.supabase.co/rest/v1/v_contacts_safe*", (r) => r.fulfill({ status: 403, json: { message: "no answer", code: "X" } }));
+  await save.click(); await expect(page.getByText("تعذر التأكد من الأسماء")).toBeVisible();
+  expect(made(calls)).toHaveLength(2);
+  await page.unroute("https://mock.supabase.co/rest/v1/v_contacts_safe*");
+  await save.click(); await expect(first).toHaveAttribute("data-state", "saved");
+  expect(new Set(made(calls).map((c) => JSON.stringify(c.args))).size).toBe(1);
+});
+
+test("speaking on top of an invoice never reprices what is there; a part payment is asked about", async ({ page }) => {
+  await mic(page, 0.4);
+  const calls = await mockBackend(page);
+  const V = { heard: "أبو محمد أخد 2 صابون ودفع 1", intent: "sale", customer: "أبو محمد", payment: "cash", paid: "1", items: [{ said: "صابون", product_name: "صابون غار حلبي", qty: "2", unit_price: "" }] };
+  await brain(page, [V, V]);
+  await page.goto("/");
+  await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click();
+  await page.getByRole("dialog").getByText("المبيعات والفواتير").click();
+  await page.getByRole("button", { name: /صابون غار حلبي/ }).first().click();
+  const bill = page.getByRole("region", { name: "فاتورة البيع" });
+  await bill.getByLabel("السعر (SYP)").fill("1.40");
+  await page.getByRole("button", { name: "طيّ الفاتورة" }).click();
+  await page.getByRole("button", { name: "احكِ وهو يكتب" }).click();
+  await speak(page);
+  const s = page.getByRole("dialog", { name: "احكِ وهو يكتب" });
+  await expect(s).toContainText("في الفاتورة منه 1");
+  await expect(s).toContainText("سمعت أنه دفع 1");
+  await expect(s.getByRole("button", { name: "ضعها في الفاتورة" })).toBeDisabled();
+  await s.getByRole("button", { name: "دَين", exact: true }).click();
+  await s.getByRole("button", { name: "ضعها في الفاتورة" }).click();
+  await expect(bill.getByLabel("السعر (SYP)")).toHaveCount(2);
+  await page.route("https://mock.supabase.co/rest/v1/rpc/create_contact", (r) => r.fulfill({ json: "c9" }));
+  await page.getByRole("button", { name: "بيع", exact: true }).last().click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
+  expect(calls.find((c) => c.fn === "record_shop_trade")!.args).toMatchObject({ p_contact: "c9", p_paid_minor: "100", p_lines: [{ product_id: "p2", qty_milli: "1000", unit_minor: "140" }, { product_id: "p2", qty_milli: "2000", unit_minor: "150" }] });
+});

@@ -75,6 +75,8 @@ export function mergeSpoken(reads: unknown, products: Named[], people: Named[]):
   const pay = [a?.payment, b?.payment];
   const paid = [readAmount(text(a?.paid, 20)), readAmount(text(b?.paid, 20))];
   const agreedPaid = agree(paid[0], paid[1]);
+  // "He took two and paid 500": a payment was named, so whether the rest is a debt is asked, never assumed.
+  const part = paid.some((v) => v !== null);
   return {
     heard: text(a?.heard, 400) || text(b?.heard, 400),
     isSale: a?.intent === "sale" && b?.intent === "sale" && lines.length > 0,
@@ -82,7 +84,7 @@ export function mergeSpoken(reads: unknown, products: Named[], people: Named[]):
     customerId: known.length === 1 ? known[0].id : null,
     customer: same && !known.length ? names[0] : "",
     customerHints: same ? (known.length > 1 ? [names[0]] : []) : [...new Set(names.filter(Boolean))],
-    credit: pay[0] === pay[1] ? (pay[0] === "credit" ? true : pay[0] === "cash" ? false : null) : null,
+    credit: pay[0] !== pay[1] ? null : pay[0] === "credit" ? true : pay[0] === "cash" && !part ? false : null,
     paid: agreedPaid ?? "", paidHints: agreedPaid ? [] : seen(...paid),
   };
 }

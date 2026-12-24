@@ -63,7 +63,7 @@ function Initial({ name, size = 40 }: { name: string; size?: number }) {
   );
 }
 
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, children }: { title: string; /** May answer false: the sheet stays open. */ onClose: () => unknown; children: ReactNode }) {
   const tr = useTr();
   useBackLayer(true, onClose); // the phone's Back button closes the sheet
   useEffect(() => {
@@ -197,11 +197,15 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const [voice, setVoice] = useState(false);
   const fillSpoken = (v: SpokenInvoice) => {
     setLines((ls) => v.lines.reduce((cur, s) => {
-      const had = cur.find((l) => l.productId === s.product.id);
-      if (!had) return [...cur, { key: seq.current++, productId: s.product.id, name: s.product.name, qty: s.qty, price: s.price || priceText(s.product), pack: null, byPack: false }];
-      let qty = s.qty;
-      try { qty = qtyText(parseQty(had.qty || "0") + parseQty(s.qty)); } catch { /* the line's own number cannot be read: the spoken one replaces it */ }
-      return cur.map((l) => (l === had ? { ...l, qty, price: s.price || l.price } : l));
+      const price = s.price || priceText(s.product);
+      // Added to a line already there only at the very same price; otherwise it is a line of its own,
+      // so nothing already on the invoice is repriced.
+      const same = (l: DraftLine) => {
+        try { return l.productId === s.product.id && !l.byPack && parseMinor(l.price || "0", ctx.decimals) === parseMinor(price || "0", ctx.decimals) && parseQty(l.qty) > 0n; } catch { return false; }
+      };
+      const had = cur.find(same);
+      if (!had) return [...cur, { key: seq.current++, productId: s.product.id, name: s.product.name, qty: s.qty, price, pack: null, byPack: false }];
+      return cur.map((l) => (l === had ? { ...l, qty: qtyText(parseQty(l.qty) + parseQty(s.qty)) } : l));
     }, ls));
     setCredit(v.credit); setPersonId(v.personId); setNewPerson(v.newPerson); setNewPhone(""); setPay(v.paid);
     setSheetOpen(true); setVoice(false);
@@ -592,7 +596,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       )}
       {count > 0 && <div className={sheetOpen ? "h-[62dvh]" : "h-36"} aria-hidden />}
       {guard.view}
-      {voice && <VoiceSale ctx={ctx} products={products} people={people} onUse={fillSpoken} onClose={() => setVoice(false)} />}
+      {voice && <VoiceSale ctx={ctx} onInvoice={new Map(lines.filter((l) => l.productId).map((l) => [l.productId!, l.qty]))} products={products} people={people} onUse={fillSpoken} onClose={() => setVoice(false)} />}
     </div>
   );
 }

@@ -10,7 +10,8 @@ import { plainName } from "@/lib/mistake-guard";
 import { mergePage, repeatedNames, rowMinor, type NotebookRow } from "@/lib/notebook";
 import { pageToJpeg, type PagePhoto } from "@/lib/page-photo";
 import { isOffline } from "@/lib/offline-read";
-import { addOpeningDebt, listContacts, type ShopContact, type ShopContext } from "@/lib/shop";
+import { addOpeningDebt, customersNow, type ShopContact, type ShopContext } from "@/lib/shop";
+import { useBackLayer } from "@/lib/use-back-layer";
 import { useTr } from "@/components/premium/i18n";
 import { useAiGate } from "./AiGate";
 import { Sheet, type Notify } from "./ShopScreens";
@@ -47,12 +48,23 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
   const saved = rows?.filter((r) => r.state === "saved").length ?? 0;
-  const close = () => {
-    if (saving) return;
+  /** false: the sheet stays open, so the phone's Back button keeps working on it. */
+  const close = (): boolean => {
+    if (saving) return false;
+    const unsure = rows?.some((r) => r.state === "sent") ?? false;
     const open = rows?.some((r) => r.state !== "saved" && !r.struck) ?? false;
-    if (open && !window.confirm(tr("أسطر لم تُحفظ بعد ستضيع. تغلق؟", "Rows that are not saved yet will be lost. Close?"))) return;
+    if (unsure ? !window.confirm(tr("سطر أُرسل ولم يصل رده: قد يكون حُفظ. اضغط «حفظ» مرة أخرى لتتأكد. تغلق رغم ذلك؟", "A row was sent but not answered: it may have been saved. Press Save again to be sure. Close anyway?"))
+      : open && !window.confirm(tr("أسطر لم تُحفظ بعد ستضيع. تغلق؟", "Rows that are not saved yet will be lost. Close?"))) return false;
     onClose();
+    return true;
   };
+  useBackLayer(zoom, () => setZoom(false));
+  useEffect(() => {
+    if (!zoom) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopImmediatePropagation(); setZoom(false); } };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [zoom]);
 
   async function read(file: File | undefined) {
     if (!file || reading) return;
@@ -64,7 +76,7 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
       try { shot = await pageToJpeg(file); } catch { throw new Error("open"); }
       if (!live.current) return;
       setPhoto(shot);
-      const [answer, names] = await Promise.all([invokeNotebook(ctx.orgId, shot.b64), listContacts(supabase, ctx, "customer")]);
+      const [answer, names] = await Promise.all([invokeNotebook(ctx.orgId, shot.b64), customersNow(supabase, ctx)]);
       if (!live.current) return;
       const page = mergePage(answer.reads);
       setPeople(names); setKind(page.kind); setPageTotal(page.total);
@@ -109,7 +121,10 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
     let done = 0, left = 0;
     try {
       // Someone may have added a name meanwhile (another phone): asked again right before saving.
-      const now = await listContacts(supabase, ctx, "customer").catch(() => people);
+      // Without that answer nothing is saved: an old list could let the same debt in twice.
+      let now: ShopContact[];
+      try { now = await customersNow(supabase, ctx); }
+      catch { notify("err", tr("تعذر التأكد من الأسماء المسجّلة، فلم يُحفظ شيء. أعد المحاولة.", "The saved names could not be checked, so nothing was saved. Try again.")); return; }
       const names = new Set(now.map((p) => plainName(p.name)));
       if (live.current) setPeople(now);
       for (const r of ready) {
@@ -120,7 +135,7 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
           const got = await addOpeningDebt(supabase, ctx, { key: r.key, name: r.name, amountMinor: amount });
           if (got === "saved") { done++; names.add(plainName(r.name)); edit(r.id, { state: "saved", error: "" }); }
           else { left++; edit(r.id, { state: "sent", error: tr("انقطع الاتصال قبل وصول الرد. اضغط «حفظ» مرة أخرى: لن يتكرر.", "The connection dropped before the answer. Press Save again: it will not be doubled.") }); break; }
-        } catch (e) { left++; edit(r.id, { ok: false, error: e instanceof Error ? e.message : String(e) }); }
+        } catch (e) { left++; edit(r.id, { ok: r.state === "sent", error: e instanceof Error ? e.message : String(e) }); }
       }
     } finally { setSaving(false); }
     if (done) { notify("ok", tr(`حُفظت ديون ${done} من الزبائن`, `Saved the debts of ${done} customers`)); onDone(); }
@@ -197,7 +212,7 @@ export function NotebookSheet({ ctx, notify, onClose, onDone }: { ctx: ShopConte
               ? <p className="font-semibold text-[var(--p-green,#18B879)]">{tr("المجموعان متطابقان ✓", "The totals match ✓")}</p>
               : <p className="font-semibold text-[var(--pome)]">{tr("المجموعان مختلفان. راجع الأرقام قبل الحفظ.", "The totals differ. Check the numbers before saving.")}</p>)}
           </div>
-          <div className="sticky bottom-0 -mx-4 border-t border-[var(--line)] bg-[var(--page)] px-4 pb-1 pt-3">
+          <div className="sticky -bottom-4 -mx-4 -mb-4 border-t border-[var(--line)] bg-[var(--page)] px-4 pb-4 pt-3">
             {saved > 0 && !ready.length ? (
               <div className="grid grid-cols-2 gap-2">
                 <button type="button" className="btn btn-primary !min-h-12" onClick={() => { setRows(null); setPhoto(null); setPageTotal(null); }} disabled={debts.some((r) => r.state !== "saved")}>{tr("صفحة أخرى", "Another page")}</button>

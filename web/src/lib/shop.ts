@@ -459,6 +459,14 @@ async function listProductsOnline(sb: SupabaseClient, ctx: ShopContext): Promise
   return (data ?? []) as unknown as ShopProduct[];
 }
 
+/** The customers' names as the server has them now. Throws when it cannot be asked: never a saved copy. */
+export async function customersNow(sb: SupabaseClient, ctx: ShopContext): Promise<ShopContact[]> {
+  const { data, error } = await allRows<ShopContact>((from, to) => sb.from("v_contacts_safe").select("id, name, kind, phone, currency")
+    .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).in("kind", ["customer", "both"]).order("name").order("id").range(from, to));
+  if (error) fail("تعذر تحميل الأسماء", error.message);
+  return data ?? [];
+}
+
 export async function listContacts(sb: SupabaseClient, ctx: ShopContext, kind: "customer" | "supplier"): Promise<ShopContact[]> {
   const key = cacheKey(kind === "customer" ? "customers" : "suppliers", ctx.orgId, ctx.currency);
   try {

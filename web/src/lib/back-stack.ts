@@ -3,7 +3,8 @@
 // التطبيق إلا من الرئيسية بلا نوافذ (Capacitor يرجع في السجل إن وُجدت خطوة، وإلا يغلق التطبيق).
 // خطوة واحدة بدل خطوة لكل نافذة: لا تتسابق خطوات الإغلاق والفتح المتتالية.
 
-type Layer = { id: number; close: () => void };
+/** close() answers false when the window stays open (work in progress): it keeps its place. */
+type Layer = { id: number; close: () => unknown };
 type Hist = Pick<History, "pushState" | "back">;
 type Win = { history: Hist; addEventListener: (t: "popstate", f: () => void) => void };
 
@@ -17,12 +18,12 @@ export function createBackStack(win: Win) {
     if (ignore > 0) { ignore--; return; }
     armed = false; // Back consumed our step
     const top = stack.pop();
-    top?.close();
+    if (top && top.close() === false) stack.push(top);
     arm(); // something is still open: Back must close it too
   });
   return {
     /** Opens a layer; the returned release() is called when it closes by itself (not by Back). */
-    push(close: () => void): () => void {
+    push(close: () => unknown): () => void {
       const layer = { id: ++seq, close };
       stack.push(layer);
       arm();

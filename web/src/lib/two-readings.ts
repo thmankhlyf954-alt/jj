@@ -8,11 +8,12 @@ export const westernDigits = (s: string) =>
 
 /**
  * A written amount as plain digits ("1,750" and «١٧٥٠» → "1750"; "12.50" stays), or null when it can
- * be read in more than one way. «1.500» may be fifteen hundred or one and a half: null.
+ * be read in more than one way. «1.500» may be fifteen hundred or one and a half, and «1500 500» a debt
+ * and a payment: null.
  */
 export function readAmount(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
-  const s = westernDigits(raw).replace(/[\s\u200e\u200f\u00a0]/g, "").replace(/٬/g, ",").replace(/٫/g, ".").replace(/،/g, ",");
+  const s = westernDigits(raw).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim().replace(/٬/g, ",").replace(/٫/g, ".").replace(/،/g, ",");
   let out: string;
   if (/^\d{1,12}$/.test(s)) out = s;
   else if (/^\d{1,3}(,\d{3}){1,3}$/.test(s)) out = s.replace(/,/g, "");
