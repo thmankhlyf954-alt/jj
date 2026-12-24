@@ -22,6 +22,7 @@ import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import type { LinkedDebt } from "@/lib/linked-debt";
 import { cacheKey, isLocalId, loadCache, mayQueue, saveCache } from "@/lib/outbox";
 import { isOffline } from "@/lib/offline-read";
+import { saveWait } from "@/lib/save-wait";
 import { isNetworkError } from "@/lib/op-key";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
 import { DualPrice, dualText, Money as FxMoney, otherOf, FxBadge, FxHint, PayField, useDual } from "@/components/premium/fx";
@@ -426,15 +427,17 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         return;
       }
       if (offlineOk && isOffline()) { queue(cart, contactId); setBusy(false); return; }
+      // A line that does not answer: after a few seconds the operation is kept on the device.
+      const wait = offlineOk ? saveWait() : undefined;
       if (credit && !contactId && newPerson.trim()) {
         // Keep the new name, so a retry after a lost reply reuses it (same trade key, no duplicate).
-        const got = await addContactAnyway(supabase, ctx, newPerson, sales ? "customer" : "supplier", newPhone);
+        const got = await addContactAnyway(supabase, ctx, newPerson, sales ? "customer" : "supplier", newPhone, wait);
         contactId = got.id;
         keepNewPerson(got.id);
         if (got.offline && offlineOk) { queue(cart, contactId); setBusy(false); return; }
       }
       let done: Awaited<ReturnType<typeof recordTrade>>;
-      try { done = await recordTrade(supabase, ctx, kind, cart, paid, credit ? contactId : null); }
+      try { done = await recordTrade(supabase, ctx, kind, cart, paid, credit ? contactId : null, "box", wait); }
       catch (e) {
         // No connection: kept on the device. A lost reply hands over what it had already resolved,
         // so the queued copy takes over the same key and can never be recorded twice.
@@ -642,7 +645,7 @@ export function ExpenseScreen({ ctx, notify, onDone }: Base & { onDone: () => vo
       };
       if (offlineOk && v > 0n && typeof navigator !== "undefined" && navigator.onLine === false) { queue(); setBusy(false); return; }
       let exp: Awaited<ReturnType<typeof recordExpense>>;
-      try { exp = await recordExpense(supabase, ctx, v, what, note); }
+      try { exp = await recordExpense(supabase, ctx, v, what, note, offlineOk ? saveWait() : undefined); }
       catch (e) {
         if (offlineOk && e instanceof Error && e.message.includes(LOST_CONNECTION)) { queue(); setBusy(false); return; }
         throw e;
@@ -764,7 +767,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
         const link = ld ?? (b.side === "receivable" && !linksFresh && !isLocalId(b.contactId) ? await getLinkedDebt(supabase, ctx, b.contactId) : null);
         paid = link && link.due !== null
           ? await receiveLinkedPayment(supabase, ctx, b.contactId, v, link.due)
-          : await settleBalance(supabase, ctx, b, v);
+          : await settleBalance(supabase, ctx, b, v, offlineOk ? saveWait() : undefined);
       } catch (e) {
         if (offlineOk && canKeepOffline(e)) { queue(); setBusy(false); return; }
         throw e;

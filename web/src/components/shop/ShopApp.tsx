@@ -323,11 +323,11 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     }
   }, [notify, tr, deviceCheck]);
 
-  // Still the account's device? On return to the app, when the connection comes back, every minute.
+  // Still the account's device? On return to the app, when the connection comes back, every three minutes.
   useEffect(() => {
     if (phase !== "ready") return;
     const again = () => { if (document.visibilityState === "visible") void deviceCheck(); };
-    const t = window.setInterval(again, 60000);
+    const t = window.setInterval(again, 180000); // also before every send, and the server refuses a replaced device
     document.addEventListener("visibilitychange", again);
     window.addEventListener("online", again);
     return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", again); window.removeEventListener("online", again); };
@@ -525,7 +525,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const entries = useMemo(() => entriesFor(fullAccess, manager, platformOwner), [fullAccess, manager, platformOwner]);
 
   // Answers from support, and (platform owner) messages waiting for one: read on opening, on return
-  // to the app, every minute, and right after a conversation was read.
+  // to the app, every three minutes, and right after a conversation was read.
   const [support, setSupport] = useState({ mine: 0, inbox: 0 });
   const supportOrg = phase === "ready" ? ctx?.orgId : undefined;
   useEffect(() => {
@@ -536,7 +536,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       void loadUnread(supabase, supportOrg).then((u) => { if (live) setSupport((c) => (c.mine === u.mine && c.inbox === u.inbox ? c : u)); }).catch(() => undefined);
     };
     read();
-    const t = window.setInterval(read, 60000);
+    const t = window.setInterval(read, 180000);
     document.addEventListener("visibilitychange", read);
     window.addEventListener(SUPPORT_EVENT, read);
     return () => { live = false; window.clearInterval(t); document.removeEventListener("visibilitychange", read); window.removeEventListener(SUPPORT_EVENT, read); };

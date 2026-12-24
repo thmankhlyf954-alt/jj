@@ -188,6 +188,21 @@ jobs:
           grep -nE "CAMERA|RECORD_AUDIO|barcode_ui|login-callback" android/app/src/main/AndroidManifest.xml
           grep -q 'android:host="login-callback"' android/app/src/main/AndroidManifest.xml
 
+      - name: Keep the APK small
+        # Phones are ARM: the barcode reader's x86 copies (emulators) are left out, and its ARM ones are
+        # compressed in the file. Half the download; nothing of the app is removed.
+        working-directory: web/android
+        run: |
+          python3 - <<'PY'
+          p = "app/build.gradle"
+          s = open(p, encoding="utf-8").read()
+          mark = "    defaultConfig {\n"
+          assert s.count(mark) == 1, "defaultConfig"
+          s = s.replace(mark, "    packagingOptions { jniLibs { useLegacyPackaging true } }\n" + mark + "        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }\n", 1)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          grep -nE "abiFilters|useLegacyPackaging" app/build.gradle
+
       - name: Set app version
         working-directory: web/android
         run: |
