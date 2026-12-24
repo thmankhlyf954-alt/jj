@@ -56,6 +56,13 @@ export const invokeAiOcr = (orgId: string, imageBase64: string, mimeType: string
     org_id: orgId, mode: "ocr", image_base64: imageBase64, mime_type: mimeType,
   });
 
+/** Two readings of the same page or recording, by two models. The app compares them (lib/two-readings.ts). */
+type Reads = { ok: true; quota: AiQuota; models: string[]; reads: unknown[] };
+export const invokeNotebook = (orgId: string, imageBase64: string) =>
+  callBrain<Reads>({ org_id: orgId, mode: "notebook", image_base64: imageBase64, mime_type: "image/jpeg" });
+export const invokeSpeak = (orgId: string, audioBase64: string) =>
+  callBrain<Reads>({ org_id: orgId, mode: "speak", audio_base64: audioBase64, mime_type: "audio/wav" });
+
 export const invokeAiCfo = (orgId: string, question: string) =>
   callBrain<{ ok: true; model: string; quota: AiQuota; reply: string }>({
     org_id: orgId, mode: "cfo", question,

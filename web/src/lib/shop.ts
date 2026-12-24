@@ -546,6 +546,28 @@ async function addContact(sb: SupabaseClient, ctx: ShopContext, name: string, ki
 }
 
 /**
+ * One line of an old debt book: a new customer with what was left on them. The key belongs to the
+ * line, so sending it again after a lost reply is answered with the same customer, never a second one.
+ * "unknown" means the reply was lost: only the very same line may be sent again.
+ */
+export async function addOpeningDebt(sb: SupabaseClient, ctx: ShopContext, line: { key: string; name: string; amountMinor: bigint }): Promise<"saved" | "unknown"> {
+  if (!line.name.trim()) fail("اكتب الاسم");
+  if (line.amountMinor <= 0n) fail("اكتب المبلغ");
+  let res: { data: unknown; error: { message: string } | null };
+  try {
+    res = await sb.rpc("create_contact", {
+      p_org: ctx.orgId, p_name: line.name.trim(), p_kind: "customer", p_currency: ctx.currency,
+      p_phone: null, p_email: null, p_credit_limit_minor: "0", p_notes: "من دفتر الديون القديم",
+      p_opening_balance_minor: line.amountMinor.toString(), p_opening_side: "receivable",
+      p_opening_due_date: null, p_branch: ctx.branchId || null, p_key: line.key,
+    });
+  } catch (e) { if (isNetworkError(e instanceof Error ? e.message : String(e))) return "unknown"; throw e; }
+  if (res.error) { if (isNetworkError(res.error.message)) return "unknown"; fail("لم يُحفظ الدين", res.error.message); }
+  if (typeof res.data !== "string") fail("لم يُحفظ الدين");
+  return "saved";
+}
+
+/**
  * Records a sale or a purchase: unknown item names become products, then the invoice is
  * inserted and posted in one go. paidMinor = total means cash; less than total puts the rest
  * on the customer/supplier.
