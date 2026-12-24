@@ -423,6 +423,8 @@ test("paying in pounds: what is short, the change, and the debt are worked out w
   await page.getByLabel("دفعت له الآن (اختياري)").fill("530");
   await expect(page.getByText(/يبقى ديناً/)).toContainText("1,000.00 SYP");
   await page.getByRole("button", { name: "شراء", exact: true }).click();
+  // Far above this item's saved cost: asked about once, then recorded exactly as typed.
+  await page.getByRole("alertdialog").getByRole("button", { name: "الرقم صحيح، احفظ" }).click();
   await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
   expect(calls.find((c) => c.fn === "record_shop_trade")!.args).toMatchObject({ p_currency: "SYP", p_paid_minor: "53000", p_lines: [{ qty_milli: "24000", unit_minor: "6375" }] }); // a carton of 24
 });
