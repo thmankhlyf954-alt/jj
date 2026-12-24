@@ -12,17 +12,20 @@ export function openExternal(url: string): void {
   else window.open(url, "_blank", "noopener");
 }
 
+/** The seller changed his mind on the share sheet («Share canceled» in the app): not an error. */
+export const isShareCancel = (e: unknown): boolean => e instanceof Error && (e.name === "AbortError" || /^share cancell?ed$/i.test(e.message.trim()));
+
 /** Shares plain text: Android share sheet (WhatsApp, Telegram, a printer app…), the browser's, or WhatsApp. */
 export async function shareText(title: string, text: string): Promise<void> {
   if (isNative()) {
     const { Share } = await import("@capacitor/share");
-    await Share.share({ title, text, dialogTitle: title });
+    try { await Share.share({ title, text, dialogTitle: title }); } catch (e) { if (!isShareCancel(e)) throw e; }
     return;
   }
   const nav = navigator as Navigator & { share?: (d: { title?: string; text?: string }) => Promise<void> };
   if (nav.share) {
     try { await nav.share({ title, text }); return; } catch (e) {
-      if (e instanceof Error && e.name === "AbortError") return;
+      if (isShareCancel(e)) return;
     }
   }
   openExternal(whatsappLink(null, text));

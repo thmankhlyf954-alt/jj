@@ -1,110 +1,128 @@
 "use client";
-// «احكِ وهو يكتب»: say the sale, check what was understood, and it fills the invoice. Prices are the
-// saved ones; nothing is recorded here, «بيع» is pressed on the invoice as always.
+// The sale by voice: a microphone in the search box, a moving line while it listens, then the result.
+// What was understood without a doubt goes straight onto the invoice; a doubt opens one short sheet.
+// Prices are the saved ones and nothing is recorded here: «بيع» is pressed on the invoice as always.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, Square, Trash2 } from "lucide-react";
+import { Check, Mic, RotateCw, Trash2, X } from "lucide-react";
 import { invokeSpeak } from "@/lib/aiBrain";
 import { formatMinor } from "@/lib/money";
-import { isOffline } from "@/lib/offline-read";
-import { encodeWav, hasSound, MAX_SECONDS, startRecording, toBase64, type Recording } from "@/lib/recorder";
+import { hasSound, MAX_SECONDS, startRecording, toBase64, type Recording, type Sound } from "@/lib/recorder";
 import type { ShopContact, ShopContext, ShopProduct } from "@/lib/shop";
-import { mergeSpoken, type SpokenLine, type SpokenSale } from "@/lib/spoken-sale";
+import { isPlain, mergeSpoken, type SpokenLine, type SpokenSale } from "@/lib/spoken-sale";
 import { readAmount, readQuantity } from "@/lib/two-readings";
+import { useBackLayer } from "@/lib/use-back-layer";
 import { useTr } from "@/components/premium/i18n";
 import { useAiGate } from "./AiGate";
-import { Sheet } from "./ShopScreens";
+import { Sheet, type Notify } from "./ShopScreens";
 
 export type SpokenInvoice = {
   lines: Array<{ product: ShopProduct; qty: string; price: string }>;
   credit: boolean; personId: string; newPerson: string; paid: string;
 };
+const BARS = 28;
 
-export function VoiceSale({ ctx, products, people, onInvoice, onUse, onClose }: {
+/** Stands where the search box is, for as long as the seller speaks. */
+export function VoiceSale({ ctx, products, people, notify, onInvoice, onUse, onClose }: {
   /** What is on the invoice already, by item. */
   onInvoice: Map<string, string>;
-  ctx: ShopContext; products: ShopProduct[]; people: ShopContact[]; onUse: (v: SpokenInvoice) => void; onClose: () => void;
+  ctx: ShopContext; products: ShopProduct[]; people: ShopContact[]; notify: Notify; onUse: (v: SpokenInvoice) => void; onClose: () => void;
 }) {
   const tr = useTr();
-  const { gate, blocked, explain } = useAiGate(ctx, tr(
-    "يُرسل تسجيل صوتك إلى خدمة Cloudflare لتفهم ما قلته، ولا يحتفظ التطبيق بالتسجيل.",
-    "Your recording is sent to Cloudflare to understand you; the app does not keep it."));
-  const [phase, setPhase] = useState<"idle" | "listening" | "reading">("idle");
+  const { gate, blocked, ready, explain } = useAiGate(ctx, tr(
+    "يُرسل صوتك إلى خدمة Cloudflare لتفهم ما قلته، ولا يحتفظ التطبيق بالتسجيل. أسماء أصنافك وزبائنك لا تخرج من هاتفك.",
+    "Your voice is sent to Cloudflare to be understood; the app does not keep it. Your lists of items and customers stay on your phone."));
+  const [phase, setPhase] = useState<"start" | "listening" | "reading" | "again">("start");
   const [seconds, setSeconds] = useState(0);
+  const [levels, setLevels] = useState<number[]>(() => new Array<number>(BARS).fill(0));
   const [error, setError] = useState("");
   const [sale, setSale] = useState<SpokenSale | null>(null);
-  const rec = useRef<Recording | null>(null);
-  const live = useRef(true);
-  const starting = useRef(false);
-  useEffect(() => { live.current = true; return () => { live.current = false; rec.current?.cancel(); rec.current = null; }; }, []);
+  const rec = useRef<Recording | null>(null), sound = useRef<Sound | null>(null), sending = useRef<AbortController | null>(null);
+  const live = useRef(true), starting = useRef(false);
+
+  const send = useCallback(async () => {
+    const s = sound.current;
+    if (!s) return;
+    const ctl = new AbortController();
+    sending.current = ctl; setPhase("reading"); setError("");
+    try {
+      const answer = await invokeSpeak(ctx.orgId, toBase64(s.bytes), s.type, ctl.signal);
+      if (!live.current || ctl.signal.aborted) return;
+      sound.current = null;
+      const got = mergeSpoken(answer.reads, products, people);
+      if (!got.isSale) { setPhase("again"); setError(got.heard ? `«${got.heard}»؟` : tr("لم يتضح", "Not clear")); return; }
+      if (isPlain(got, (id) => onInvoice.has(id))) {
+        notify("ok", `«${got.heard}»`);
+        onUse({ lines: got.lines.map((l) => ({ product: products.find((p) => p.id === l.productId)!, qty: l.qty, price: "" })), credit: got.credit === true, personId: got.credit ? got.customerId ?? "" : "", newPerson: "", paid: got.credit ? got.paid : "" });
+        return;
+      }
+      setSale(got);
+    } catch (e) { if (live.current && !ctl.signal.aborted) { setPhase("again"); setError(explain(e)); } }
+  }, [ctx.orgId, explain, notify, onInvoice, onUse, people, products, tr]);
 
   const finish = useCallback(async () => {
     const r = rec.current;
     if (!r) return;
-    rec.current = null;
-    setPhase("reading");
+    rec.current = null; setPhase("reading");
     try {
-      const sound = await r.stop();
+      const s = await r.stop();
       if (!live.current) return;
-      if (!hasSound(sound)) { setError(tr("لم أسمع شيئاً. قرّب الهاتف وتكلّم ثم اضغط «انتهيت».", "Nothing was heard. Hold the phone closer, speak, then press Done.")); return; }
-      const answer = await invokeSpeak(ctx.orgId, toBase64(encodeWav(sound)));
-      if (!live.current) return;
-      const got = mergeSpoken(answer.reads, products, people);
-      if (!got.isSale) {
-        setError(got.heard ? tr(`سمعت: «${got.heard}». لم أفهمها كعملية بيع. قل مثلاً: «أبو محمد أخد 2 سكر وكيلو شاي بالدين».`, `Heard: “${got.heard}”. It was not understood as a sale. Say who took what, and whether it is on credit.`)
-          : tr("لم يتضح الكلام. أعد المحاولة في مكان أهدأ.", "The words were not clear. Try again somewhere quieter."));
-        return;
-      }
-      setSale(got);
-    } catch (e) { if (live.current) setError(explain(e)); }
-    finally { if (live.current) setPhase("idle"); }
-  }, [ctx.orgId, explain, people, products, tr]);
-  const finishRef = useRef(finish);
-  useEffect(() => { finishRef.current = finish; });
+      if (!hasSound(s.samples)) { setPhase("again"); setError(tr("لم أسمع شيئاً", "Nothing was heard")); return; }
+      sound.current = s;
+    } catch { if (live.current) { setPhase("again"); setError(tr("تعذر التسجيل", "It could not record")); } return; }
+    await send();
+  }, [send, tr]);
 
-  useEffect(() => {
-    if (phase !== "listening") return;
-    const from = Date.now();
-    const t = setInterval(() => { const s = Math.floor((Date.now() - from) / 1000); setSeconds(s); if (s >= MAX_SECONDS) void finishRef.current(); }, 250);
-    return () => clearInterval(t);
-  }, [phase]);
-
-  async function start() {
-    if (starting.current || phase !== "idle") return;
-    setError(""); setSale(null);
-    if (isOffline()) { setError(tr("الكتابة بالصوت تحتاج الإنترنت. اختر الأصناف بيدك.", "Speaking needs the internet. Pick the items by hand.")); return; }
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { setError(tr("هذا الجهاز لا يسمح بالتسجيل.", "This device cannot record.")); return; }
+  const start = useCallback(async () => {
+    if (starting.current || rec.current) return;
+    setError(""); sound.current = null;
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { setPhase("again"); setError(tr("هذا الجهاز لا يسجّل الصوت", "This device cannot record")); return; }
     starting.current = true;
     try {
       const r = await startRecording();
       if (!live.current) { r.cancel(); return; }
-      rec.current = r; setSeconds(0); setPhase("listening");
-    } catch { if (live.current) setError(tr("لم يُسمح للتطبيق بالميكروفون. اسمح به من إعدادات الهاتف ثم أعد المحاولة.", "The microphone is not allowed. Allow it in the phone's settings, then try again.")); }
+      rec.current = r; setSeconds(0); setLevels(new Array<number>(BARS).fill(0)); setPhase("listening");
+    } catch { if (live.current) { setPhase("again"); setError(tr("اسمح بالميكروفون من إعدادات الهاتف", "Allow the microphone in the phone's settings")); } }
     finally { starting.current = false; }
-  }
+  }, [tr]);
 
-  /** false: stays open while the answer is on its way. */
-  const close = (): boolean => { if (phase === "reading") return false; onClose(); return true; };
+  const startRef = useRef(start), finishRef = useRef(finish);
+  useEffect(() => { startRef.current = start; finishRef.current = finish; });
+  useEffect(() => { live.current = true; return () => { live.current = false; rec.current?.cancel(); rec.current = null; sending.current?.abort(); }; }, []);
+  // One press on the microphone is enough: it listens as soon as the owner's permission is known.
+  useEffect(() => { if (ready && !blocked) void startRef.current(); }, [ready, blocked]);
+  useEffect(() => {
+    if (phase !== "listening") return;
+    const from = Date.now();
+    const t = setInterval(() => {
+      const s = Math.floor((Date.now() - from) / 1000);
+      setSeconds(s); setLevels((l) => [...l.slice(1), rec.current?.level() ?? 0]);
+      if (s >= MAX_SECONDS) void finishRef.current();
+    }, 100);
+    return () => clearInterval(t);
+  }, [phase]);
+
+  useBackLayer(!blocked && !sale, onClose);
+  if (blocked) return <Sheet title={tr("البيع بالصوت", "Sale by voice")} onClose={onClose}>{gate}</Sheet>;
+  if (sale) return (
+    <Sheet title={tr("أكمل الناقص", "Fill in what is missing")} onClose={onClose}>
+      <Review ctx={ctx} sale={sale} onInvoice={onInvoice} products={products} people={people} onUse={onUse} onAgain={() => { setSale(null); void start(); }} />
+    </Sheet>
+  );
   return (
-    <Sheet title={tr("احكِ وهو يكتب", "Say it, it writes")} onClose={close}>
-      {gate}
-      {!blocked && !sale && (
-        <div className="space-y-4 pb-2 text-center">
-          <p className="text-[15px] leading-7">{tr("قل البيع كما تقوله في المحل:", "Say the sale as you would in the shop:")}<br /><b>{tr("«أبو محمد أخد 2 سكر وكيلو شاي بالدين»", "“Abu Mohammad took 2 sugar and a kilo of tea on credit”")}</b></p>
-          {error && <p className="rounded-xl bg-[var(--pome)]/10 px-3 py-2 text-start text-[14px] font-semibold leading-6 text-[var(--pome)]" role="alert">{error}</p>}
-          {phase === "reading" ? <p className="tile p-6" role="status">{tr("أسمعها مرتين للتأكد…", "Listening twice to be sure…")}</p>
-            : phase === "listening" ? (
-              <button type="button" onClick={() => void finish()} className="btn btn-pome mx-auto flex !h-28 !w-28 flex-col !rounded-full" aria-label={tr("انتهيت", "Done")}>
-                <Square className="h-8 w-8" /><span className="num text-[15px]" dir="ltr">{seconds}s</span>
-              </button>
-            ) : (
-              <button type="button" onClick={() => void start()} className="btn btn-primary mx-auto flex !h-28 !w-28 flex-col !rounded-full" aria-label={tr("ابدأ الكلام", "Start speaking")}><Mic className="h-10 w-10" /></button>
-            )}
-          <p className="text-[14px] font-semibold" aria-live="polite">{phase === "listening" ? tr("أسمعك… اضغط المربع عندما تنتهي", "Listening… press the square when you finish") : phase === "idle" ? tr("اضغط الميكروفون وتكلّم", "Press the microphone and speak") : ""}</p>
-          <p className="text-[13px] leading-6 text-[var(--muted)]">{tr("يُرسل صوتك إلى Cloudflare لفهمه فقط. أسماء أصنافك وزبائنك لا تخرج من هاتفك.", "Your voice goes to Cloudflare only to be understood. Your lists of items and customers stay on your phone.")}</p>
+    <div className="flex min-h-12 w-full items-center gap-2 rounded-2xl border border-[var(--p-royal,#1D4ED8)] bg-[var(--p-surface,#fff)] px-1.5" role="group" aria-label={tr("البيع بالصوت", "Sale by voice")} data-voice={phase}>
+      <button type="button" onClick={onClose} className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-[var(--muted)]" aria-label={tr("إلغاء", "Cancel")}><X className="h-5 w-5" /></button>
+      {phase === "again" ? <p className="min-w-0 flex-1 text-[14px] font-semibold leading-5" role="alert">{error}</p> : (
+        <div className={`flex h-8 min-w-0 flex-1 items-center justify-center gap-[3px] ${phase === "listening" ? "" : "animate-pulse"}`} dir="ltr" aria-hidden="true">
+          {levels.map((v, i) => <span key={i} className="w-[3px] shrink-0 rounded-full bg-[var(--p-royal,#1D4ED8)]" style={{ height: `${phase === "listening" ? 4 + v * 26 : 4 + 10 * Math.abs(Math.sin(i / 2))}px` }} />)}
         </div>
       )}
-      {!blocked && sale && <Review ctx={ctx} sale={sale} onInvoice={onInvoice} products={products} people={people} onUse={onUse} onAgain={() => { setSale(null); setError(""); }} />}
-    </Sheet>
+      <span className="sr-only" role="status">{phase === "listening" ? tr("أسمعك", "Listening") : phase === "reading" ? tr("لحظة", "One moment") : ""}</span>
+      {phase === "listening" && <>
+        <span className="num shrink-0 text-[13px] text-[var(--muted)]" dir="ltr">{`0:${String(seconds).padStart(2, "0")}`}</span>
+        <button type="button" onClick={() => void finish()} className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--p-royal,#1D4ED8)] text-white" aria-label={tr("انتهيت", "Done")}><Check className="h-5 w-5" /></button>
+      </>}
+      {phase === "again" && <button type="button" onClick={() => void (sound.current ? send() : start())} className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--p-royal,#1D4ED8)] text-white" aria-label={tr("أعد", "Again")}>{sound.current ? <RotateCw className="h-5 w-5" /> : <Mic className="h-5 w-5" />}</button>}
+    </div>
   );
 }
 

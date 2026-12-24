@@ -20,6 +20,8 @@ export type SpokenSale = {
   /** A saved customer both readings name, or the name to add; "" when none was agreed. */
   customerId: string | null; customer: string; customerHints: string[];
   credit: boolean | null; paid: string; paidHints: string[];
+  /** Either reading heard that it is on credit. */
+  saidCredit: boolean;
   /** Words that ended up nowhere: perhaps an item that is missing. */
   missed: string[];
 };
@@ -232,6 +234,19 @@ export function mergeSpoken(reads: unknown, products: Named[], people: Named[]):
     customerHints: same ? (known.length > 1 ? [names[0]] : []) : [...new Set(names.filter(Boolean))],
     credit: pay[0] !== pay[1] ? null : pay[0] === "credit" ? true : pay[0] === "cash" && !part ? false : null,
     paid: agreedPaid ?? "", paidHints: agreedPaid ? [] : seen(checked[0].paidHint, checked[1].paidHint),
+    saidCredit: pay.includes("credit"),
     missed: [...new Set([...leftOver(a), ...leftOver(b)])].slice(0, 6),
   };
+}
+
+/**
+ * Whether the sale can go straight onto the invoice: every item, quantity and name was placed and there
+ * is nothing to ask. «بيع» is still pressed by hand on the invoice, where all of it is in view.
+ */
+export function isPlain(s: SpokenSale, onInvoice: (id: string) => boolean): boolean {
+  const named = !!s.customerId || !!s.customer || s.customerHints.length > 0;
+  return s.isSale && !s.missed.length && !s.paidHints.length
+    && s.lines.every((l) => l.productId !== null && l.qty !== "" && !l.priceHints.length && !onInvoice(l.productId))
+    && new Set(s.lines.map((l) => l.productId)).size === s.lines.length
+    && (s.credit === true ? !!s.customerId : s.credit === false ? !named || !!s.customerId : !s.saidCredit && !named && !s.paid);
 }

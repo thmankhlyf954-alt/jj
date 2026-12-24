@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { alike, pairUp, readAmount, readQuantity } from "../src/lib/two-readings.ts";
 import { rowMinor, thousands } from "../src/lib/notebook.ts";
-import { mergeSpoken, nearItems } from "../src/lib/spoken-sale.ts";
+import { isPlain, mergeSpoken, nearItems } from "../src/lib/spoken-sale.ts";
 import { numbersSaid } from "../src/lib/spoken-numbers.ts";
+import { dropDraft, readDraft, saveDraft } from "../src/lib/notebook-draft.ts";
+import { isShareCancel } from "../src/lib/native-share.ts";
 import { encodeWav, hasSound, toBase64 } from "../src/lib/recorder.ts";
 
 test("a written amount is read only when it can mean one thing", () => {
@@ -204,4 +206,35 @@ test("the recording is a correct WAV, and silence is not sent", () => {
   assert.deepEqual([v.getInt16(44, true), v.getInt16(46, true), v.getInt16(48, true), v.getInt16(50, true)], [0, 32767, -32767, 32767]);
   assert.equal(toBase64(new Uint8Array([1, 2, 3])), "AQID");
   assert.equal(hasSound(new Float32Array(32000)), false); assert.equal(hasSound(new Float32Array(32000).fill(0.2)), true);
+});
+
+test("only a sale without any doubt goes straight onto the invoice", () => {
+  const go = (h: string, o: object, on: string[] = []) => { const r = said({ heard: h, customer: "", payment: "unknown", ...o }); const s = mergeSpoken([r, r], items, folk); return isPlain(s, (id) => on.includes(id)); };
+  const sugar = [one("سكر", "2")];
+  assert.equal(go("2 سكر", { items: sugar }), true);
+  assert.equal(go("2 سكر نقدي", { items: sugar, payment: "cash" }), true);
+  assert.equal(go("أبو محمد أخد 2 سكر بالدين", { items: sugar, customer: "أبو محمد", payment: "credit" }), true);
+  assert.equal(go("أبو محمد أخد 2 سكر", { items: sugar, customer: "أبو محمد" }), false, "cash or credit?");
+  assert.equal(go("2 سكر بالدين", { items: sugar, payment: "credit" }), false, "who owes it?");
+  assert.equal(go("سامر أخد 2 سكر بالدين", { items: sugar, customer: "سامر", payment: "credit" }), false, "a new name");
+  assert.equal(go("2 سكر", { items: sugar }, ["s"]), false, "already on the invoice");
+  assert.equal(go("2 سكر", { items: [one("سكر", "1")] }), false); assert.equal(go("2 سكر ب 500", { items: [one("سكر", "2", { line_total: "500" })] }), false);
+  assert.equal(go("شاي", { items: [one("شاي", "1")] }), false, "two teas"); assert.equal(go("2 سكر وزعتر", { items: sugar }), false, "a lost word");
+  const a = said({ heard: "2 سكر", customer: "", payment: "unknown", items: sugar }), b = { ...a, payment: "credit" };
+  assert.equal(isPlain(mergeSpoken([a, b], items, folk), () => false), false);
+});
+
+test("typed debts are kept exactly on the phone; damaged ones are not guessed", () => {
+  const m = new Map<string, string>(), kv = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
+  const key = `notebook-${"a".repeat(32)}`, r = { id: 3, name: "أنور", amount: "560000", minor: 560000n, key, state: "sent" as const };
+  saveDraft("o", "SYP", { oldLira: true, rows: [r] }, kv);
+  assert.deepEqual(readDraft("o", "SYP", kv), { oldLira: true, rows: [r] }); assert.equal(readDraft("other", "SYP", kv), null);
+  assert.ok([...m.keys()][0].startsWith("sama-cache:"), "removed at sign-out");
+  for (const bad of ["{", "null", '{"oldLira":true,"rows":[{"id":1,"name":"x","amount":"1","minor":"-5","key":"k","state":"edit"}]}']) { m.set("sama-cache:notebook:o:SYP", bad); assert.equal(readDraft("o", "SYP", kv), null); }
+  dropDraft("o", "SYP", kv); assert.equal(m.size, 0);
+});
+
+test("changing one's mind on the share sheet is not an error", () => {
+  assert.equal(isShareCancel(new Error("Share canceled")), true); assert.equal(isShareCancel(Object.assign(new Error("x"), { name: "AbortError" })), true);
+  assert.equal(isShareCancel(new Error("disk full")), false);
 });

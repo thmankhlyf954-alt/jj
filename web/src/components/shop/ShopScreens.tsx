@@ -180,6 +180,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   useEffect(() => { priceTextRef.current = priceText; });
   // One more of an item already in the list; a number being typed («2.») or not readable stays as it is.
   const oneMore = (qty: string) => { try { return qtyText(parseQty(qty || "0") + 1000n); } catch { return qty; } };
+  const onInvoice = useMemo(() => new Map(lines.filter((l) => l.productId).map((l) => [l.productId!, l.qty])), [lines]);
   const inCart = (id: string) => lines.find((l) => l.productId === id);
 
   const add = (p: ShopProduct | null) => {
@@ -193,7 +194,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     }]);
     setQuery("");
   };
-  // «احكِ وهو يكتب» fills this invoice after the seller checked it; prices are the saved ones unless one was said.
+  // A sale said out loud fills this invoice; prices are the saved ones.
   const [voice, setVoice] = useState(false);
   const fillSpoken = (v: SpokenInvoice) => {
     setLines((ls) => v.lines.reduce((cur, s) => {
@@ -443,19 +444,19 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   return (
     <div className="pt-4">
       <div className="mb-2 flex justify-end empty:hidden"><FxBadge ctx={ctx} /></div>
-      <div className="flex gap-2">
-        <input className="field" value={query} onChange={(e) => setQuery(e.target.value)}
+      {voice ? <VoiceSale ctx={ctx} notify={notify} onInvoice={onInvoice} products={products} people={people} onUse={fillSpoken} onClose={() => setVoice(false)} /> : <div className="flex gap-2">
+        <div className="relative min-w-0 flex-1">
+        <input className={`field ${sales && products.length > 0 ? "!pe-12" : ""}`} value={query} onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addOnEnter(); } }} enterKeyHint={sales ? "search" : "done"}
           placeholder={sales ? tr("ابحث عن صنف أو اكتب اسماً جديداً", "Search items or type a new name") : tr("اسم الصنف الذي اشتريته", "Name of the item you bought")} />
+        {sales && products.length > 0 && <button type="button" onClick={() => setVoice(true)} className="absolute inset-y-0 end-0 grid w-12 place-items-center text-[var(--p-royal,#1D4ED8)]" aria-label={tr("بيع بالصوت", "Sale by voice")}><Mic className="h-5 w-5" /></button>}
+        </div>
         <button onClick={addManual} className="btn btn-primary shrink-0 !px-3" aria-label={tr("إضافة يدوية بدون كاميرا", "Add manually, without camera")}>
           <Plus className="h-5 w-5" /><span className="text-[14px] font-bold">{tr("يدوي", "Manual")}</span>
         </button>
         <button onClick={() => void startScan()} className="btn btn-night !px-3" aria-label={tr("مسح الباركود بالكاميرا", "Scan barcode with camera")}><Camera className="h-5 w-5" /></button>
         {sales && <button onClick={() => void imageMatch.start()} className="btn btn-soft !px-3" aria-label={tr("التعرّف على القطعة بالصورة", "Recognise item by photo")}><ScanSearch className="h-5 w-5" /></button>}
-      </div>
-      {sales && products.length > 0 && (
-        <button type="button" onClick={() => setVoice(true)} className="btn btn-soft mt-2 w-full !min-h-12"><Mic className="h-5 w-5 text-[var(--p-royal,#1D4ED8)]" /><span className="font-bold">{tr("احكِ وهو يكتب", "Say it, it writes")}</span></button>
-      )}
+      </div>}
       {sales && photoHint && (
         <button onClick={() => { setPhotoHint(false); void imageMatch.start(); }} className="tile mt-2 flex w-full min-w-0 items-center gap-2 p-3 text-start text-sm">
           <ScanSearch className="h-5 w-5 shrink-0 text-[var(--p-royal,#1D4ED8)]" />
@@ -596,7 +597,6 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       )}
       {count > 0 && <div className={sheetOpen ? "h-[62dvh]" : "h-36"} aria-hidden />}
       {guard.view}
-      {voice && <VoiceSale ctx={ctx} onInvoice={new Map(lines.filter((l) => l.productId).map((l) => [l.productId!, l.qty]))} products={products} people={people} onUse={fillSpoken} onClose={() => setVoice(false)} />}
     </div>
   );
 }

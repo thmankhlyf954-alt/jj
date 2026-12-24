@@ -47,7 +47,7 @@ export const MAX_TEXT = 2000;
 export const MAX_IMAGE_B64 = 5_500_000; // ~4 MB image
 export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const MAX_AUDIO_B64 = 1_800_000; // ~40 seconds of 16 kHz mono WAV
-export const AUDIO_TYPES = ["audio/wav"] as const;
+export const AUDIO_TYPES = ["audio/webm", "audio/ogg", "audio/wav"] as const; // compressed first: a weak line cannot carry WAV
 
 /** The quota (0030) counts pictures and commands: a spoken sale is a command. */
 export function quotaMode(mode: Mode): "command" | "ocr" | "cfo" {
@@ -64,7 +64,7 @@ export function modeInput(mode: Mode, body: Record<string, unknown>):
   { ok: true; text?: string; image?: { data: string; mimeType: string }; audio?: { data: string; mimeType: string } } | { ok: false; error: string } {
   if (mode === "speak") {
     const data = typeof body.audio_base64 === "string" ? body.audio_base64.trim() : "";
-    const mimeType = typeof body.mime_type === "string" ? body.mime_type.trim().toLowerCase() : "audio/wav";
+    const mimeType = typeof body.mime_type === "string" ? body.mime_type.split(";")[0].trim().toLowerCase() : "audio/wav";
     if (!data) return { ok: false, error: "Empty audio" };
     if (data.length > MAX_AUDIO_B64) return { ok: false, error: "Recording too long (max 40 seconds)" };
     if (!isBase64(data)) return { ok: false, error: "Audio must be base64" };

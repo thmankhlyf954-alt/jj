@@ -128,24 +128,43 @@ test("a name already saved, or typed twice, and an unclear amount are never adde
   expect(made(calls).map((c) => c.args.p_name)).toEqual(["زيد"]);
 });
 
-test("the phone's Back button asks before losing rows, and never leaves while saving", async ({ page }) => {
+test("✕ and Back close at once, also during a save; what was typed is there again, and is never doubled", async ({ page }) => {
   const calls = await mockBackend(page);
   const sheet = await openNotebook(page);
-  await type(sheet, "علي", "100");
+  const asked: string[] = [];
+  page.on("dialog", (d) => { asked.push(d.message()); void d.dismiss(); });
+  await type(sheet, "علي", "100"); await type(sheet, "حسن", "200");
+  const x = () => sheet.getByRole("button", { name: "إغلاق" }).last().click();
+  const again = () => page.getByRole("button", { name: TITLE }).click();
+  await x(); await expect(sheet).toHaveCount(0);
+  await again(); await expect(sheet.locator("[data-row]")).toHaveCount(2); // straight to the rows
+  await page.goBack(); await expect(sheet).toHaveCount(0);
+  await again();
   let release = () => {};
   const held = new Promise<void>((r) => { release = r; });
   await page.route("https://mock.supabase.co/rest/v1/rpc/create_contact", async (r) => { calls.push({ fn: "create_contact", args: r.request().postDataJSON() }); await held; return r.fulfill({ json: "c" }); });
-  const asked: string[] = [];
-  page.on("dialog", (d) => { asked.push(d.message()); void d.dismiss(); });
-  await page.goBack(); await expect.poll(() => asked.length).toBe(1);
-  await page.goBack(); await expect.poll(() => asked.length).toBe(2);
+  await sheet.getByRole("button", { name: /^حفظ 2/ }).click();
+  await expect.poll(() => made(calls).length).toBe(1);
+  await x(); await expect(sheet).toHaveCount(0);
+  await again();
+  await expect(sheet.locator('[data-state="sent"]')).toHaveCount(1); // on its way: locked
+  await x(); release(); await page.waitForTimeout(400);
+  await again();
+  await expect(sheet.locator("[data-row]")).toHaveCount(1); // the first was saved, the second never left
+  await expect(sheet.locator("[data-row]")).toContainText("حسن");
+  expect(made(calls).map((c) => c.args.p_name)).toEqual(["علي"]); expect(asked).toEqual([]);
+});
+
+test("typing needs no connection, whatever the phone says about it", async ({ page }) => {
+  await mockBackend(page);
+  await page.addInitScript(() => Object.defineProperty(navigator, "onLine", { get: () => false }));
+  await page.route(CONTACTS, (r) => r.abort("internetdisconnected"));
+  const sheet = await openNotebook(page);
+  await type(sheet, "علي", "100");
   await expect(sheet.locator("[data-row]")).toHaveCount(1);
   await sheet.getByRole("button", { name: /^حفظ 1/ }).click();
-  await expect.poll(() => made(calls).length).toBe(1);
-  await page.goBack(); await page.goBack();
-  await expect(sheet).toBeVisible();
-  release();
-  await expect(sheet.locator('[data-state="saved"]')).toHaveCount(1);
+  await expect(page.getByText("الشبكة ضعيفة، لم يُحفظ شيء")).toBeVisible({ timeout: 20_000 });
+  await expect(sheet.locator('[data-state="edit"]')).toHaveCount(1);
 });
 
 test("a row that was sent stays sendable after another failure, and an unchecked list stops the save", async ({ page }) => {
@@ -157,7 +176,7 @@ test("a row that was sent stays sendable after another failure, and an unchecked
   await save.click(); await expect(first).toHaveAttribute("data-state", "sent");
   await save.click(); await expect(first).toContainText("لم يُحفظ الدين");
   await page.route(CONTACTS, (r) => r.fulfill({ status: 403, json: { message: "no answer", code: "X" } }));
-  await save.click(); await expect(page.getByText("تعذر التأكد من الأسماء")).toBeVisible();
+  await save.click(); await expect(page.getByText("الشبكة ضعيفة، لم يُحفظ شيء")).toBeVisible();
   expect(made(calls)).toHaveLength(2);
   await page.unroute(CONTACTS);
   await save.click(); await expect(first).toHaveAttribute("data-state", "saved");
@@ -173,20 +192,20 @@ const mic = (page: Page, volume: number | "refused") => page.addInitScript((v) =
     return d.stream;
   };
 }, volume);
-async function openVoice(page: Page) {
+async function openSales(page: Page) {
   await page.goto("/");
   await page.locator(".p-fab").waitFor();
   await page.getByRole("button", { name: "المزيد" }).click();
   await page.getByRole("dialog").getByText("المبيعات والفواتير").click();
-  await page.getByRole("button", { name: "احكِ وهو يكتب" }).click();
-  return page.getByRole("dialog", { name: "احكِ وهو يكتب" });
 }
+const bar = (page: Page) => page.locator("[data-voice]");
+const doubt = (page: Page) => page.getByRole("dialog", { name: "أكمل الناقص" });
+/** One press on the microphone, a sentence, one press on ✓. */
 async function speak(page: Page) {
-  const s = page.getByRole("dialog", { name: "احكِ وهو يكتب" });
-  await s.getByRole("button", { name: "ابدأ الكلام" }).click();
-  await expect(s.getByRole("button", { name: "انتهيت" })).toBeVisible();
+  if (await bar(page).count() === 0) await page.getByRole("button", { name: "بيع بالصوت" }).click();
+  await expect(bar(page).getByRole("button", { name: "انتهيت" })).toBeVisible();
   await page.waitForTimeout(1200);
-  await s.getByRole("button", { name: "انتهيت" }).click();
+  await bar(page).getByRole("button", { name: "انتهيت" }).click();
 }
 const heard = { heard: "أبو محمد أخد 2 صابون ومي بالدين", intent: "sale", customer: "أبو محمد", payment: "credit", paid: "" };
 const said = (name: string, qty: string) => ({ said: name, qty, unit_price: "", line_total: "" });
@@ -202,11 +221,17 @@ for (const theme of ["light", "dark"]) {
     await page.route("https://mock.supabase.co/rest/v1/v_contacts_safe*", (r) => r.fulfill({ json: [{ id: "c1", name: "أبو محمد", kind: "customer", phone: null, currency: "SYP" }] }));
     const sent: Array<{ mode?: string; audio_base64?: string }> = [];
     await brain(page, [V1, V2], sent);
-    const s = await openVoice(page);
+    await openSales(page);
+    await page.getByRole("button", { name: "بيع بالصوت" }).click();
+    await expect(bar(page).getByRole("button", { name: "انتهيت" })).toBeVisible();
+    await page.waitForTimeout(500); await fits(page);
+    await page.screenshot({ path: `test-results/voice-bar-${theme}.png` });
     await speak(page);
+    const s = doubt(page);
     await expect(s.getByText(/أبو محمد أخد 2 صابون/)).toBeVisible();
     expect(Object.keys(sent[0]).sort()).toEqual(["audio_base64", "mime_type", "mode", "org_id"]); // no name leaves the phone
-    expect(sent[0].mode).toBe("speak"); expect(atob(sent[0].audio_base64!.slice(0, 16)).slice(0, 4)).toBe("RIFF");
+    expect(sent[0].mode).toBe("speak"); expect((sent[0] as { mime_type?: string }).mime_type).toBe("audio/webm");
+    expect(sent[0].audio_base64!.length).toBeLessThan(20_000); // small enough for a weak line
     await expect(s.getByRole("button", { name: "ضعها في الفاتورة" })).toBeDisabled();
     await expect(s.getByLabel("العدد: مي")).toHaveValue("");
     await expect(s.getByText("1 أو 10")).toBeVisible();
@@ -225,25 +250,64 @@ for (const theme of ["light", "dark"]) {
   });
 }
 
-test("silence is not sent, a refused microphone is explained, and what is not a sale fills nothing", async ({ page, context }) => {
-  await mic(page, 0);
-  await mockBackend(page);
-  const sent: unknown[] = [];
-  await brain(page, [{ ...heard, heard: "أبو محمد دفع 500", intent: "other", items: [] }, { ...heard, intent: "other", items: [] }], sent);
-  const s = await openVoice(page);
+test("a clear sale goes straight onto the invoice, with nothing to press but «بيع»", async ({ page }) => {
+  await mic(page, 0.4);
+  const calls = await mockBackend(page);
+  const plain = { ...heard, heard: "2 صابون", customer: "", payment: "unknown", items: [said("صابون", "2")] };
+  await brain(page, [plain, plain]);
+  await openSales(page); await speak(page);
+  const bill = page.getByRole("region", { name: "فاتورة البيع" });
+  await expect(bill).toContainText("صابون غار حلبي");
+  await expect(bar(page)).toHaveCount(0); await expect(doubt(page)).toHaveCount(0);
+  await expect(page.getByText("«2 صابون»")).toBeVisible();
+  expect(calls.filter((c) => c.fn === "record_shop_trade")).toHaveLength(0);
+  await page.getByRole("button", { name: "بيع", exact: true }).last().click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
+  expect(calls.find((c) => c.fn === "record_shop_trade")!.args).toMatchObject({ p_lines: [{ product_id: "p2", qty_milli: "2000", unit_minor: "150" }] });
+});
+
+test("a weak line is tried again quietly; ✕ closes at once; the same words can be sent again", async ({ page }) => {
+  await mic(page, 0.4); await mockBackend(page);
+  const plain = { ...heard, heard: "2 صابون", customer: "", payment: "unknown", items: [said("صابون", "2")] };
+  let n = 0, fail = 1;
+  const bodies: string[] = [];
+  await page.route(BRAIN, (r) => { n++; bodies.push(r.request().postDataJSON().audio_base64); return n <= fail ? r.abort("connectionreset") : r.fulfill({ json: { ok: true, quota: {}, reads: [plain, plain] } }); });
+  await openSales(page); await speak(page);
+  await expect(page.getByRole("region", { name: "فاتورة البيع" })).toContainText("صابون غار حلبي"); // the lost one was never mentioned
+  expect(n).toBe(2);
+  await page.getByRole("button", { name: "تفريغ" }).click();
+  n = 0; fail = 3; bodies.length = 0;
   await speak(page);
-  await expect(s.getByRole("alert")).toContainText("لم أسمع شيئاً");
+  await expect(bar(page).getByRole("alert")).toContainText("الشبكة ضعيفة", { timeout: 15_000 });
+  await bar(page).getByRole("button", { name: "أعد" }).click();
+  await expect(page.getByRole("region", { name: "فاتورة البيع" })).toContainText("صابون غار حلبي");
+  expect(new Set(bodies).size).toBe(1); expect(bodies).toHaveLength(4);
+  await page.getByRole("button", { name: "تفريغ" }).click();
+  await page.unroute(BRAIN);
+  await page.route(BRAIN, () => { /* never answers */ });
+  await speak(page);
+  await expect(bar(page)).toHaveAttribute("data-voice", "reading");
+  await bar(page).getByRole("button", { name: "إلغاء" }).click();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "بيع بالصوت" })).toBeVisible();
+});
+
+test("silence is not sent, a refused microphone is explained, and what is not a sale fills nothing", async ({ page, context }) => {
+  await mic(page, 0); await mockBackend(page);
+  const sent: unknown[] = [];
+  await brain(page, [], sent);
+  await openSales(page); await speak(page);
+  await expect(bar(page).getByRole("alert")).toContainText("لم أسمع شيئاً");
   expect(sent).toHaveLength(0);
   const two = await context.newPage();
-  await mic(two, "refused"); await mockBackend(two);
-  const t = await openVoice(two);
-  await t.getByRole("button", { name: "ابدأ الكلام" }).click();
-  await expect(t.getByRole("alert")).toContainText("بالميكروفون");
+  await mic(two, "refused"); await mockBackend(two); await openSales(two);
+  await two.getByRole("button", { name: "بيع بالصوت" }).click();
+  await expect(bar(two).getByRole("alert")).toContainText("بالميكروفون");
   const three = await context.newPage();
-  await mic(three, 0.4); await mockBackend(three); await brain(three, [{ ...heard, heard: "أبو محمد دفع 500", intent: "other", items: [] }, { ...heard, intent: "other", items: [] }]);
-  const u = await openVoice(three);
-  await speak(three);
-  await expect(u.getByRole("alert")).toContainText("أبو محمد دفع 500");
+  const paid = { ...heard, heard: "أبو محمد دفع 500", intent: "other", items: [] };
+  await mic(three, 0.4); await mockBackend(three); await brain(three, [paid, paid]);
+  await openSales(three); await speak(three);
+  await expect(bar(three).getByRole("alert")).toContainText("أبو محمد دفع 500");
 });
 
 test("speaking on top of an invoice never reprices what is there; a part payment is asked about", async ({ page }) => {
@@ -259,9 +323,8 @@ test("speaking on top of an invoice never reprices what is there; a part payment
   const bill = page.getByRole("region", { name: "فاتورة البيع" });
   await bill.getByLabel("السعر (SYP)").fill("1.40");
   await page.getByRole("button", { name: "طيّ الفاتورة" }).click();
-  await page.getByRole("button", { name: "احكِ وهو يكتب" }).click();
   await speak(page);
-  const s = page.getByRole("dialog", { name: "احكِ وهو يكتب" });
+  const s = doubt(page);
   await expect(s).toContainText("في الفاتورة منه 1");
   await expect(s).toContainText("سمعت أنه دفع 1");
   await expect(s.getByRole("button", { name: "ضعها في الفاتورة" })).toBeDisabled();
@@ -279,8 +342,8 @@ test("a number both readings lost is asked for, a lost word is pointed out", asy
   await mockBackend(page);
   const slip = { ...heard, heard: "أبو محمد أخذ الاثنين صابون وكيل الشايب الدين", items: [said("صابون", "1")] };
   await brain(page, [slip, slip]);
-  const s = await openVoice(page);
-  await speak(page);
+  await openSales(page); await speak(page);
+  const s = doubt(page);
   await expect(s.getByLabel("العدد: صابون")).toHaveValue("");
   await expect(s.getByText("(2؟)")).toBeVisible();
   await expect(s.locator("[data-missed]")).toContainText("الشايب");
@@ -293,14 +356,15 @@ test("nothing is sent before the owner agrees; a failed reading and a finished d
   let asked = 0;
   await page.route("https://mock.supabase.co/rest/v1/ai_consents*", (r) => r.fulfill({ json: null }));
   await page.route(BRAIN, (r) => { asked++; return r.fulfill({ status: 500, json: { error: asked === 1 ? "x" : "The free AI allowance of today is used up" } }); });
-  const s = await openVoice(page);
-  await expect(s.getByText("يلزم إذن صاحب المحل")).toBeVisible();
-  await expect(s.getByRole("button", { name: "ابدأ الكلام" })).toHaveCount(0);
-  await s.getByRole("button", { name: "أوافق" }).click();
+  await openSales(page);
+  await page.getByRole("button", { name: "بيع بالصوت" }).click();
+  await expect(page.getByText("يلزم إذن صاحب المحل")).toBeVisible();
+  await expect(bar(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "أوافق" }).click();
   expect(asked).toBe(0);
   await speak(page);
-  await expect(s.getByRole("alert")).toContainText("لم يُسجَّل شيء");
-  await speak(page);
-  await expect(s.getByRole("alert")).toContainText("3 صباحاً");
+  await expect(bar(page).getByRole("alert")).toContainText("أعد المحاولة");
+  await bar(page).getByRole("button", { name: "أعد" }).click(); // the same words again
+  await expect(bar(page).getByRole("alert")).toContainText("3 صباحاً");
   expect(asked).toBe(2);
 });

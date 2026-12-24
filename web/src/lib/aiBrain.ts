@@ -29,8 +29,8 @@ export type AiOcrResult = {
   items?: Array<{ name: string; qty: string; unit_price: string }>;
 };
 
-async function callBrain<T>(payload: Record<string, unknown>): Promise<T> {
-  const { data, error } = await supabase.functions.invoke("sama-ai-brain", { body: payload });
+async function callBrain<T>(payload: Record<string, unknown>, limits: { signal?: AbortSignal; timeout?: number } = {}): Promise<T> {
+  const { data, error } = await supabase.functions.invoke("sama-ai-brain", { body: payload, ...limits });
   if (error) {
     let detail = error.message;
     try {
@@ -58,8 +58,17 @@ export const invokeAiOcr = (orgId: string, imageBase64: string, mimeType: string
 
 /** Two readings of the same recording. The app compares them (lib/two-readings.ts). */
 type Reads = { ok: true; quota: AiQuota; reads: unknown[] };
-export const invokeSpeak = (orgId: string, audioBase64: string) =>
-  callBrain<Reads>({ org_id: orgId, mode: "speak", audio_base64: audioBase64, mime_type: "audio/wav" });
+/** A weak line loses requests: sent again by itself, quietly. Nothing is recorded by it, so a repeat is harmless. */
+export async function invokeSpeak(orgId: string, audioBase64: string, mimeType: string, signal: AbortSignal): Promise<Reads> {
+  for (let n = 1; ; n++) {
+    try { return await callBrain<Reads>({ org_id: orgId, mode: "speak", audio_base64: audioBase64, mime_type: mimeType }, { signal, timeout: 35_000 }); }
+    catch (e) {
+      if (signal.aborted || n === 3 || !/failed to send|fetch|network|timeout|abort|busy|too long; try/i.test(e instanceof Error ? e.message : String(e))) throw e;
+      await new Promise((r) => setTimeout(r, n * 1000));
+      if (signal.aborted) throw e;
+    }
+  }
+}
 
 export const invokeAiCfo = (orgId: string, question: string) =>
   callBrain<{ ok: true; model: string; quota: AiQuota; reply: string }>({
