@@ -16,6 +16,7 @@ import { checkForUpdate, type UpdateInfo } from "@/lib/app-update";
 import { installErrorReporting } from "@/lib/error-report";
 import { checkDevice, deviceLabel, rememberKicked, takeKicked } from "@/lib/device-session";
 import { isNative, openExternal } from "@/lib/native-share";
+import { forgetReminders, onReminderTap, refreshReminders } from "@/lib/debt-due";
 import { nativeGoogleSignIn } from "@/lib/native-oauth";
 import { loadUnread, SUPPORT_EVENT } from "@/lib/support";
 import { CONFIRMED_EVENT, announceNewShop, createShop, loadContext, loadRateDate, loadReceipt, loadToday, todayISO, reconcilePendingTrades, syncOutbox, subscriptionState, switchToLira, withQueuedToday, type ShopContext, type TodayFigures } from "@/lib/shop";
@@ -393,6 +394,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     return () => { live = false; document.removeEventListener("visibilitychange", onVisible); };
   }, [phase]);
   const todayFor = useRef("");
+  const [dueNow, setDueNow] = useState({ today: 0, late: 0 });
   const loadTodayFigures = useCallback(async () => {
     if (!ctx?.orgId) return;
     const day = todayISO();
@@ -415,7 +417,11 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       if (!isNetworkError(m)) notify("err", m);
     }
     setTodayBusy(false);
+    // The debts were just read: the phone's reminders follow them (paid ones go, the amounts change).
+    const due = await refreshReminders(supabase, ctx).catch(() => null);
+    if (due && todayFor.current === k) setDueNow(due);
   }, [ctx, notify]);
+  useEffect(() => { if (phase === "login") { setDueNow({ today: 0, late: 0 }); void forgetReminders(); } }, [phase]);
   useEffect(() => { if (phase === "ready") void loadTodayFigures(); }, [phase, loadTodayFigures, todayKey]);
   useEffect(() => { if (phase === "ready") { warmUp(); void announceNewShop(supabase); } }, [phase]);
   const changed = useCallback(() => setTodayKey((k) => k + 1), []);
@@ -480,6 +486,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   // Scan & sell opens the camera where the seller is; the item shows in a half-screen sheet.
   // Back from any section returns to the dashboard; only Back on the dashboard leaves the app.
   useBackLayer(phase === "ready" && tab !== "home", () => setTab("home"));
+  useEffect(() => (phase === "ready" ? onReminderTap(() => go("debts")) : undefined), [phase, go]);
   const [scanRequest, setScanRequest] = useState(0);
   const [pendingCode, setPendingCode] = useState<string | null>(null);
   // On the sale screen the scan adds to the invoice being built there instead.
@@ -552,9 +559,11 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
     if (today && fullAccess) for (const p of today.lowStock.slice(0, 5)) list.push({ id: `low-${p.name}`, tone: "blue", title: tr(`«${p.name}» ينفد`, `"${p.name}" is running low`), body: tr("راجع الكمية في المخزون.", "Check the quantity in Inventory."), action: () => go("stock") });
     if (today?.profit?.estimated) list.push({ id: "estimated", tone: "gold", title: tr("ربح اليوم تقديري", "Today's profit is an estimate"), body: tr("بعض الأصناف المبيعة بلا سعر شراء مسجّل.", "Some items sold have no recorded purchase cost."), action: fullAccess ? () => go("buy") : undefined });
     if (fullAccess && rateDate !== undefined && needsTodayRate(rateDate, todayISO())) list.push({ id: "rate-today", tone: "gold", title: tr("اكتب سعر صرف اليوم", "Set today's exchange rate"), body: tr("يُحفظ مع كل عملية اليوم.", "It is saved with every operation today."), action: () => setFxOpen(true) });
+    if (dueNow.today) list.push({ id: "due-today", tone: "gold", title: tr("موعد تسديد اليوم", "Payments due today"), body: tr(dueNow.today === 1 ? "زبون واحد وعد أن يسدد اليوم." : `${dueNow.today} زبائن وعدوا أن يسددوا اليوم.`, `${dueNow.today} promised to pay today.`), action: () => go("debts") });
+    if (dueNow.late) list.push({ id: "due-late", tone: "red", title: tr("تأخروا عن موعدهم", "Late payments"), body: tr(dueNow.late === 1 ? "زبون واحد تأخر عن موعد التسديد." : `${dueNow.late} زبائن تأخروا عن موعد التسديد.`, `${dueNow.late} are late to pay.`), action: () => go("debts") });
     if (today && today.owedToMe > 0n) list.push({ id: "receivables", tone: "green", title: tr("الديون", "Debts"), body: tr("ذكّرهم بواتساب من شاشة الديون.", "Send WhatsApp reminders from Debts."), action: () => go("debts") });
     return list;
-  }, [ctx, sub, today, fullAccess, go, tr, rateDate, support]);
+  }, [ctx, sub, today, fullAccess, go, tr, rateDate, support, dueNow]);
 
   if (!isSupabaseConfigured) {
     return <Shell><p className="pt-20 text-center text-[var(--p-red)]">{tr("التطبيق غير مربوط بقاعدة البيانات.", "The app is not connected to its database.")}</p></Shell>;

@@ -24,6 +24,9 @@ import type { LinkedDebt } from "@/lib/linked-debt";
 import { cacheKey, isLocalId, loadCache, mayQueue, saveCache } from "@/lib/outbox";
 import { isOffline } from "@/lib/offline-read";
 import { saveWait } from "@/lib/save-wait";
+import { loadDues, savedDues, setDue, type Due } from "@/lib/debt-plan";
+import { mayRemind, refreshReminders } from "@/lib/debt-due";
+import { DuePicker, dueText } from "./DueDay";
 import { isNetworkError } from "@/lib/op-key";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
 import { DualPrice, dualText, Money as FxMoney, otherOf, FxBadge, FxHint, PayField, useDual } from "@/components/premium/fx";
@@ -32,7 +35,7 @@ import {
   clock, debtReminderText, dialCodeFor, lineTotal, normalizePhone, qtyText, receiptText, whatsappLink,
   type Receipt,
 } from "@/lib/share";
-import {
+import { todayISO,
   cartTotal, categoriesOf, listContacts, getLinkedDebt, receiveLinkedPayment, LOST_CONNECTION, listProducts, recordExpense, recordTrade, settleBalance, syncOutbox,
   queueOfflineTrade, queueOfflineExpense, queueOfflinePayment, offlineBalances, saveBalancesCopy, loadBalancesCopy,
   offlineProducts, offlineContacts, queueOfflineContact, addContactAnyway, canKeepOffline, resolvedTrade, loadDebtsOnline,
@@ -149,6 +152,8 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const [newPerson, setNewPerson] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [pay, setPay] = useState("");
+  // The day the customer said he will pay the rest of this sale; it only reminds.
+  const [dueDay, setDueDay] = useState("");
   const [busy, setBusy] = useState(false);
   // The invoice sheet opens with the first item; one press of «بيع» records it once (inFlight).
   const [sheetOpen, setSheetOpen] = useState(true);
@@ -164,6 +169,19 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const maySayCost = sales && ["owner", "admin", "accountant"].includes(ctx.role);
   const needsCost = (l: DraftLine) => maySayCost && (!!l.askCost || // A scanned code becomes a saved item of that name only when that item has no code of its own (0100).
     (!l.productId && !products.some((p) => p.name.trim().toLowerCase() === l.name.trim().toLowerCase() && (!l.barcode || /^QK-/.test(p.sku ?? "")))));
+
+  /** After a credit sale is recorded or kept: his day goes with him. It never holds the sale back. */
+  const rememberDue = (who: string | null) => {
+    const day = dueDay;
+    setDueDay("");
+    if (!sales || !credit || !who || !day) return;
+    void (async () => {
+      const allowed = await mayRemind(true);
+      await setDue(supabase, ctx, who, day);
+      await refreshReminders(supabase, ctx);
+      if (!allowed) notify("ok", tr("حُفظ الموعد ويظهر في الديون. لتصلك الإشعارات اسمح بها من إعدادات الهاتف.", "The day is saved and shown in Debts. To be notified, allow notifications in the phone's settings."));
+    })().catch((e) => notify("err", errText(e, tr)));
+  };
 
   const load = useCallback(async () => {
     // The saved copy shows at once (weak connection); the fresh list replaces it when it arrives.
@@ -436,6 +454,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
           ? tr("حُفظ البيع على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Sale saved on this device; it will be sent when the internet is back.")
           : tr("حُفظ الشراء على الجهاز وسيُرسل تلقائياً عند عودة الإنترنت.", "Purchase saved on this device; it will be sent when the internet is back."));
         setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay("");
+        rememberDue(paid < total ? who : null);
         onDone();
       };
       if (own) {
@@ -473,6 +492,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         : sales ? tr("تم البيع", "Sale recorded") : tr("تم الشراء", "Purchase recorded"));
       if (sales) imageMatch.learn(cart.flatMap((l) => (l.productId ? [l.productId] : [])));
       setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay("");
+      rememberDue(paid < total ? contactId : null);
       void load();
       onDone();
       openReceipt(done.invoiceId, true);
@@ -561,7 +581,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                 <span className="min-w-0 flex-1 truncate text-[16px] font-bold">{sales ? tr("فاتورة البيع", "Sale invoice") : tr("فاتورة الشراء", "Purchase invoice")}</span>
                 {sheetOpen ? <ChevronDown className="h-5 w-5 shrink-0 text-[var(--muted)]" /> : <ChevronUp className="h-5 w-5 shrink-0 text-[var(--muted)]" />}
               </button>
-              <button type="button" className="shrink-0 px-1 text-[13px] font-semibold text-[var(--muted)]" onClick={() => { setLines([]); setCredit(false); setPay(""); }}>{tr("تفريغ", "Clear")}</button>
+              <button type="button" className="shrink-0 px-1 text-[13px] font-semibold text-[var(--muted)]" onClick={() => { setLines([]); setCredit(false); setPay(""); setDueDay(""); }}>{tr("تفريغ", "Clear")}</button>
             </div>
             {sheetOpen && (
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 pt-1">
@@ -631,6 +651,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                 </div>
               )}
               <PayField ctx={ctx} total={total} value={pay} onChange={setPay} mode="credit" sales={sales} />
+              {sales && ctx.role !== "viewer" && <DuePicker value={dueDay} onChange={setDueDay} />}
             </div>
           )}
           {!sales && ownMoney && !credit && (
@@ -750,6 +771,23 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
   const [linkedKnown, setLinkedKnown] = useState(false);
   // Until the first answer (or a saved copy) nothing is claimed about who owes what.
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  const lang = useLang();
+  const [dues, setDues] = useState<Due[]>(() => savedDues(ctx));
+  const [dueBusy, setDueBusy] = useState(false);
+  useEffect(() => { let live = true; void loadDues(supabase, ctx).then((d) => { if (live) setDues(d); }); return () => { live = false; }; }, [ctx]);
+  const dueOf = (id: string) => dues.find((d) => d.contactId === id)?.date ?? "";
+  async function changeDue(id: string, date: string) {
+    setDueBusy(true);
+    try {
+      const allowed = date ? await mayRemind(true) : true;
+      await setDue(supabase, ctx, id, date || null);
+      setDues(savedDues(ctx));
+      await refreshReminders(supabase, ctx);
+      if (date) notify("ok", allowed ? tr("حُفظ الموعد. يصلك إشعار في ذلك اليوم الساعة 10 صباحاً ولو كان التطبيق مغلقاً.", "Saved. You are notified that day at 10 in the morning, even with the app closed.")
+        : tr("حُفظ الموعد ويظهر هنا. لتصلك الإشعارات افتح تطبيق أندرويد واسمح بها.", "Saved and shown here. To be notified, use the Android app and allow notifications."));
+    } catch (e) { setDues(savedDues(ctx)); notify("err", errText(e, tr)); }
+    setDueBusy(false);
+  }
   const load = useCallback(async () => {
     const copy = loadBalancesCopy(ctx);
     setSavedLinked(new Set(loadCache<string>(linkedIdsKey)));
@@ -877,6 +915,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">{b.name}</span>
                 {b.phone && <span className="num text-xs text-[var(--muted)]">{b.phone}</span>}
+                {b.side === "receivable" && dueOf(b.contactId) && <span className={`block text-[13px] font-bold ${dueOf(b.contactId) <= todayISO() ? "text-[var(--p-red)]" : "text-[var(--p-royal,#1D4ED8)]"}`} data-due>{dueText(dueOf(b.contactId), tr, lang)}</span>}
               </span>
               <span className="text-end">
                 <DualPrice ctx={ctx} minor={b.amount} className="text-end font-bold" />
@@ -907,6 +946,7 @@ export function DebtsScreen({ ctx, notify, onDone, onStatement }: Base & {
                     </p>
                   );
                 })()}
+                {b.side === "receivable" && ctx.role !== "viewer" && <DuePicker value={dueOf(b.contactId)} busy={dueBusy} onChange={(d) => void changeDue(b.contactId, d)} />}
                 <div className="flex gap-2">
                   {b.side === "receivable" && (
                     <button onClick={() => remindImage(b)} disabled={!!card} className="btn btn-soft flex-1">
