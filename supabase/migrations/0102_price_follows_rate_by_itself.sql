@@ -87,11 +87,13 @@ create trigger products_follow_rate_auto before insert or update of price_minor,
 
 -- Prices move only when the rate in force really changed: not for a rate of an earlier day, of another
 -- currency, or the same rate saved again (each of these used to round typed prices to the shop's step).
--- And a rate that corrects a slip of the same day (16 for 160) moves nothing that was priced under the
--- slip: those items are tied to the corrected rate at the price they have.
+-- And a rate that corrects a slip (16 for 160) moves nothing that was priced under the slip: those items
+-- are tied to the corrected rate at the price they have. The rate before was a slip when it stands four
+-- times or more away from what the shop used before it and the new one is near that again, or when it was
+-- all the shop ever had and the new one is four times away. Items priced under a good rate need none of this: they come back by the proportion itself.
 create or replace function public.exchange_rates_reprice() returns trigger
 language plpgsql security definer set search_path = public, extensions, pg_temp as $$
-declare v_n integer; v_now uuid; v_prev public.exchange_rates%rowtype;
+declare v_n integer; v_now uuid; v_prev public.exchange_rates%rowtype; v_before numeric; v_slip boolean;
 begin
   select id into v_now from public.exchange_rates
   where org_id = new.org_id and base_currency = new.base_currency and quote_currency = new.quote_currency and rate_date <= public.shop_today()
@@ -104,11 +106,17 @@ begin
   if v_prev.id is not null then
     -- A rate written ahead for a later day was never applied: only one entered on or after its own day was.
     if v_prev.rate = new.rate and v_prev.rate_date <= (v_prev.created_at at time zone 'Asia/Damascus')::date then return null; end if;
-    if v_prev.rate_date = new.rate_date and (new.rate >= v_prev.rate * 4 or v_prev.rate >= new.rate * 4) then
+    select rate into v_before from public.exchange_rates
+    where org_id = new.org_id and base_currency = new.base_currency and quote_currency = new.quote_currency and rate_date <= public.shop_today()
+      and id <> new.id and (rate >= v_prev.rate * 2 or v_prev.rate >= rate * 2)
+    order by rate_date desc, seq desc limit 1;
+    if v_before is null then v_slip := new.rate >= v_prev.rate * 4 or v_prev.rate >= new.rate * 4;
+    else v_slip := (v_prev.rate >= v_before * 4 or v_before >= v_prev.rate * 4) and new.rate < v_before * 2 and v_before < new.rate * 2; end if;
+    if v_slip then
       update public.products set follow_rate = new.rate, follow_price_minor = price_minor,
         list_price_minor = round(price_minor::numeric / new.rate * power(10::numeric,
           (select decimals from public.currencies where code = new.base_currency) - (select decimals from public.currencies where code = new.quote_currency)))::bigint
-      where org_id = new.org_id and list_currency = new.base_currency and currency = new.quote_currency and follow_rate = v_prev.rate and price_minor > 0;
+      where org_id = new.org_id and list_currency = new.base_currency and currency = new.quote_currency and follow_rate < v_prev.rate * 2 and v_prev.rate < follow_rate * 2 and price_minor > 0;
     end if;
   end if;
   v_n := public.reprice_list_products(new.org_id, new.base_currency);

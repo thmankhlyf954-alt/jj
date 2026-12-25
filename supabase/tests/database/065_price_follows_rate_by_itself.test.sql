@@ -12,7 +12,7 @@ end $$;
 grant execute on function public.test_as(uuid) to authenticated;
 insert into auth.users(id, email) values ('c6500000-0000-0000-0000-000000000001', 'owner@t65.local'), ('c6500000-0000-0000-0000-000000000002', 'cashier@t65.local'),
  ('c6500000-0000-0000-0000-000000000003', 'usd@t65.local'),
- ('c6500000-0000-0000-0000-000000000004', 'review@t65.local'), ('c6500000-0000-0000-0000-000000000005', 'slip@t65.local');
+ ('c6500000-0000-0000-0000-000000000004', 'review@t65.local'), ('c6500000-0000-0000-0000-000000000005', 'slip@t65.local'), ('c6500000-0000-0000-0000-000000000006', 'slip2@t65.local');
 select public.test_as('c6500000-0000-0000-0000-000000000001');
 select set_config('t.org', public.create_organization('Follow 065', 'SYP')::text, true);
 reset role;
@@ -110,6 +110,37 @@ select is(pg_temp.s(before), '110000/USD/false', 'and it follows from the correc
 select pg_temp.rate('1760');
 select pg_temp.rate('176');
 select is(pg_temp.s(before), '110000/USD/false', 'a slip later in the day leaves no trace either') from x;
+
+select pg_temp.rate('1760');
+create temp table z as select pg_temp.item('later', '3000') as later;
+reset role;
+alter table public.exchange_rates disable trigger user;
+update public.exchange_rates set rate_date = rate_date - 1 where org_id = pg_temp.o();
+alter table public.exchange_rates enable trigger user;
+select public.test_as('c6500000-0000-0000-0000-000000000005');
+select is(pg_temp.s(before), '110000/USD/false', 'the same slip once more does not even move the price') from x;
+select pg_temp.rate('176');
+select is(pg_temp.s(before), '110000/USD/false', 'corrected only the next day: the price is back') from x;
+select is(pg_temp.s(later), '3000/USD/false', 'and an item priced under the slip keeps its price') from z;
+select pg_temp.rate('750'); select pg_temp.rate('182');
+select is(pg_temp.s(before), '113750/USD/false', 'a slip and a correction to a new rate: exactly the proportion') from x;
+
+-- The reviewer's sequences on a fresh shop: 160 is right, then slips.
+select public.test_as('c6500000-0000-0000-0000-000000000006');
+select set_config('t.org', public.create_organization('Slip2 065', 'SYP')::text, true);
+select pg_temp.rate('160');
+create temp table a1 as select pg_temp.item('good', '100000') as good;
+select pg_temp.rate('650'); select pg_temp.rate('165');
+select is(pg_temp.s(good), '100000/USD/false', '160, 650, 165: the price is not cut to a quarter') from a1;
+select pg_temp.rate('1600');
+create temp table a2 as select pg_temp.item('new1', '5000') as new1;
+select pg_temp.rate('1610'); select pg_temp.rate('165');
+select is(pg_temp.s(good), '100000/USD/false', 'two slips in a row and back') from a1;
+select ok((select price_minor between 5000 and 5100 from public.products where id = new1), 'an item priced between two slips keeps its price') from a2;
+select pg_temp.rate('330');
+select is(pg_temp.s(good), '200000/USD/false', 'a real rise still doubles it') from a1;
+select pg_temp.rate('700'); select pg_temp.rate('1500');
+select ok((select price_minor between 909000 and 909200 from public.products where id = good), 'and a real climb is followed to its end') from a1;
 
 -- A dollar shop is untouched.
 select public.test_as('c6500000-0000-0000-0000-000000000003');
