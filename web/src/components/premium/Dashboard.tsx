@@ -11,7 +11,7 @@ import { loadRecent, type RecentItem, type ShopContext, type TodayFigures } from
 import { Icon3D, type Icon3DName } from "./Icon3D";
 import { useLang, useTr } from "./i18n";
 import type { Tab } from "./types";
-import { SectionGrid, type QuickAction } from "./Chrome";
+import { BrandLine, SectionGrid, SectionsTitle, type QuickAction } from "./Chrome";
 import type { NavEntry } from "./nav";
 import { versionLabel } from "@/lib/app-update";
 
@@ -119,7 +119,7 @@ export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, g
         <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:gap-2.5">
           {shortcuts.map((a, i) => (
             <button key={a.id} type="button" onClick={a.run}
-              className={`p-tile !min-h-[64px] !flex-row !justify-start !gap-2 !px-2 !py-1.5 text-start ${i === 0 ? "!border-[var(--p-royal)] ring-1 ring-[var(--p-royal)]" : ""}`}>
+              className={`p-tile p-sky !min-h-[64px] !flex-row !justify-start !gap-2 !px-2 !py-1.5 text-start ${i === 0 ? "!border-[var(--p-royal)] ring-1 ring-[var(--p-royal)]" : ""}`}>
               <Icon3D name={a.icon} tile={a.tile} size={44} />
               <span className="min-w-0">
                 <span className="block text-[14.5px] font-bold leading-snug">{tr(a.ar, a.en)}</span>
@@ -128,7 +128,7 @@ export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, g
             </button>
           ))}
           {onDebtLink && (
-            <button type="button" onClick={onDebtLink} className="p-tile col-span-full !min-h-[56px] !flex-row !justify-start !gap-2 !px-2 !py-1.5 !text-start">
+            <button type="button" onClick={onDebtLink} className="p-tile p-sky col-span-full !min-h-[56px] !flex-row !justify-start !gap-2 !px-2 !py-1.5 !text-start">
               <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[13px] bg-[#0F8A4B] text-white"><QrCode className="h-6 w-6" aria-hidden /></span>
               <span className="min-w-0">
                 <span className="block text-[14.5px] font-bold leading-snug">{tr("رابط ديون الزبون", "Customer debt link")}</span>
@@ -141,6 +141,7 @@ export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, g
 
       {/* Phones: every section on the home screen itself. */}
       <section className="lg:hidden" aria-label={tr("كل الأقسام", "All sections")}>
+        <div className="mb-2 mt-1"><SectionsTitle /></div>
         <SectionGrid entries={sections} onPick={onSection} />
       </section>
 
@@ -210,6 +211,7 @@ export function Dashboard({ ctx, today, todayBusy, onRefreshToday, fullAccess, g
           </div>
         </section>
       )}
+      <div className="p-home-foot lg:hidden"><BrandLine /></div>
     </div>
   );
 }

@@ -45,6 +45,7 @@ import { Dashboard } from "@/components/premium/Dashboard";
 import type { Appearance } from "@/components/premium/SystemScreens";
 import { hasHabits, rankActions, recordUse, type ActionId } from "@/components/premium/usage";
 import { Icon3D, SamaLogo, type Icon3DName } from "@/components/premium/Icon3D";
+import { paintStatusBar } from "@/lib/status-bar";
 import "./shop.css";
 import "@/components/premium/premium.css";
 
@@ -214,6 +215,8 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const openSearch = useCallback(() => { setSearchUsed(true); setSearchOpen(true); }, []);
   const [collapsed, setCollapsed] = useState(false);
   const [appearance, setAppearance, dark] = useAppearance();
+  const darkTop = dark || phase === "login" || (phase === "ready" && tab === "home");
+  useEffect(() => paintStatusBar(darkTop), [darkTop]);
   const [receipt, setReceipt] = useState<{ data: Receipt; fresh: boolean } | null>(null);
   const [statement, setStatement] = useState<{ id: string; name: string; phone: string | null; side: "receivable" | "payable" } | null>(null);
   const [fxOpen, setFxOpen] = useState(false);
@@ -719,7 +722,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
           onToggle={() => setCollapsed((c) => { writeStore("sama-sidebar", c ? "open" : "collapsed"); return !c; })}
           planTitle={planTitle} planLine={planLine} onPlan={() => setSheet("subscription")} />
         <div className="p-main">
-          <Topbar title={group ? tr(...group.title) : tr(...TITLES[tab])} subtitle={`${ctx.orgName}${branchName ? ` · ${branchName}` : ""}${tab === "home" ? ` · ${dateText(new Date(), lang)}` : ""}`}
+          <Topbar brand={tab === "home"} onNotes={() => setSheet("notes")} title={group ? tr(...group.title) : tr(...TITLES[tab])} subtitle={`${ctx.orgName}${branchName ? ` · ${branchName}` : ""}${tab === "home" ? ` · ${dateText(new Date(), lang)}` : ""}`}
             onSearch={() => openSearch()} notes={notes} userName={userName} orgName={ctx.orgName} email={accountName(ctx.email)}
             currency={ctx.currency} onCurrency={fullAccess ? () => setFxOpen(true) : undefined}
             lang={lang} onLang={() => setLang(lang === "ar" ? "en" : "ar")} dark={dark} onTheme={() => setAppearance(dark ? "light" : "dark")}
@@ -803,8 +806,9 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
         </div>
       </div>
 
-      <BottomNav active={tab === "home" ? "home" : sheet === "more" ? "more" : "other"} onHome={() => go("home")} onSearch={() => openSearch()}
-        onAdd={() => { recordUse(ctx.orgId, ctx.userId, "scan"); scanSell(); }} onNotes={() => setSheet("notes")} onMore={() => setSheet("more")} noteCount={notes.length} />
+      <BottomNav onHome={() => go("home")} onDebts={() => go("debts")} onStock={fullAccess ? () => go("stock") : undefined} onSearch={() => openSearch()}
+        active={tab === "home" ? "home" : tab === "debts" || tab === "contacts" || tab === "partners" ? "debts" : tab === "stock" || tab === "buy" ? "stock" : sheet === "more" ? "more" : "other"}
+        onAdd={() => { recordUse(ctx.orgId, ctx.userId, "scan"); scanSell(); }} onMore={() => setSheet("more")} />
 
       <ScanSell ctx={ctx} request={scanRequest} notify={notify} onDone={changed} openReceipt={(id) => void openReceipt(id)} onUnknown={sellUnknown} />
       {searchUsed && <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} ctx={ctx} notify={notify} fullAccess={fullAccess}
@@ -813,16 +817,13 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       {sheet === "add" && <AddSheet actions={actions} onClose={() => setSheet(null)} />}
       {sheet === "notes" && <PSheet title={tr("الإشعارات وسجل العمليات", "Notifications & history")} onClose={() => setSheet(null)}><NotesAndHistory ctx={ctx} notes={notes} onPick={() => setSheet(null)} /></PSheet>}
       {sheet === "more" && (
-        <MoreSheet entries={entries} onPick={pickEntry} onClose={() => setSheet(null)} footer={
-          <>
-            <MenuButton icon={<Icon3D name="language" size={26} />} onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{lang === "ar" ? "English" : "العربية"}</MenuButton>
-            <MenuButton icon={<Icon3D name="subscription" size={26} />} onClick={() => setSheet("subscription")}>
-              <span className="min-w-0 flex-1"><span className="block">{tr("الاشتراك", "Subscription")}</span><span className="block truncate text-xs font-medium text-[var(--p-muted)]">{planLine}</span></span>
-            </MenuButton>
-            {ctx.isPlatformOwner && <MenuButton icon={<KeyRound className="h-5 w-5 text-[var(--p-gold)]" />} onClick={() => go("owner")}>{tr("إدارة الاشتراكات", "Manage subscriptions")}</MenuButton>}
-            <MenuButton icon={<LogOut className="h-5 w-5" />} danger onClick={() => { setSheet(null); signOut(); }}>{tr("تسجيل الخروج", "Sign out")}</MenuButton>
-          </>
-        } />
+        <MoreSheet entries={entries} onPick={pickEntry} onClose={() => setSheet(null)}
+          onSearch={() => { setSheet(null); openSearch(); }} onSignOut={() => { setSheet(null); signOut(); }}
+          strip={[
+            { id: "lang", icon: <Icon3D name="language" size={26} />, title: lang === "ar" ? "English" : "العربية", run: () => setLang(lang === "ar" ? "en" : "ar") },
+            { id: "plan", icon: <Icon3D name="subscription" size={26} />, title: tr("الاشتراك", "Subscription"), hint: planLine, run: () => setSheet("subscription") },
+            ...(ctx.isPlatformOwner ? [{ id: "codes", icon: <KeyRound className="h-[22px] w-[22px] text-[var(--p-gold)]" />, title: tr("إدارة الاشتراكات", "Manage subscriptions"), run: () => go("owner") }] : []),
+          ]} />
       )}
       {sheet === "subscription" && <SubscriptionSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} onChanged={() => void refresh()} />}
       {sheet === "staff" && <StaffSheet ctx={ctx} notify={notify} onClose={() => setSheet(null)} />}

@@ -3,7 +3,7 @@
 // bottom navigation with the prominent "add" button (phones), and the add / more sheets.
 import { useBackLayer } from "@/lib/use-back-layer";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bell, ChevronsLeft, ChevronsRight, Home, Moon, ScanLine, Search, Sun, X } from "lucide-react";
+import { Bell, ChevronLeft, ChevronsLeft, ChevronsRight, HandCoins, Home, LayoutGrid, LogOut, Moon, ScanLine, Search, Sun, Warehouse, X } from "lucide-react";
 import { Icon3D, SamaLogo, type Icon3DName, type Icon3DTone } from "./Icon3D";
 import { useLang, useTr } from "./i18n";
 import type { NavEntry } from "./nav";
@@ -105,7 +105,11 @@ export function NotificationsList({ notes, onPick }: { notes: Note[]; onPick: ()
 }
 
 /* ---------------- Top bar ---------------- */
-export function Topbar({ title, subtitle, onSearch, notes, userName, orgName, email, currency, onCurrency, lang, onLang, dark, onTheme, profileMenu }: {
+export function Topbar({ brand, onNotes, title, subtitle, onSearch, notes, userName, orgName, email, currency, onCurrency, lang, onLang, dark, onTheme, profileMenu }: {
+  /** The home screen on a phone: the same bar in the brand's navy. */
+  brand?: boolean;
+  /** Phones: the bell in the corner opens the notifications sheet. */
+  onNotes: () => void;
   title: string; subtitle: string; onSearch: () => void; notes: Note[];
   userName: string; orgName: string; email: string; currency: string; onCurrency?: () => void;
   lang: "ar" | "en"; onLang: () => void; dark: boolean; onTheme: () => void;
@@ -118,11 +122,15 @@ export function Topbar({ title, subtitle, onSearch, notes, userName, orgName, em
   const profRef = useOutside(profOpen, () => setProfOpen(false));
   const initial = (userName.trim()[0] ?? "S").toUpperCase();
   return (
-    <header className="p-topbar">
-      {/* Phone: a large logo and the theme button; the menu is «المزيد» in the bottom bar. */}
-      <div className="flex flex-1 items-center justify-between gap-3 lg:hidden">
-        <SamaLogo size={46} withText oneLine textTone={dark ? "light" : "dark"} />
-        <div className="flex items-center gap-2">
+    <header className={`p-topbar ${brand ? "is-brand" : ""}`}>
+      {/* Phone: the bell in the corner, a large logo and the theme button; the menu is «المزيد» in the bottom bar. */}
+      <div className="flex min-w-0 flex-1 items-center justify-between gap-1.5 lg:hidden">
+        <button type="button" className="p-icon-btn relative !h-11 !w-11 shrink-0" onClick={onNotes} aria-label={tr("الإشعارات", "Notifications")}>
+          <Bell className="h-5 w-5" />
+          {notes.length > 0 && <span className="p-badge">{notes.length}</span>}
+        </button>
+        <SamaLogo size={42} withText oneLine textTone={dark || brand ? "light" : "dark"} />
+        <div className="flex shrink-0 items-center gap-2">
           <button type="button" className="p-icon-btn !h-11 !w-11" onClick={onTheme} aria-label={dark ? tr("الوضع الفاتح", "Light mode") : tr("الوضع الليلي", "Dark mode")}>
             {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
           </button>
@@ -190,23 +198,24 @@ export function Topbar({ title, subtitle, onSearch, notes, userName, orgName, em
 }
 
 /* ---------------- Bottom navigation (phones) ---------------- */
-export function BottomNav({ active, onHome, onSearch, onAdd, onNotes, onMore, noteCount }: {
-  active: "home" | "more" | "other"; onHome: () => void; onSearch: () => void; onAdd: () => void; onNotes: () => void; onMore: () => void; noteCount: number;
+export function BottomNav({ active, onHome, onDebts, onAdd, onStock, onSearch, onMore }: {
+  active: "home" | "debts" | "stock" | "more" | "other"; onHome: () => void; onDebts: () => void; onAdd: () => void;
+  /** Left out for a role that may not open the inventory: search stands there instead. */
+  onStock?: () => void; onSearch: () => void; onMore: () => void;
 }) {
   const tr = useTr();
   return (
     <nav className="p-bottomnav" aria-label={tr("التنقل", "Navigation")}>
       <div className="p-bn-grid">
         <button type="button" className="p-bn-item" onClick={onHome} aria-current={active === "home" ? "page" : undefined}><Home className="h-[22px] w-[22px]" />{tr("الرئيسية", "Home")}</button>
-        <button type="button" className="p-bn-item" onClick={onSearch}><Search className="h-[22px] w-[22px]" />{tr("البحث", "Search")}</button>
+        <button type="button" className="p-bn-item" onClick={onDebts} aria-current={active === "debts" ? "page" : undefined}><HandCoins className="h-[22px] w-[22px]" />{tr("الديون", "Debts")}</button>
         <div className="flex flex-col items-center">
           <button type="button" className="p-fab" onClick={onAdd} aria-label={tr("بيع بالكاميرا", "Scan & sell")}><ScanLine className="h-8 w-8" strokeWidth={2.4} /></button>
           <button type="button" className="p-fab-label" onClick={onAdd} tabIndex={-1} aria-hidden="true">{tr("بيع بالكاميرا", "Scan & sell")}</button>
         </div>
-        <button type="button" className="p-bn-item" onClick={onNotes}>
-          <span className="relative"><Bell className="h-[22px] w-[22px]" />{noteCount > 0 && <span className="p-badge !-top-2 !h-[18px] !min-w-[18px] !text-[10px]">{noteCount}</span>}</span>
-          {tr("الإشعارات", "Alerts")}
-        </button>
+        {onStock
+          ? <button type="button" className="p-bn-item" onClick={onStock} aria-current={active === "stock" ? "page" : undefined}><Warehouse className="h-[22px] w-[22px]" />{tr("المخزون", "Stock")}</button>
+          : <button type="button" className="p-bn-item" onClick={onSearch}><Search className="h-[22px] w-[22px]" />{tr("البحث", "Search")}</button>}
         <button type="button" className="p-bn-item" onClick={onMore} aria-current={active === "more" ? "page" : undefined}>
           <span className="flex h-[22px] items-center gap-[3px]"><i className="h-[5px] w-[5px] rounded-full bg-current" /><i className="h-[5px] w-[5px] rounded-full bg-current" /><i className="h-[5px] w-[5px] rounded-full bg-current" /></span>
           {tr("المزيد", "More")}
@@ -217,7 +226,7 @@ export function BottomNav({ active, onHome, onSearch, onAdd, onNotes, onMore, no
 }
 
 /* ---------------- Sheets ---------------- */
-export function PSheet({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function PSheet({ title, onClose, children, wide, brand, extra }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; brand?: boolean; /** Beside the close button. */ extra?: ReactNode }) {
   const tr = useTr();
   useBackLayer(true, onClose); // the phone's Back button closes the sheet
   useEffect(() => {
@@ -228,11 +237,14 @@ export function PSheet({ title, onClose, children, wide }: { title: string; onCl
   return (
     <div className="fixed inset-0 z-50 flex flex-col justify-end lg:items-center lg:justify-center" role="dialog" aria-modal="true" aria-label={title}>
       <button type="button" className="p-sheet-backdrop absolute inset-0" aria-label={tr("إغلاق", "Close")} onClick={onClose} />
-      <div className={`p-sheet relative w-full px-4 pb-[max(env(safe-area-inset-bottom),18px)] pt-3 ${wide ? "lg:max-w-2xl" : "lg:max-w-lg"}`}>
+      <div className={`p-sheet ${brand ? "is-brand" : ""} relative w-full px-4 pb-[max(env(safe-area-inset-bottom),18px)] pt-3 ${wide ? "lg:max-w-2xl" : "lg:max-w-lg"}`}>
         <div className="mb-2 flex justify-center lg:hidden"><span className="h-1 w-10 rounded-full bg-[var(--p-line)]" /></div>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-lg font-bold">{title}</h2>
-          <button type="button" onClick={onClose} className="p-icon-btn !h-9 !w-9 !rounded-xl" aria-label={tr("إغلاق", "Close")}><X className="h-5 w-5" /></button>
+        <div className={`mb-3 flex items-center justify-between gap-2 ${brand ? "p-brand-head" : ""}`}>
+          <h2 className={brand ? "p-title-pill" : "text-lg font-bold"}>{brand && <LayoutGrid className="h-[18px] w-[18px]" fill="currentColor" aria-hidden />}{title}</h2>
+          <div className="flex shrink-0 items-center gap-2">
+            {extra}
+            <button type="button" onClick={onClose} className={`p-icon-btn ${brand ? "!h-10 !w-10" : "!h-9 !w-9"} !rounded-xl`} aria-label={tr("إغلاق", "Close")}><X className="h-5 w-5" /></button>
+          </div>
         </div>
         {children}
       </div>
@@ -265,23 +277,54 @@ export function SectionGrid({ entries, onPick }: { entries: NavEntry[]; onPick: 
   const tr = useTr();
   const n = entries.length, wide = n % 3 === 2 ? 2 : n % 3 === 1 && n > 1 ? 4 : 0;
   return (
-    <div className="grid grid-cols-6 gap-1.5">
+    <div className="grid grid-cols-6 gap-2.5">
       {entries.map((e, i) => (
-        <button key={e.id} type="button" className={`p-tile !min-h-[82px] !text-[13px] ${i >= n - wide ? "col-span-3" : "col-span-2"}`} onClick={() => onPick(e)}>
-          <Icon3D name={e.icon} size={38} />
+        <button key={e.id} type="button" className={`p-tile p-sky !min-h-[84px] !gap-1 !px-1.5 !py-1.5 !text-[13px] !font-extrabold ${i >= n - wide ? "col-span-3" : "col-span-2"}`} onClick={() => onPick(e)}>
+          <Icon3D name={e.icon} size={42} />
           <span className="leading-tight">{tr(e.ar, e.en)}</span>
+          <ChevronLeft className="p-sky-go ltr:rotate-180" aria-hidden />
         </button>
       ))}
     </div>
   );
 }
 
-export function MoreSheet({ entries, onPick, onClose, footer }: { entries: NavEntry[]; onPick: (e: NavEntry) => void; onClose: () => void; footer: ReactNode }) {
+/** «كل الأقسام» on its own strip: the home screen and «المزيد» name the sections the same way. */
+export function SectionsTitle() {
+  const tr = useTr();
+  return <h2 className="p-title-pill"><LayoutGrid className="h-[18px] w-[18px]" fill="currentColor" aria-hidden />{tr("كل الأقسام", "All sections")}</h2>;
+}
+
+/** The same closing line at the foot of the home screen and of «المزيد». */
+export function BrandLine() {
+  const tr = useTr();
+  return <span className="p-brand-line">{tr("مع سما .. أعمالك في أمان", "With Sama, your business is safe")}</span>;
+}
+
+export type StripItem = { id: string; icon: ReactNode; title: string; hint?: string; run: () => void };
+
+export function MoreSheet({ entries, onPick, onClose, onSearch, strip, onSignOut }: {
+  entries: NavEntry[]; onPick: (e: NavEntry) => void; onClose: () => void;
+  onSearch: () => void; strip: StripItem[]; onSignOut: () => void;
+}) {
   const tr = useTr();
   return (
-    <PSheet title={tr("كل الأقسام", "All sections")} onClose={onClose}>
+    <PSheet brand title={tr("كل الأقسام", "All sections")} onClose={onClose}
+      extra={<button type="button" className="p-icon-btn !h-10 !w-10 !rounded-xl" onClick={onSearch} aria-label={tr("البحث", "Search")}><Search className="h-5 w-5" /></button>}>
       <SectionGrid entries={entries} onPick={(e) => { onClose(); onPick(e); }} />
-      <div className="mt-4 space-y-1">{footer}</div>
+      <div className="p-strip mt-3">
+        {strip.map((s) => (
+          <button key={s.id} type="button" role="menuitem" onClick={s.run}>
+            <span className="grid h-[26px] place-items-center">{s.icon}</span>
+            <span className="text-[12.5px] font-bold leading-tight">{s.title}</span>
+            {s.hint && <span className="line-clamp-2 text-[10.5px] font-medium leading-tight text-[var(--p-muted)]">{s.hint}</span>}
+          </button>
+        ))}
+      </div>
+      <div className="p-brand-foot mt-3">
+        <button type="button" role="menuitem" className="p-signout" onClick={onSignOut}><LogOut className="h-[18px] w-[18px]" aria-hidden />{tr("تسجيل الخروج", "Sign out")}</button>
+        <BrandLine />
+      </div>
     </PSheet>
   );
 }

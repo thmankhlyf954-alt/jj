@@ -23,7 +23,9 @@ test("an item that is not in the stock: his cost beside the price, and the profi
   await expect.poll(() => calls.filter((c) => c.fn === "record_shop_sale_with_costs").length).toBe(1);
   expect(calls.find((c) => c.fn === "record_shop_sale_with_costs")!.args).toMatchObject({ p_lines: [{ qty_milli: "2000", unit_minor: "10000", cost_minor: "6000" }], p_paid_minor: "20000" });
   // A saved item has no such box, until the server says that none is left.
-  await page.keyboard.press("Escape"); await page.waitForTimeout(400);
+  const receipt = page.getByRole("dialog", { name: "إيصال البيع" });
+  await expect(receipt).toBeVisible();
+  await page.keyboard.press("Escape"); await expect(receipt).toHaveCount(0);
   refuse = true;
   await page.getByRole("button", { name: /صابون غار حلبي/ }).first().click();
   await expect(bill.locator("[data-new-cost]")).toHaveCount(0);

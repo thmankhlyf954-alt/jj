@@ -118,8 +118,9 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
             <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-[var(--muted)]">
               <span>{i.category ?? tr("بلا قسم", "Uncategorised")}</span>
               <span>{tr("بيع", "Sale")} <DualPrice ctx={ctx} minor={BigInt(i.price_minor)} code={false} inline className="font-semibold text-[var(--ink)]" subClassName="!text-[11px]" /></span>
-              {i.list_currency === "USD" && (
-                <span className="chip bg-[var(--p-green-soft,#E3F7EF)] px-1.5 text-[11px] font-bold text-[var(--p-green,#18B879)]">{tr("يتبع الصرف", "Follows rate")}</span>
+              {/* Following the rate is the rule, so only the exception is marked. */}
+              {i.follow_off && ctx.currency !== "USD" && (
+                <span className="chip bg-[var(--p-surface-2)] px-1.5 text-[11px] font-bold">{tr("سعر ثابت", "Fixed price")}</span>
               )}
               {averageCost(i) !== null && averageCost(i)! > 0n ? (
                 <span title={tr("متوسط تكلفة القطعة من فواتير الشراء المسجّلة", "Average cost per unit from the recorded purchases")}>
@@ -274,11 +275,11 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
   const [packSize, setPackSize] = useState(item?.pack_size ? String(item.pack_size) : "");
   const [busy, setBusy] = useState(false);
   const dual = useDual(ctx);
-  // The lira price can move by itself when the owner saves a new exchange rate: on for a new item.
+  // The lira price moves by itself when the owner saves a new exchange rate, unless he turned that off here.
   const canFollow = ctx.currency !== "USD" && dual.other === "USD";
   const wasFollowing = item?.list_currency === "USD";
   const [follows, setFollows] = useState<boolean | null>(null); // null: not touched
-  const followsNow = follows ?? (item ? wasFollowing : canFollow);
+  const followsNow = follows ?? (wasFollowing || (canFollow && !item?.follow_off));
 
   const skuScan = useBarcodeScan((m) => notify("err", m));
   async function scanSku() {
@@ -308,7 +309,7 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
       const id = await saveProduct(supabase, ctx, {
         id: item?.id ?? savedId.current, name, sku, category, unit, priceMinor, costMinor, trackStock: track,
         minQtyMilli: track && minQty.trim() ? parseQty(minQty) : null,
-        followsRate: followsNow && canFollow && priceMinor > 0n ? true : wasFollowing ? false : undefined,
+        followsRate: follows ?? undefined,
         packSize: pack === (item?.pack_size ?? null) ? undefined : pack,
       }, (saved) => { savedId.current = saved; });
       if (track && qtyMilli !== null) {
@@ -377,7 +378,7 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
           <label className="tile flex items-center justify-between gap-3 p-3">
             <span>
               <span className="block font-semibold">{tr("السعر يتبع سعر الصرف", "Price follows the exchange rate")}</span>
-              <span className="text-xs text-[var(--muted)]">{tr("عند حفظ سعر صرف جديد يتغيّر سعر البيع بالليرة بالنسبة نفسها.", "When a new rate is saved, the pound price moves in the same proportion.")}</span>
+              <span className="text-xs text-[var(--muted)]">{tr("عند حفظ سعر صرف جديد يتغيّر سعر البيع بالليرة بالنسبة نفسها. أوقفه إن أردت سعراً ثابتاً.", "When a new rate is saved, the pound price moves in the same proportion. Turn it off if you want a fixed price.")}</span>
             </span>
             <input type="checkbox" className="h-6 w-6 accent-[var(--primary)]" checked={followsNow} onChange={(e) => setFollows(e.target.checked)} />
           </label>

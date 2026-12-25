@@ -55,6 +55,8 @@ export type ShopProduct = {
   category: string | null; unit: string; min_qty_milli: string | null;
   /** Set when the price follows the exchange rate (0057, 0086): the server moves price_minor with each new rate. */
   list_currency?: string | null; list_price_minor?: string | null;
+  /** The shop turned «السعر يتبع سعر الصرف» off for this item (0102); otherwise every priced item follows by itself. */
+  follow_off?: boolean;
   /** Pieces in one carton (0060); stock, cost and prices stay per piece. */
   pack_size?: number | null;
 };
@@ -470,7 +472,8 @@ async function listProductsOnline(sb: SupabaseClient, ctx: ShopContext): Promise
   const query = (cols: string) => allRows((from, to) => sb.from("v_products_safe").select(cols)
     .eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("is_active", true).order("name").order("id").range(from, to));
   const missing = (e: { message: string; code?: string } | null, re: RegExp) => !!e && re.test(`${e.message} ${e.code ?? ""}`);
-  let { data, error } = await query(`${PRODUCT_COLS}, list_currency, list_price_minor, pack_size`);
+  let { data, error } = await query(`${PRODUCT_COLS}, list_currency, list_price_minor, pack_size, follow_off`);
+  if (missing(error, /follow_off|42703/)) ({ data, error } = await query(`${PRODUCT_COLS}, list_currency, list_price_minor, pack_size`));
   // A database without 0060 has no carton size, and one without 0057 no list prices: items still load.
   if (missing(error, /pack_size|42703/)) ({ data, error } = await query(`${PRODUCT_COLS}, list_currency, list_price_minor`));
   if (missing(error, /list_currency|list_price_minor|42703/)) ({ data, error } = await query(PRODUCT_COLS));
@@ -1838,7 +1841,7 @@ export function categoriesOf(items: Array<{ category: string | null }>): string[
 export type ProductInput = {
   id: string | null; name: string; sku: string; category: string; unit: string;
   priceMinor: bigint; costMinor: bigint; trackStock: boolean; minQtyMilli: bigint | null;
-  /** Whether the price moves with the exchange rate; undefined leaves it as it is. */
+  /** Whether the price moves with the exchange rate; undefined leaves it to the server, where it does by itself (0102). */
   followsRate?: boolean;
   /** Pieces per carton: a number sets it, null clears it, undefined leaves it. */
   packSize?: number | null;
