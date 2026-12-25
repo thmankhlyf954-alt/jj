@@ -1,12 +1,14 @@
 // The on-device model that turns a photo into a feature vector (MobileNetV2, 1280 numbers).
 // Loaded only when first needed, then kept in memory. The model files ship inside the app in
-// /models/<IMAGE_MODEL>/ (4.4 MB, built by scripts/build_image_model.py from the original
+// /models/<IMAGE_FILES>/ (4.4 MB, built by scripts/build_image_model.py from the original
 // MobileNetV2 weights), so recognising works offline and never depends on an outside server.
-import { IMAGE_MODEL, normalize } from "./image-match";
+import { COLOUR_CUT, colourPrint, CUTS, IMAGE_FILES, photoVector } from "./image-match";
 import { withBasePath } from "./base-path";
 
-/** The model's input side, in pixels. Photos are cropped square and drawn at this size. */
-export const INPUT_SIZE = 224;
+/** The model's input side, in pixels. */
+const INPUT_SIZE = 224;
+/** The side a photo is taken at, so the closer cuts of it stay sharp. */
+export const PHOTO_SIZE = 448;
 
 type Tensor = { dataSync: () => ArrayLike<number>; dispose: () => void };
 type Model = { infer: (img: HTMLCanvasElement) => Tensor };
@@ -20,7 +22,7 @@ async function loadModel(): Promise<Model> {
   try { if (!(await tf.setBackend("webgl"))) await tf.setBackend("cpu"); } catch { await tf.setBackend("cpu"); }
   await tf.ready();
   const { loadGraphModel } = await import("@tensorflow/tfjs-converter");
-  const url = withBasePath(`/models/${IMAGE_MODEL}/model.json`, process.env.NEXT_PUBLIC_BASE_PATH ?? "");
+  const url = withBasePath(`/models/${IMAGE_FILES}/model.json`, process.env.NEXT_PUBLIC_BASE_PATH ?? "");
   const graph = await loadGraphModel(url);
   return {
     // Pixels in [0, 1]; the model itself maps them to the [-1, 1] range MobileNetV2 expects.
@@ -45,9 +47,20 @@ export function prepareImageModel(): Promise<Model> {
   return loading;
 }
 
-/** The feature vector of a square photo (already drawn at INPUT_SIZE), unit length. */
+/** The middle of a square photo, `share` of its side, at the model's size. */
+function cut(photo: HTMLCanvasElement, share: number): HTMLCanvasElement {
+  const c = document.createElement("canvas"), side = photo.width * share, at = (photo.width - side) / 2;
+  c.width = INPUT_SIZE; c.height = INPUT_SIZE;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  if (g) { g.imageSmoothingQuality = "high"; g.drawImage(photo, at, at, side, side, 0, 0, INPUT_SIZE, INPUT_SIZE); }
+  return c;
+}
+
+/** The feature vector of a square photo, unit length. */
 export async function embedPhoto(photo: HTMLCanvasElement): Promise<Float32Array> {
   const model = await prepareImageModel();
-  const out = model.infer(photo);
-  try { return normalize(out.dataSync()); } finally { out.dispose(); }
+  const cuts = CUTS.map((s) => cut(photo, s));
+  const seen = cuts.map((c) => { const out = model.infer(c); try { return Float32Array.from(out.dataSync()); } finally { out.dispose(); } });
+  const g = cuts[COLOUR_CUT].getContext("2d");
+  return photoVector(seen, colourPrint(g ? g.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE).data : []));
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  confidence, dot, fromBase64, meanVector, normalize, packPrint, rankMatches, scorePercent, toBase64, unpackPrint,
+  confidence, dot, fromBase64, meanVector, normalize, packPrint, rankMatches, toBase64, unpackPrint, colourPrint, photoVector, withPhoto,
 } from "../src/lib/image-match.ts";
 
 const rand = (seed: number, n = 1280) => {
@@ -50,7 +50,7 @@ test("a packed print is small and keeps the direction", () => {
   assert.deepEqual([...unpackPrint({ vec: Buffer.from(p.vec, "base64").toString("base64"), scale: p.scale })], [...back]);
 });
 
-test("each item scores by its best photo; top three, highest first", () => {
+test("each item scores by its best photo and by all of them; top three, highest first", () => {
   const a = normalize(rand(1)), b = normalize(rand(2)), c = normalize(rand(3)), d = normalize(rand(4));
   const prints = [
     { productId: "A", vec: near(a, 0.4, 11) }, { productId: "A", vec: near(a, 2, 12) },
@@ -61,7 +61,7 @@ test("each item scores by its best photo; top three, highest first", () => {
   assert.equal(m.length, 3);
   assert.equal(m[0].productId, "A");
   assert.ok(m[0].score > m[1].score && m[1].score >= m[2].score);
-  assert.ok(Math.abs(m[0].score - dot(q, prints[0].vec)) < 1e-6, "the closer photo of A counts");
+  assert.ok(Math.abs(m[0].score - (dot(q, prints[0].vec) + dot(q, meanVector([prints[0].vec, prints[1].vec]))) / 2) < 1e-6, "half the closer photo of A, half both");
 });
 
 test("items no longer on sale are never suggested", () => {
@@ -79,8 +79,8 @@ test("vectors of another length never match", () => {
 test("confidence: two look-alike items are never a strong match", () => {
   assert.equal(confidence([{ productId: "A", score: 0.95 }, { productId: "B", score: 0.7 }]), "strong");
   assert.equal(confidence([{ productId: "A", score: 0.95 }, { productId: "B", score: 0.94 }]), "close");
-  assert.equal(confidence([{ productId: "A", score: 0.95 }]), "strong");
-  assert.equal(confidence([{ productId: "A", score: 0.75 }]), "close");
+  assert.equal(confidence([{ productId: "A", score: 0.95 }]), "close", "nothing to compare it with");
+  assert.equal(confidence([{ productId: "A", score: 0.82 }]), "close");
   assert.equal(confidence([{ productId: "A", score: 0.5 }]), "weak");
   assert.equal(confidence([]), "weak");
 });
@@ -93,8 +93,29 @@ test("mean of several photos is a unit vector between them", () => {
   assert.equal(meanVector([]).length, 0);
 });
 
-test("percent is clamped", () => {
-  assert.equal(scorePercent(0.876), 88);
-  assert.equal(scorePercent(-0.2), 0);
-  assert.equal(scorePercent(1.3), 100);
+test("colours: how much of each, whatever the size of the picture", () => {
+  const px = (list: number[][], times: number) => Uint8ClampedArray.from(Array.from({ length: times }, () => list.flatMap((c) => [...c, 255])).flat());
+  const a = colourPrint(px([[200, 20, 20], [20, 20, 200]], 10)), b = colourPrint(px([[200, 20, 20], [20, 20, 200]], 400));
+  assert.equal(a.length, 144); assert.deepEqual([...a], [...b]);
+  assert.ok(Math.abs(dot(a, a) - 1) < 1e-6);
+  assert.equal(dot(a, colourPrint(px([[20, 200, 20]], 5))), 0);
+  assert.ok(Math.abs(dot(a, colourPrint(px([[200, 20, 20]], 5))) - Math.SQRT1_2) < 1e-6);
+  for (const c of [[0, 0, 0], [255, 255, 255], [255, 0, 1], [128, 128, 128]]) assert.ok(Math.abs(dot(colourPrint(px([c], 1)), colourPrint(px([c], 1))) - 1) < 1e-6);
+  assert.deepEqual([...colourPrint([])], new Array(144).fill(0));
+});
+
+test("a photo's vector fits the server's limit, has unit length, and tells two colours of one shape apart", () => {
+  const cuts = [rand(1), rand(2), rand(3)], red = colourPrint([200, 20, 20, 255]), blue = colourPrint([20, 20, 200, 255]);
+  const v = photoVector(cuts, red);
+  assert.equal(v.length, 1424); assert.ok(v.length <= 2048); assert.ok(Math.abs(dot(v, v) - 1) < 1e-5);
+  assert.ok(Math.abs(dot(v, photoVector(cuts, blue)) - 0.7) < 1e-5);
+  assert.ok(dot(v, unpackPrint(packPrint(v))) > 0.999);
+});
+
+test("photos learned from sales: at most five, the newest always kept, a repeated one leaves", () => {
+  const v = [1, 2, 3, 4].map((s) => normalize(rand(s))), twin = near(v[1], 0.01, 50), fresh = normalize(rand(9));
+  assert.equal(withPhoto([], fresh).length, 1);
+  const all = withPhoto([...v, twin], fresh);
+  assert.equal(all.length, 5); assert.equal(all[4], fresh);
+  assert.equal(all.filter((x) => x === v[1] || x === twin).length, 1);
 });

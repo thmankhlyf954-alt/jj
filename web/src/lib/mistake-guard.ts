@@ -6,7 +6,7 @@
 export type GuardProduct = {
   id: string; name: string; price_minor?: string | null; cost_minor?: string | null; pack_size?: number | null;
 };
-export type GuardLine = { productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; pack?: number | null };
+export type GuardLine = { productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; pack?: number | null; costMinor?: bigint | null };
 export type GuardRule = "price-high" | "price-low" | "below-cost" | "cost-high" | "cost-low" | "cost-above-price" | "margin" | "quantity" | "same-name";
 export type GuardWarning = {
   rule: GuardRule;
@@ -56,7 +56,11 @@ export function checkTrade(kind: "sales" | "purchase", lines: GuardLine[], produ
     const out: GuardWarning[] = [];
     for (const l of lines) {
       const p = l.productId ? products.find((x) => x.id === l.productId) : undefined;
-      if (!p || l.qtyMilli <= 0n || l.unitMinor <= 0n) continue;
+      if (l.qtyMilli <= 0n || l.unitMinor <= 0n) continue;
+      const paid = kind === "sales" ? l.costMinor ?? 0n : 0n; // typed for goods not in the stock yet
+      if (paid > 0n && l.unitMinor < paid) { out.push(warn("below-cost", p?.id ?? `new:${l.name}`, l.name, l.unitMinor, paid)); continue; }
+      if (!p && paid > 0n && l.unitMinor >= paid * MARGIN) { out.push(warn("margin", `new:${l.name}`, l.name, l.unitMinor, paid)); continue; }
+      if (!p) continue;
       const price = big(p.price_minor);
       const cost = big(p.cost_minor);
       if (kind === "sales") {

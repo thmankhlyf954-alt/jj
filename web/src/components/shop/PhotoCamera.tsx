@@ -1,13 +1,13 @@
 "use client";
 // Taking photos of an item for recognition. A full-screen camera with a square frame and a
-// shutter; each photo is the square inside the frame, drawn at the model's input size. Where the
+// shutter; each photo is the square inside the frame, drawn at one size. Where the
 // live camera is not available, the phone's own camera app is used through a file input.
 import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Camera, X } from "lucide-react";
 import { useTr } from "@/components/premium/i18n";
-import { INPUT_SIZE } from "@/lib/image-embed";
+import { PHOTO_SIZE } from "@/lib/image-embed";
 
 const CAMERA = { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false } as const;
 /** The frame's side as a share of the screen's shorter side. */
@@ -15,9 +15,9 @@ const FRAME = 0.78;
 
 function squareCanvas(src: CanvasImageSource, sx: number, sy: number, side: number): HTMLCanvasElement {
   const c = document.createElement("canvas");
-  c.width = INPUT_SIZE; c.height = INPUT_SIZE;
+  c.width = PHOTO_SIZE; c.height = PHOTO_SIZE;
   const g = c.getContext("2d");
-  if (g) { g.imageSmoothingQuality = "high"; g.drawImage(src, sx, sy, side, side, 0, 0, INPUT_SIZE, INPUT_SIZE); }
+  if (g) { g.imageSmoothingQuality = "high"; g.drawImage(src, sx, sy, side, side, 0, 0, PHOTO_SIZE, PHOTO_SIZE); }
   return c;
 }
 

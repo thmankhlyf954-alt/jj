@@ -31,7 +31,7 @@ export type OutboxTrade = Common & {
   contactId: string | null;
   cashboxId: string | null;
   /** product_id is "" for a new item: it is saved by `barcode` (when set) or by `name` before sending. */
-  lines: Array<{ product_id: string; qty_milli: string; unit_minor: string; name: string; barcode?: string | null }>;
+  lines: Array<{ product_id: string; qty_milli: string; unit_minor: string; name: string; barcode?: string | null; cost_minor?: string }>;
   paidMinor: string;
   totalMinor: string;
 };
@@ -107,6 +107,7 @@ export function normalizeItem(raw: unknown): OutboxItem | null {
       lines: lines.map((l) => ({
         product_id: l.product_id as string, qty_milli: l.qty_milli as string, unit_minor: l.unit_minor as string, name: typeof l.name === "string" ? l.name : "",
         ...(l.product_id ? {} : { barcode: typeof l.barcode === "string" && l.barcode ? l.barcode : null }),
+        ...(typeof l.cost_minor === "string" && POSITIVE.test(l.cost_minor) ? { cost_minor: l.cost_minor } : {}),
       })),
       paidMinor: s.paidMinor, totalMinor: s.totalMinor,
     };
@@ -186,7 +187,7 @@ export function mayQueue(role: string, what: keyof typeof ROLES): boolean {
 export function makeOfflineTrade(input: {
   kind?: "sales" | "purchase";
   orgId: string; branchId: string | null; currency: string; cashboxId: string | null; contactId: string | null;
-  lines: Array<{ productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; barcode?: string | null }>;
+  lines: Array<{ productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; barcode?: string | null; costMinor?: bigint | null }>;
   paidMinor: bigint; totalMinor: bigint; date: string; now?: number; id?: string;
 }): OutboxTrade {
   const kind = input.kind ?? "sales";
@@ -209,6 +210,7 @@ export function makeOfflineTrade(input: {
     lines: lines.map((l) => ({
       product_id: l.productId ?? "", qty_milli: l.qtyMilli.toString(), unit_minor: l.unitMinor.toString(), name: l.productId ? l.name : l.name.trim(),
       ...(l.productId ? {} : { barcode: l.barcode || null }),
+      ...(sales && l.costMinor && l.costMinor > 0n ? { cost_minor: l.costMinor.toString() } : {}),
     })),
     paidMinor: input.paidMinor.toString(), totalMinor: input.totalMinor.toString(), date: input.date,
     createdAt: input.now ?? Date.now(), status: "pending", attempts: 0,

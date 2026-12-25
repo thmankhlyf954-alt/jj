@@ -8,8 +8,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, HandCoins, Landmark, Package, PiggyBank, RefreshCw, Store, Wallet, type LucideIcon } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { listLinkedDebts, type ShopContext } from "@/lib/shop";
-import { unbookedDifference } from "@/lib/linked-debt";
+import { listLinkedDebts, todayISO, type ShopContext } from "@/lib/shop";
+import { readShopHome } from "@/lib/shop-home";
+import { parseLinkedDebts, unbookedDifference } from "@/lib/linked-debt";
 import { collectedPercent, netProfit, parseShopBoxes, revalueBoxes, type ShopBoxes } from "@/lib/shop-boxes";
 import { Money, otherOf, symbolOf, useDual } from "@/components/premium/fx";
 import { formatMinor } from "@/lib/money";
@@ -54,7 +55,9 @@ export function ShopBoxesCard({ ctx, go, reloadKey, lead }: { ctx: ShopContext; 
   const load = useCallback(async () => {
     setBusy(true);
     try {
-      const [{ data, error }, linked] = await Promise.all([
+      // The same request as today's figures (asked at the same moment).
+      const home = await readShopHome(supabase, ctx, todayISO());
+      const [{ data, error }, linked] = home?.boxes ? [{ data: home.boxes, error: null }, parseLinkedDebts(home.linked)] as const : await Promise.all([
         supabase.rpc("get_shop_boxes", { p_org: ctx.orgId, p_currency: ctx.currency }),
         listLinkedDebts(supabase, ctx),
       ]);
