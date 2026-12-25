@@ -26,6 +26,8 @@ insert into products(id, org_id, sku, name, currency, price_minor, cost_minor, t
  ('f6100000-0000-0000-0000-000000000001','a6100000-0000-0000-0000-000000000001','L-1','Charger','SYP',2500000,0,0),
  ('f6100000-0000-0000-0000-000000000002','a6100000-0000-0000-0000-000000000001','L-2','Cable','SYP',1300000,0,0),
  ('f6100000-0000-0000-0000-000000000003','a6100000-0000-0000-0000-000000000001','L-3','Case','SYP',650000,0,0);
+-- 0102 makes every priced item follow by itself; here the dollar lists of 0057 are set by hand.
+update products set follow_off = true where org_id = 'a6100000-0000-0000-0000-000000000001';
 
 select public.test_as('c6100000-0000-0000-0000-000000000001');
 select throws_ok($$select public.set_product_list_price('a6100000-0000-0000-0000-000000000001','f6100000-0000-0000-0000-000000000001','USD','250')$$,
