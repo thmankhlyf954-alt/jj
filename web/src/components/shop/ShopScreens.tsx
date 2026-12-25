@@ -10,6 +10,7 @@ import { shareNodeAsImage } from "@/lib/share-image";
 import { ReminderCard, type ReminderCardData } from "./ReminderCard";
 import { formatMinor, parseMinor, parseQty } from "@/lib/money";
 import { codeKey, findByCode } from "@/lib/barcode";
+import { localizeErrorText } from "@/lib/rpc-errors";
 import { isPack } from "@/lib/pack";
 import { useBarcodeScan } from "./BarcodeCamera";
 import { useImageMatch } from "./ImageMatch";
@@ -64,6 +65,22 @@ function Initial({ name, size = 40 }: { name: string; size?: number }) {
   );
 }
 
+/** What the seller earns on a line whose cost he typed; without it, why it is worth typing. */
+function LineProfit({ ctx, qty, price, cost }: { ctx: ShopContext; qty: string; price: string; cost: string }) {
+  const tr = useTr();
+  let earned: bigint | null = null;
+  try {
+    const q = parseQty(qty || "0"), p = parseMinor(price || "0", ctx.decimals), c = parseMinor(cost || "0", ctx.decimals);
+    if (q > 0n && p > 0n && c > 0n) earned = cartTotal([{ productId: null, name: "", qtyMilli: q, unitMinor: p }]) - cartTotal([{ productId: null, name: "", qtyMilli: q, unitMinor: c }]);
+  } catch { earned = null; }
+  return (
+    <p className="col-span-2 text-[13px] leading-5 text-[var(--muted)]" aria-live="polite">
+      {earned === null ? tr("اكتب بكم اشتريت القطعة ليُحسب ربحك بدقة.", "Type what the piece cost you, so your profit is exact.")
+        : <>{earned < 0n ? tr("خسارتك", "Your loss") : tr("ربحك", "Your profit")}<span className={`num mx-1.5 text-[15px] font-bold ${earned < 0n ? "text-[var(--p-red)]" : "text-[var(--p-green)]"}`} dir="ltr">{fmt(ctx, earned < 0n ? -earned : earned)}</span></>}
+    </p>
+  );
+}
+
 /** One way of adding an item to the invoice: a coloured sign with its name, like the signs of the home screen. */
 function AddWay({ icon: Icon, tone: color, on, disabled, onClick, label, children }: { icon: typeof Mic; tone: string; on?: boolean; disabled: boolean; onClick: () => void; label: string; children: ReactNode }) {
   return (
@@ -104,6 +121,8 @@ type DraftLine = {
   pack?: number | null; byPack?: boolean;
   /** Quantity and price last typed in the other mode, restored exactly when switching back. */
   alt?: { qty: string; price: string };
+  /** Sales: what the piece cost, for goods not in the stock yet; `askCost` after a refusal for want of stock. */
+  cost?: string; askCost?: boolean;
 };
 
 export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, onAutoScanned, initialCode, onInitialCode }: Base & {
@@ -141,6 +160,9 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const autoScanned = useRef(false);
   const soft = useSoftConfirm();
   const guard = useMistakeGuard(ctx.orgId, ctx.decimals);
+  // A cost is the owner's (or accountant's) to say, as in the stock screen.
+  const maySayCost = sales && ["owner", "admin", "accountant"].includes(ctx.role);
+  const needsCost = (l: DraftLine) => maySayCost && (!!l.askCost || (!l.productId && !products.some((p) => p.name.trim().toLowerCase() === l.name.trim().toLowerCase())));
 
   const load = useCallback(async () => {
     // The saved copy shows at once (weak connection); the fresh list replaces it when it arrives.
@@ -349,6 +371,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     cart = lines.map((l) => ({
       productId: l.productId, name: l.name, barcode: l.barcode ?? null, qtyMilli: parseQty(l.qty || "0"),
       unitMinor: parseMinor(l.price || "0", ctx.decimals), pack: l.byPack && l.pack ? l.pack : null,
+      ...(needsCost(l) && l.cost?.trim() ? { costMinor: parseMinor(l.cost, ctx.decimals) } : {}),
     }));
     // A name typed by hand that is already a saved item is that item: its stock moves and its
     // selling price is never touched by a purchase.
@@ -451,7 +474,14 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       void load();
       onDone();
       openReceipt(done.invoiceId, true);
-    } catch (e) { soft.note(e, sig); notify("err", errText(e, tr)); }
+    } catch (e) {
+      soft.note(e, sig);
+      const text = errText(e, tr);
+      // Refused for want of stock: the goods may be on the shelf and only not registered. His cost lets them in.
+      const ask = maySayCost && /نفد المخزون|المتوفرة في المخزون لا تكفي|insufficient stock/.test(`${text} ${e instanceof Error ? e.message : ""}`);
+      if (ask) setLines((ls) => ls.map((l) => ({ ...l, askCost: true })));
+      notify("err", ask ? `${localizeErrorText(text)} ${tr("أو اكتب سعر الجملة إن كانت القطعة عندك ولم تُسجَّل.", "Or type its cost if you have the piece and it was not registered.")}` : text);
+    }
     setBusy(false);
   }
 
@@ -547,11 +577,22 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                     <input className="num h-11 w-14 bg-transparent text-center text-base outline-none" inputMode="decimal" value={l.qty} onChange={(e) => edit(l.key, { qty: e.target.value })} aria-label={tr("العدد", "Quantity")} />
                     <button onClick={() => step(l.key, 1000n)} className="grid h-11 w-10 place-items-center" aria-label={tr("زيادة", "Increase")}><Plus className="h-4 w-4" /></button>
                   </div>
-                  <span className="text-[var(--muted)]">×</span>
+                  {!needsCost(l) && <><span className="text-[var(--muted)]">×</span>
                   <input className={`field num min-w-0 flex-1 !min-h-12 !text-lg font-bold ${l.price ? "" : "!border-[var(--primary)]"}`} inputMode="decimal" value={l.price} placeholder={sales ? tr("سعر البيع", "Selling price") : tr("سعر الشراء", "Cost price")} onChange={(e) => edit(l.key, { price: e.target.value })}
-                    aria-label={`${tr("السعر", "Price")} (${ctx.currency})`} />
+                    aria-label={`${tr("السعر", "Price")} (${ctx.currency})`} /></>}
                 </div>
-                <FxHint ctx={ctx} dual={dual} text={l.price} className="text-end" />
+                {needsCost(l) && (
+                  <div className="mt-2 grid grid-cols-2 gap-2" data-new-cost>
+                    <label className="block min-w-0"><span className="mb-1 block text-sm text-[var(--muted)]">{tr("سعر البيع", "Selling price")}</span>
+                      <input className={`field num !min-h-12 !text-lg font-bold ${l.price ? "" : "!border-[var(--primary)]"}`} inputMode="decimal" value={l.price} placeholder="0" onChange={(e) => edit(l.key, { price: e.target.value })} aria-label={`${tr("السعر", "Price")} (${ctx.currency})`} />
+                      <FxHint ctx={ctx} dual={dual} text={l.price} /></label>
+                    <label className="block min-w-0"><span className="mb-1 block text-sm text-[var(--muted)]">{tr("سعر الجملة", "Cost price")}</span>
+                      <input className="field num !min-h-12 !text-lg font-bold" inputMode="decimal" value={l.cost ?? ""} placeholder="0" onChange={(e) => edit(l.key, { cost: e.target.value })} aria-label={`${tr("سعر الجملة", "Cost price")} (${ctx.currency})`} />
+                      <FxHint ctx={ctx} dual={dual} text={l.cost ?? ""} /></label>
+                    <LineProfit ctx={ctx} qty={l.qty} price={l.price} cost={l.cost ?? ""} />
+                  </div>
+                )}
+                {!needsCost(l) && <FxHint ctx={ctx} dual={dual} text={l.price} className="text-end" />}
                 {!sales && l.pack && (
                   <div className="mt-2 flex items-center gap-2">
                     <div className="seg flex-1" role="group" aria-label={tr("الشراء بـ", "Buy by")}>

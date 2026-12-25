@@ -12,6 +12,7 @@ import { parseCashShift, type CashShift } from "./till.ts";
 import { parseCashBook, type CashBook } from "./cash-book.ts";
 import { cartonLines } from "./pack.ts";
 import { readEpoch, sharedRead, staleReads, wrote } from "./read-memo.ts";
+import { readShopHome, readShopStart, type HomeRow } from "./shop-home.ts";
 import { finishesWithin, savedInTime, within } from "./save-wait.ts";
 import { readCopyKey, withCopy } from "./offline-read.ts";
 import {
@@ -62,6 +63,8 @@ export type CartLine = {
   productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; barcode?: string | null;
   /** Bought by the carton: qtyMilli counts cartons and unitMinor is the carton price (purchases only). */
   pack?: number | null;
+  /** Sales: what one piece cost, typed by the owner for goods that are not in the stock yet (0100). */
+  costMinor?: bigint | null;
 };
 export type Balance = { contactId: string; name: string; phone: string | null; side: "receivable" | "payable"; amount: bigint };
 
@@ -186,10 +189,13 @@ export async function loadContext(
   if (authError && !sessionRefused(authError)) fail("تعذر الاتصال بالخادم", authError.message);
   const user = u.user;
   if (!user) return null;
-  const { data: all, error } = await sb.from("memberships").select("org_id, role, organizations(name, base_currency, default_currency)")
-    .eq("user_id", user.id).limit(100);
+  // One request with everything below; without it (null) the parts are asked for one by one.
+  const start = await readShopStart(sb).catch((e: unknown) => fail("تعذر تحميل بيانات المحل", e instanceof Error ? e.message : String(e)));
+  const { data: all, error } = start
+    ? { data: start.shops.map((s) => ({ org_id: s.org_id, role: s.role, organizations: s.name === null ? null : { name: s.name, base_currency: s.base_currency ?? "", default_currency: s.default_currency } })), error: null }
+    : await sb.from("memberships").select("org_id, role, organizations(name, base_currency, default_currency)").eq("user_id", user.id).limit(100);
   if (error) fail("تعذر تحميل بيانات المحل", error.message);
-  const rows = all ?? [];
+  const rows = (all ?? []) as Array<{ org_id: string; role: string; organizations: unknown }>;
   // Several organizations: never guess. The user picks one (remembered on this device).
   const preferred = rows.find((r) => preferredOrgId && r.org_id === preferredOrgId) ?? null;
   const m = preferred ?? (rows.length === 1 ? rows[0] : null);
@@ -197,11 +203,15 @@ export async function loadContext(
     const o = (Array.isArray(r.organizations) ? r.organizations[0] : r.organizations) as { name: string; base_currency: string; default_currency: string | null } | null;
     return { id: r.org_id as string, name: o?.name ?? "", currency: o?.default_currency || o?.base_currency || "" };
   });
-  const owner0 = rows.length > 1 ? (await sb.rpc("is_platform_owner")).data === true : false;
+  const owner0 = rows.length > 1 ? (start ? start.is_owner === true : (await sb.rpc("is_platform_owner")).data === true) : false;
   if (!m) return { userId: user.id, email: user.email ?? "", orgId: "", orgName: "", role: "", currency: "", decimals: 2, branchId: "", cashboxId: null, planCode: "", periodEnd: null, isPlatformOwner: owner0, orgs, needsOrgChoice: rows.length > 1 };
   const org = (Array.isArray(m.organizations) ? m.organizations[0] : m.organizations) as { name: string; base_currency: string; default_currency: string | null } | null;
   const currency = org?.default_currency || org?.base_currency || SHOP_CURRENCY;
-  const [curRes, branchRes, boxRes, subRes, { data: owner }] = await Promise.all([
+  const got = start?.shops.find((s) => s.org_id === m.org_id);
+  const [curRes, branchRes, boxRes, subRes, { data: owner }] = got && start ? [
+    { data: currency in got.currencies ? { decimals: got.currencies[currency] } : null, error: null }, { data: got.branches, error: null },
+    { data: got.cashboxes.filter((b) => b.currency === currency), error: null }, { data: got.subscription, error: null }, { data: start.is_owner },
+  ] as const : await Promise.all([
     sb.from("currencies").select("decimals").eq("code", currency).maybeSingle(),
     sb.from("branches").select("id, name").eq("org_id", m.org_id).order("name"),
     sb.from("cashboxes").select("id, branch_id, currency").eq("org_id", m.org_id).eq("currency", currency),
@@ -359,13 +369,14 @@ async function saveStockCopy(sb: SupabaseClient, ctx: Pick<ShopContext, "orgId" 
 }
 
 /** Moves the saved stock by recorded trades (so the copy stays right until the next refresh). */
-function moveStockCopy(orgId: string, branchId: string, trades: Array<{ kind: "sales" | "purchase"; lines: Array<{ product_id: string; qty_milli: string }> }>): void {
+function moveStockCopy(orgId: string, branchId: string, trades: Array<{ kind: "sales" | "purchase"; lines: Array<{ product_id: string; qty_milli: string; cost_minor?: string }> }>): void {
   const copy = readStockCopy(orgId, branchId);
   if (!copy || !trades.length) return;
   for (const t of trades) for (const l of t.lines) {
     if (!l.product_id) continue;
     const q = BigInt(l.qty_milli);
-    copy.qty[l.product_id] = (BigInt(copy.qty[l.product_id] ?? "0") + (t.kind === "sales" ? -q : q)).toString();
+    const had = BigInt(copy.qty[l.product_id] ?? "0"), left = had + (t.kind === "sales" ? -q : q);
+    copy.qty[l.product_id] = (l.cost_minor && left < 0n ? (had < 0n ? had : 0n) : left).toString();
   }
   writeStockCopy(orgId, branchId, copy);
 }
@@ -390,7 +401,7 @@ export function milliText(milli: bigint): string {
  * branch plus queued purchases minus queued sales must cover it, or the sale is refused (no
  * override, as online). Only a device that never saved the stock checks nothing.
  */
-function checkOfflineStock(ctx: Pick<ShopContext, "orgId" | "userId" | "branchId" | "currency">, lines: Array<{ product_id: string; qty_milli: string; name: string }>): void {
+function checkOfflineStock(ctx: Pick<ShopContext, "orgId" | "userId" | "branchId" | "currency">, lines: Array<{ product_id: string; qty_milli: string; name: string; cost_minor?: string }>): void {
   const copy = readStockCopy(ctx.orgId, ctx.branchId);
   if (!copy) return;
   const tracked = new Set(loadCache<ShopProduct>(cacheKey("products", ctx.orgId, ctx.currency)).filter((p) => p.track_stock).map((p) => p.id));
@@ -400,6 +411,8 @@ function checkOfflineStock(ctx: Pick<ShopContext, "orgId" | "userId" | "branchId
     const n = need.get(l.product_id);
     need.set(l.product_id, { qty: (n?.qty ?? 0n) + BigInt(l.qty_milli), name: l.name });
   }
+  // With its cost typed, what is missing enters the stock with the sale.
+  for (const l of lines) if (l.cost_minor) need.delete(l.product_id);
   if (!need.size) return;
   const queued = readOutbox(outboxKey(ctx.orgId, ctx.userId));
   for (const [pid, n] of need) {
@@ -615,6 +628,7 @@ export async function recordTrade(
   if (active.some((l) => l.pack && (kind !== "purchase" || !l.productId))) fail("الشراء بالكرتونة لصنف محفوظ فقط");
   for (const l of active) if (l.pack) cartonLines(l.qtyMilli, l.pack, l.unitMinor); // validate before any write
 
+  if (kind !== "sales") lines = lines.map((l) => ({ ...l, costMinor: null }));
   const resolved: Array<{ productId: string; line: CartLine }> = [];
   if (active.some((l) => !l.productId && !l.name.trim())) fail("اكتب اسم كل صنف جديد");
   for (const l of active) {
@@ -624,7 +638,7 @@ export async function recordTrade(
       const { data, error } = await within(sb.rpc("upsert_barcode_product", {
         p_org: ctx.orgId, p_sku: l.barcode, p_name: l.name.trim(), p_currency: ctx.currency,
         p_price_minor: kind === "sales" ? l.unitMinor.toString() : "0",
-        p_cost_minor: kind === "purchase" ? l.unitMinor.toString() : "0",
+        p_cost_minor: (kind === "purchase" ? l.unitMinor : l.costMinor ?? 0n).toString(),
         p_track_stock: kind === "purchase",
       }), wait);
       const id = (data as { id?: string } | null)?.id;
@@ -635,7 +649,7 @@ export async function recordTrade(
     const { data, error } = await within(sb.rpc("upsert_quick_product", {
       p_org: ctx.orgId, p_name: l.name.trim(), p_currency: ctx.currency,
       p_price_minor: kind === "sales" ? l.unitMinor.toString() : "0",
-      p_cost_minor: kind === "purchase" ? l.unitMinor.toString() : "0",
+      p_cost_minor: (kind === "purchase" ? l.unitMinor : l.costMinor ?? 0n).toString(),
       p_track_stock: kind === "purchase",
     }), wait);
     const id = (data as { id?: string } | null)?.id;
@@ -655,10 +669,10 @@ export async function recordTrade(
         p_org: ctx.orgId, p_branch: ctx.branchId, p_contact: contactId, p_currency: ctx.currency,
         p_lines: wire, p_cashbox: ctx.cashboxId, p_key: key, p_issue_date: date,
       }), "لم تُسجَّل العملية")
-      : await keyed(sb, ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => within(sb.rpc("record_shop_trade", {
+      : await keyed(sb, ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => within(sb.rpc(...tradeCall(kind, wire, {
         p_org: ctx.orgId, p_branch: ctx.branchId, p_kind: kind, p_contact: contactId, p_currency: ctx.currency,
         p_lines: wire, p_paid_minor: paidMinor.toString(), p_cashbox: cashbox, p_key: key, p_issue_date: date,
-      }), wait), "لم تُسجَّل العملية"));
+      })), wait), "لم تُسجَّل العملية"));
   } catch (e) {
     // The lines now carry the saved items' ids and the real contact, so a queued copy of this
     // trade has the same fingerprint and takes over the lost attempt's key (never a duplicate).
@@ -678,7 +692,13 @@ export const LOST_CONNECTION = "انقطع الاتصال قبل وصول الر
 // operation whose online attempt was lost in transit carries the same fingerprint, key and date:
 // if that attempt did reach the server, sending the queued copy replays it instead of doubling it.
 
-type WireLine = { product_id: string; qty_milli: string; unit_minor: string; name: string; barcode?: string | null };
+type WireLine = { product_id: string; qty_milli: string; unit_minor: string; name: string; barcode?: string | null; cost_minor?: string };
+/** A sale with typed costs goes through the function that also enters the goods; the key and the replay are the same. */
+const tradeCall = (kind: "sales" | "purchase", lines: Array<{ cost_minor?: string }>, args: Record<string, unknown>): [string, Record<string, unknown>] => {
+  if (kind !== "sales" || !lines.some((l) => l.cost_minor)) return ["record_shop_trade", args];
+  const { p_kind: _k, ...rest } = args;
+  return ["record_shop_sale_with_costs", rest];
+};
 
 /** Cartons become pieces at an exact piece price, so stock and cost stay per piece. */
 function tradeWire(resolved: Array<{ productId: string; line: CartLine }>): WireLine[] {
@@ -688,6 +708,7 @@ function tradeWire(resolved: Array<{ productId: string; line: CartLine }>): Wire
   ).map((p) => ({
     product_id: productId, qty_milli: p.qtyMilli.toString(), unit_minor: p.unitMinor.toString(), name: line.name,
     ...(productId ? {} : { barcode: line.barcode ?? null }),
+    ...(line.costMinor && line.costMinor > 0n && !line.pack ? { cost_minor: line.costMinor.toString() } : {}),
   })));
 }
 
@@ -750,7 +771,7 @@ export function queueOfflineTrade(ctx: ShopContext, kind: "sales" | "purchase", 
   }
   const trade = makeOfflineTrade({
     kind, orgId: ctx.orgId, branchId: ctx.branchId, currency: ctx.currency, cashboxId: ctx.cashboxId, contactId,
-    lines: wire.map((w) => ({ productId: w.product_id || null, name: w.name, qtyMilli: BigInt(w.qty_milli), unitMinor: BigInt(w.unit_minor), barcode: w.barcode })),
+    lines: wire.map((w) => ({ productId: w.product_id || null, name: w.name, qtyMilli: BigInt(w.qty_milli), unitMinor: BigInt(w.unit_minor), barcode: w.barcode, costMinor: w.cost_minor ? BigInt(w.cost_minor) : null })),
     paidMinor, totalMinor: cartTotal(active), date: todayISO(),
   });
   // Only a trade of saved items and a known person can be the copy of a lost online attempt.
@@ -836,7 +857,7 @@ export async function sendOffline(sb: SupabaseClient, s: OutboxItem, ids: Map<st
       if (!res.error && typeof res.data === "string" && res.data) { ids.set(s.localId, res.data); return { ok: true }; }
     } else if (s.op === "trade") {
       // New items are saved first by barcode or name: the same answer every time, so a resend is safe.
-      const lines: Array<{ product_id: string; qty_milli: string; unit_minor: string }> = [];
+      const lines: Array<{ product_id: string; qty_milli: string; unit_minor: string; cost_minor?: string }> = [];
       for (const l of s.lines) {
         let pid = l.product_id;
         if (!pid) {
@@ -847,8 +868,9 @@ export async function sendOffline(sb: SupabaseClient, s: OutboxItem, ids: Map<st
             const why = unsent(found.error);
             return why.ok || why.network ? why : { ok: false, network: true, answered: true, message: why.message };
           }
-          if (found) { lines.push({ product_id: found, qty_milli: l.qty_milli, unit_minor: l.unit_minor }); continue; }
-          const price = s.kind === "sales" ? l.unit_minor : "0", cost = s.kind === "purchase" ? l.unit_minor : "0";
+          const own = l.cost_minor ? { cost_minor: l.cost_minor } : {};
+          if (found) { lines.push({ product_id: found, qty_milli: l.qty_milli, unit_minor: l.unit_minor, ...own }); continue; }
+          const price = s.kind === "sales" ? l.unit_minor : "0", cost = s.kind === "purchase" ? l.unit_minor : l.cost_minor ?? "0";
           const r = l.barcode
             ? await sb.rpc("upsert_barcode_product", { p_org: s.orgId, p_sku: l.barcode, p_name: l.name.trim(), p_currency: s.currency, p_price_minor: price, p_cost_minor: cost, p_track_stock: s.kind === "purchase" })
             : await sb.rpc("upsert_quick_product", { p_org: s.orgId, p_name: l.name.trim(), p_currency: s.currency, p_price_minor: price, p_cost_minor: cost, p_track_stock: s.kind === "purchase" });
@@ -856,12 +878,12 @@ export async function sendOffline(sb: SupabaseClient, s: OutboxItem, ids: Map<st
           pid = (r.data as { id?: string } | null)?.id ?? "";
           if (!pid) return { ok: false, network: false, message: `تعذر حفظ الصنف «${l.name.trim()}»` };
         }
-        lines.push({ product_id: pid, qty_milli: l.qty_milli, unit_minor: l.unit_minor });
+        lines.push({ product_id: pid, qty_milli: l.qty_milli, unit_minor: l.unit_minor, ...(l.cost_minor ? { cost_minor: l.cost_minor } : {}) });
       }
-      res = await sb.rpc("record_shop_trade", {
+      res = await sb.rpc(...tradeCall(s.kind, lines, {
         p_org: s.orgId, p_branch: s.branchId, p_kind: s.kind, p_contact: contact(s.contactId) ?? null, p_currency: s.currency,
         p_lines: lines, p_paid_minor: s.paidMinor, p_cashbox: s.cashboxId, p_key: s.key, p_issue_date: s.date,
-      });
+      }));
     } else if (s.op === "expense") {
       res = await sb.rpc("post_smart_expense", {
         p_org: s.orgId, p_branch: s.branchId, p_date: s.date, p_currency: s.currency,
@@ -1184,11 +1206,14 @@ async function readDebts(sb: SupabaseClient, ctx: ShopContext): Promise<{ rows: 
     listLinkedDebts(sb, ctx),
   ]);
   if (error) fail("تعذر تحميل الديون", error.message);
-  const booked = (data ?? [])
-    .map((r) => ({ contactId: r.contact_id as string, name: r.name as string, phone: (r.phone as string | null) ?? null,
-      side: r.account_side as "receivable" | "payable", amount: BigInt(String(r.balance_minor ?? "0")) }));
-  const rows = debtsToday(booked, linked, ctx.currency).sort((a, b) => (a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : 0));
-  return { rows, linked };
+  return { rows: debtRows((data ?? []) as HomeRow[], linked, ctx.currency), linked };
+}
+
+/** The debts of today, the biggest first: linked ones at today's rate. */
+function debtRows(data: HomeRow[], linked: Map<string, LinkedDebt>, currency: string): Balance[] {
+  const booked = data.map((r) => ({ contactId: r.contact_id, name: r.name, phone: r.phone ?? null,
+    side: r.account_side as "receivable" | "payable", amount: BigInt(String(r.balance_minor ?? "0")) }));
+  return debtsToday(booked, linked, currency).sort((a, b) => (a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : 0));
 }
 
 export async function settleBalance(sb: SupabaseClient, ctx: ShopContext, b: Balance, amountMinor: bigint, wait?: AbortSignal): Promise<{ replayed: boolean }> {
@@ -1269,8 +1294,47 @@ export function withQueuedToday(today: TodayFigures | null, q: QueuedTotals): To
 
 type SummaryAccount = { code: string; type: string; currency: string; debit: string; credit: string };
 
-export function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFigures> {
-  return readConfirmed(sb, ctx, () => readToday(sb, ctx));
+export async function loadToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFigures> {
+  let debts: Balance[] | null = null;
+  const figures = await readConfirmed(sb, ctx, async () => {
+    debts = null;
+    // While operations are in doubt the figures must be read after the question, so never a shared read.
+    const home = await readShopHome(sb, ctx, todayISO(), inDoubt(ctx).length > 0)
+      .catch((e: unknown) => fail("تعذر تحميل الأرقام", e instanceof Error ? e.message : String(e)));
+    if (!home) return readToday(sb, ctx);
+    debts = debtRows(home.balances, parseLinkedDebts(home.linked), ctx.currency);
+    return todayFrom({
+      sales: BigInt(home.sales_minor), count: home.sales_count, financials: home.store_financials, balances: debts,
+      low: home.low_stock.map((l) => ({ name: l.name, qtyMilli: BigInt(l.qty_milli) })), accounts: home.accounts, estimated: async () => home.estimated === true,
+    }, ctx.currency);
+  });
+  if (debts) saveBalancesCopy(ctx, debts);
+  return figures;
+}
+
+/** Today's figures from what was read, whether in one request or in several. */
+async function todayFrom(r: {
+  sales: bigint; count: number; financials: Array<{ currency: string; cash: string }>; balances: Balance[];
+  low: TodayFigures["lowStock"]; accounts: SummaryAccount[] | null; estimated: () => Promise<boolean>;
+}, currency: string): Promise<TodayFigures> {
+  let profit: TodayFigures["profit"] = null;
+  if (r.accounts) {
+    let revenue = 0n, cogs = 0n, expenses = 0n;
+    for (const a of r.accounts.filter((x) => x.currency === currency)) {
+      const dr = BigInt(a.debit || "0"), cr = BigInt(a.credit || "0");
+      if (a.type === "revenue") revenue += cr - dr;
+      else if (a.type === "expense" && a.code === "5000") cogs += dr - cr;
+      else if (a.type === "expense") expenses += dr - cr;
+    }
+    profit = { revenue, cogs, expenses, net: revenue - cogs - expenses, estimated: await r.estimated() };
+  }
+  return {
+    salesToday: r.sales, salesCount: r.count,
+    cash: BigInt(r.financials.find((x) => x.currency === currency)?.cash ?? "0"),
+    owedToMe: r.balances.filter((b) => b.side === "receivable").reduce((t, b) => t + b.amount, 0n),
+    iOwe: r.balances.filter((b) => b.side === "payable").reduce((t, b) => t + b.amount, 0n),
+    lowStock: r.low, profit,
+  };
 }
 
 async function readToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFigures> {
@@ -1288,7 +1352,6 @@ async function readToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFig
   if (sales.error) fail("تعذر تحميل مبيعات اليوم", sales.error.message);
   if (dash.error) fail("تعذر تحميل الأرقام", dash.error.message);
   const rows = (dash.data as { store_financials?: Array<{ currency: string; cash: string }> } | null)?.store_financials ?? [];
-  const mine = rows.find((r) => r.currency === ctx.currency);
   const qty = new Map<string, bigint>();
   for (const s of stock.data ?? []) qty.set(s.product_id as string, (qty.get(s.product_id as string) ?? 0n) + BigInt(String(s.qty_milli ?? "0")));
   const tracked = (products.data ?? []).filter((p) => p.track_stock);
@@ -1298,35 +1361,18 @@ async function readToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFig
     .filter((p) => p.qtyMilli <= 2000n)
     .slice(0, 8);
 
-  let profit: TodayFigures["profit"] = null;
-  if (!summary.error && summary.data) {
-    const accounts = ((summary.data as { accounts?: SummaryAccount[] }).accounts ?? []).filter((a) => a.currency === ctx.currency);
-    let revenue = 0n, cogs = 0n, expenses = 0n;
-    for (const a of accounts) {
-      const dr = BigInt(a.debit || "0"), cr = BigInt(a.credit || "0");
-      if (a.type === "revenue") revenue += cr - dr;
-      else if (a.type === "expense" && a.code === "5000") cogs += dr - cr;
-      else if (a.type === "expense") expenses += dr - cr;
-    }
-    // Items sold without a recorded purchase cost make the profit an estimate.
+  // Items sold without a recorded purchase cost make the profit an estimate.
+  const estimated = async () => {
     const ids = (sales.data ?? []).map((r) => r.id as string);
-    let estimated = false;
-    if (ids.length && untracked.size) {
-      const { data: soldLines } = await sb.from("invoice_lines").select("product_id").in("invoice_id", ids.slice(0, 200));
-      estimated = (soldLines ?? []).some((l) => untracked.has(l.product_id as string));
-    }
-    profit = { revenue, cogs, expenses, net: revenue - cogs - expenses, estimated };
-  }
-
-  return {
-    salesToday: (sales.data ?? []).reduce((t, r) => t + BigInt(String(r.total_minor ?? "0")), 0n),
-    salesCount: (sales.data ?? []).length,
-    cash: BigInt(mine?.cash ?? "0"),
-    owedToMe: balances.filter((b) => b.side === "receivable").reduce((t, b) => t + b.amount, 0n),
-    iOwe: balances.filter((b) => b.side === "payable").reduce((t, b) => t + b.amount, 0n),
-    lowStock,
-    profit,
+    if (!ids.length || !untracked.size) return false;
+    const { data: soldLines } = await sb.from("invoice_lines").select("product_id").in("invoice_id", ids.slice(0, 200));
+    return (soldLines ?? []).some((l) => untracked.has(l.product_id as string));
   };
+  return todayFrom({
+    sales: (sales.data ?? []).reduce((t, r) => t + BigInt(String(r.total_minor ?? "0")), 0n), count: (sales.data ?? []).length,
+    financials: rows, balances, low: lowStock, estimated,
+    accounts: !summary.error && summary.data ? (summary.data as { accounts?: SummaryAccount[] }).accounts ?? [] : null,
+  }, ctx.currency);
 }
 
 /* ---------------- مرتجع المبيعات ---------------- */
