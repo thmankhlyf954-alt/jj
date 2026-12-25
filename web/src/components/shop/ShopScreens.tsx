@@ -162,7 +162,8 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const guard = useMistakeGuard(ctx.orgId, ctx.decimals);
   // A cost is the owner's (or accountant's) to say, as in the stock screen.
   const maySayCost = sales && ["owner", "admin", "accountant"].includes(ctx.role);
-  const needsCost = (l: DraftLine) => maySayCost && (!!l.askCost || (!l.productId && !products.some((p) => p.name.trim().toLowerCase() === l.name.trim().toLowerCase())));
+  const needsCost = (l: DraftLine) => maySayCost && (!!l.askCost || // A scanned code becomes a saved item of that name only when that item has no code of its own (0100).
+    (!l.productId && !products.some((p) => p.name.trim().toLowerCase() === l.name.trim().toLowerCase() && (!l.barcode || /^QK-/.test(p.sku ?? "")))));
 
   const load = useCallback(async () => {
     // The saved copy shows at once (weak connection); the fresh list replaces it when it arrives.
@@ -470,6 +471,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       notify("ok", done.replayed
         ? tr(`هذه العملية سُجّلت من المحاولة السابقة برقم ${done.number} ولم تتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
         : sales ? tr("تم البيع", "Sale recorded") : tr("تم الشراء", "Purchase recorded"));
+      if (sales) imageMatch.learn(cart.flatMap((l) => (l.productId ? [l.productId] : [])));
       setLines([]); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay("");
       void load();
       onDone();

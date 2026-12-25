@@ -419,7 +419,11 @@ function checkOfflineStock(ctx: Pick<ShopContext, "orgId" | "userId" | "branchId
     let have = BigInt(copy.qty[pid] ?? "0");
     for (const q of queued) {
       if (q.op !== "trade" || q.status === "failed" || q.branchId !== ctx.branchId) continue;
-      for (const l of q.lines) if (l.product_id === pid) have += q.kind === "purchase" ? BigInt(l.qty_milli) : -BigInt(l.qty_milli);
+      for (const l of q.lines) {
+        if (l.product_id !== pid) continue;
+        const left = have + (q.kind === "purchase" ? BigInt(l.qty_milli) : -BigInt(l.qty_milli));
+        have = l.cost_minor && left < 0n ? (have < 0n ? have : 0n) : left; // sold with its cost: what was missing came in with it
+      }
     }
     if (n.qty > have) {
       const left = have > 0n ? have : 0n;
@@ -615,9 +619,10 @@ export async function recordTrade(
   contactId = await resolveContactId(sb, ctx, contactId, wait);
   // A line with a quantity but no name is refused below, never dropped: the total on screen
   // includes it, so leaving it out would record less than the shopkeeper saw.
-  const active = lines.filter((l) => l.qtyMilli > 0n);
+  let active = lines.filter((l) => l.qtyMilli > 0n);
   if (!active.length) fail("أضف صنفاً واحداً على الأقل");
   if (active.some((l) => l.unitMinor <= 0n)) fail(kind === "sales" ? "اكتب سعر البيع لكل صنف" : "اكتب سعر الشراء لكل صنف");
+  active = withCosts(ctx, kind, active);
   const total = cartTotal(active);
   if (total <= 0n) fail("الإجمالي صفر");
   if (paidMinor < 0n || paidMinor > total) fail("المبلغ المدفوع يجب أن يكون بين صفر والإجمالي");
@@ -628,7 +633,6 @@ export async function recordTrade(
   if (active.some((l) => l.pack && (kind !== "purchase" || !l.productId))) fail("الشراء بالكرتونة لصنف محفوظ فقط");
   for (const l of active) if (l.pack) cartonLines(l.qtyMilli, l.pack, l.unitMinor); // validate before any write
 
-  if (kind !== "sales") lines = lines.map((l) => ({ ...l, costMinor: null }));
   const resolved: Array<{ productId: string; line: CartLine }> = [];
   if (active.some((l) => !l.productId && !l.name.trim())) fail("اكتب اسم كل صنف جديد");
   for (const l of active) {
@@ -638,7 +642,7 @@ export async function recordTrade(
       const { data, error } = await within(sb.rpc("upsert_barcode_product", {
         p_org: ctx.orgId, p_sku: l.barcode, p_name: l.name.trim(), p_currency: ctx.currency,
         p_price_minor: kind === "sales" ? l.unitMinor.toString() : "0",
-        p_cost_minor: (kind === "purchase" ? l.unitMinor : l.costMinor ?? 0n).toString(),
+        p_cost_minor: kind === "purchase" ? l.unitMinor.toString() : "0",
         p_track_stock: kind === "purchase",
       }), wait);
       const id = (data as { id?: string } | null)?.id;
@@ -649,7 +653,7 @@ export async function recordTrade(
     const { data, error } = await within(sb.rpc("upsert_quick_product", {
       p_org: ctx.orgId, p_name: l.name.trim(), p_currency: ctx.currency,
       p_price_minor: kind === "sales" ? l.unitMinor.toString() : "0",
-      p_cost_minor: (kind === "purchase" ? l.unitMinor : l.costMinor ?? 0n).toString(),
+      p_cost_minor: kind === "purchase" ? l.unitMinor.toString() : "0",
       p_track_stock: kind === "purchase",
     }), wait);
     const id = (data as { id?: string } | null)?.id;
@@ -699,6 +703,24 @@ const tradeCall = (kind: "sales" | "purchase", lines: Array<{ cost_minor?: strin
   const { p_kind: _k, ...rest } = args;
   return ["record_shop_sale_with_costs", rest];
 };
+
+/**
+ * One cost for one item: once a sale brings an item into the stock at its cost, another line or a later
+ * queued sale of it without the cost would find an empty shelf and be refused.
+ */
+function withCosts(ctx: ShopContext, kind: "sales" | "purchase", lines: CartLine[]): CartLine[] {
+  if (kind !== "sales" || !["owner", "admin", "accountant"].includes(ctx.role)) return lines.map((l) => (l.costMinor ? { ...l, costMinor: null } : l));
+  const id = (l: { productId?: string | null; barcode?: string | null; name: string }) => l.productId || (l.barcode ? `b:${l.barcode}` : `n:${l.name.trim().toLowerCase()}`);
+  const known = new Map<string, bigint>();
+  for (const s of readOutbox(outboxKey(ctx.orgId, ctx.userId))) {
+    if (s.op !== "trade" || s.kind !== "sales" || s.status === "failed") continue;
+    for (const l of s.lines) if (l.cost_minor) known.set(id({ productId: l.product_id, barcode: l.barcode, name: l.name }), BigInt(l.cost_minor));
+  }
+  // The queue only speaks for items that wait in it; a saved item's stock is known.
+  for (const k of known.keys()) if (!/^[bn]:/.test(k)) known.delete(k);
+  for (const l of lines) if (l.costMinor && l.costMinor > 0n) known.set(id(l), l.costMinor);
+  return lines.map((l) => (l.costMinor && l.costMinor > 0n ? l : { ...l, costMinor: known.get(id(l)) ?? null }));
+}
 
 /** Cartons become pieces at an exact piece price, so stock and cost stay per piece. */
 function tradeWire(resolved: Array<{ productId: string; line: CartLine }>): WireLine[] {
@@ -754,8 +776,8 @@ function enqueue<T extends OutboxItem>(ctx: ShopContext, scope: string | null, i
 /** Puts a sale or purchase of saved items in the device queue. */
 export function queueOfflineTrade(ctx: ShopContext, kind: "sales" | "purchase", lines: CartLine[], paidMinor: bigint, contactId: string | null, opts: { force?: boolean } = {}): OutboxTrade {
   contactId = realIdOf(ctx, contactId);
-  const active = lines.filter((l) => l.qtyMilli > 0n)
-    .map((l) => { const n = newItemOf(l.productId); return n ? { ...l, productId: null, barcode: l.barcode ?? n.barcode } : l; });
+  const active = withCosts(ctx, kind, lines.filter((l) => l.qtyMilli > 0n)
+    .map((l) => { const n = newItemOf(l.productId); return n ? { ...l, productId: null, barcode: l.barcode ?? n.barcode } : l; }));
   if (active.some((l) => !l.productId && !l.name.trim())) fail("اكتب اسم كل صنف جديد");
   if (active.some((l) => l.pack && (kind !== "purchase" || !l.productId))) fail("الشراء بالكرتونة لصنف محفوظ فقط");
   const wire = tradeWire(active.map((l) => ({ productId: l.productId ?? "", line: l })));
@@ -870,7 +892,7 @@ export async function sendOffline(sb: SupabaseClient, s: OutboxItem, ids: Map<st
           }
           const own = l.cost_minor ? { cost_minor: l.cost_minor } : {};
           if (found) { lines.push({ product_id: found, qty_milli: l.qty_milli, unit_minor: l.unit_minor, ...own }); continue; }
-          const price = s.kind === "sales" ? l.unit_minor : "0", cost = s.kind === "purchase" ? l.unit_minor : l.cost_minor ?? "0";
+          const price = s.kind === "sales" ? l.unit_minor : "0", cost = s.kind === "purchase" ? l.unit_minor : "0";
           const r = l.barcode
             ? await sb.rpc("upsert_barcode_product", { p_org: s.orgId, p_sku: l.barcode, p_name: l.name.trim(), p_currency: s.currency, p_price_minor: price, p_cost_minor: cost, p_track_stock: s.kind === "purchase" })
             : await sb.rpc("upsert_quick_product", { p_org: s.orgId, p_name: l.name.trim(), p_currency: s.currency, p_price_minor: price, p_cost_minor: cost, p_track_stock: s.kind === "purchase" });

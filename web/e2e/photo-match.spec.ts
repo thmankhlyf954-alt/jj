@@ -30,14 +30,17 @@ test("a photo it does not know: the seller names it once, and the next photo fin
   await sheet.getByLabel("ابحث عن الصنف").fill("صابون");
   await sheet.getByRole("button", { name: /صابون غار حلبي/ }).click();
   await expect(page.getByRole("region", { name: "فاتورة البيع" })).toContainText("صابون غار حلبي");
+  expect(saved).toHaveLength(0); // a tap teaches nothing until it is sold
+  const sell = async () => { await page.getByRole("button", { name: "بيع", exact: true }).last().click(); await page.waitForTimeout(800); await page.keyboard.press("Escape"); await page.waitForTimeout(500); };
+  await sell();
   await expect.poll(() => saved.length).toBe(1);
   expect(Buffer.from(saved[0].prints[0].vec, "base64").length).toBe(1424);
   // Another item, another colour.
-  await page.getByRole("button", { name: "طيّ الفاتورة" }).click();
   await page.evaluate(() => { (window as unknown as { hue: string }).hue = "#26c"; });
   await shoot();
   await sheet.getByRole("button", { name: "ليست أياً منها" }).click({ timeout: 60_000 });
   await sheet.getByRole("button", { name: /مياه معدنية/ }).click();
+  await sell();
   await expect.poll(() => saved.length).toBe(2);
   // Now the first again: it comes first.
   await page.evaluate(() => { (window as unknown as { hue: string }).hue = "#c22"; });

@@ -108,7 +108,7 @@ export function ItemPhotos({ ctx, notify, productId, nameOf }: {
 
 type Result = { state: "working" }
   // `photo`: what was seen, kept until the seller says which item it is.
-  | { state: "done"; photo: Float32Array; prints: ImagePrint[]; matches: ImageMatch[]; offline: boolean; pick: boolean };
+  | { state: "done"; photo: Float32Array; matches: ImageMatch[]; offline: boolean; pick: boolean };
 
 /**
  * The sale screen's "recognise by photo": `start()` takes one photo and opens a sheet with the
@@ -116,13 +116,15 @@ type Result = { state: "working" }
  */
 export function useImageMatch({ ctx, notify, products, priceOf, onPick }: {
   ctx: ShopContext; notify: Notify; products: ShopProduct[]; priceOf: (p: ShopProduct) => bigint; onPick: (p: ShopProduct) => void;
-}): { start: () => Promise<void>; view: React.ReactNode } {
+}): { start: () => Promise<void>; view: React.ReactNode; learn: (soldIds: string[]) => void } {
   const tr = useTr();
   const { take, camera } = usePhotoCapture((m) => notify("err", m));
   const [result, setResult] = useState<Result | null>(null);
   const [find, setFind] = useState("");
   const prints = useRef<{ list: ImagePrint[]; offline: boolean } | null>(null);
   const teaching = useRef<Promise<unknown>>(Promise.resolve());
+  /** Photos whose item the seller named, remembered once that item is really sold (a wrong tap teaches nothing). */
+  const named = useRef<Array<{ id: string; photo: Float32Array }>>([]);
   const mayTeach = ["owner", "admin", "accountant"].includes(ctx.role);
   const byId = new Map(products.map((p) => [p.id, p]));
 
@@ -142,7 +144,7 @@ export function useImageMatch({ ctx, notify, products, priceOf, onPick }: {
       const allowed = new Set(products.map((p) => p.id));
       const matches = rankMatches(q, saved.list, 3, allowed);
       setFind("");
-      setResult({ state: "done", photo: q, prints: saved.list, matches, offline: saved.offline, pick: !matches.length });
+      setResult({ state: "done", photo: q, matches, offline: saved.offline, pick: !matches.length });
     } catch (e) { setResult(null); notify("err", errText(e, tr)); }
   }, [ctx, notify, products, take, tr]);
 
@@ -152,10 +154,21 @@ export function useImageMatch({ ctx, notify, products, priceOf, onPick }: {
     const r = result;
     onPick(p); close();
     if (r?.state !== "done" || !mayTeach || r.offline) return;
-    const mine = r.prints.filter((x) => x.productId === p.id).map((x) => x.vec);
-    prints.current = null; // read again with the new photo
-    teaching.current = saveItemPrints(supabase, ctx, p.id, withPhoto(mine, r.photo)).catch(() => { /* a help only: the sale does not wait for it */ });
+    named.current = [...named.current.slice(-9), { id: p.id, photo: r.photo }];
   };
+  const learn = useCallback((soldIds: string[]) => {
+    const sure = named.current.filter((x) => soldIds.includes(x.id));
+    named.current = [];
+    if (!sure.length) return;
+    teaching.current = (async () => {
+      for (const t of sure) {
+        // The photos as they are now: another phone may have added some.
+        const now = await loadImagePrints(supabase, ctx);
+        if (now.fromPhone) return;
+        await saveItemPrints(supabase, ctx, t.id, withPhoto(now.prints.filter((x) => x.productId === t.id).map((x) => x.vec), t.photo));
+      }
+    })().catch(() => { /* a help only: the sale never waits for it */ }).finally(() => { prints.current = null; });
+  }, [ctx]);
   let body: React.ReactNode = null;
   if (result?.state === "working") body = <p className="py-6 text-center text-[var(--muted)]">{tr("جارِ التعرّف على القطعة…", "Recognising the item…")}</p>;
   else if (result?.state === "done" && result.pick) {
@@ -216,6 +229,6 @@ export function useImageMatch({ ctx, notify, products, priceOf, onPick }: {
       {result && <Sheet title={tr("التعرّف بالصورة", "Recognise by photo")} onClose={close}>{body}</Sheet>}
     </>
   );
-  return { start, view };
+  return { start, view, learn };
 }
 
