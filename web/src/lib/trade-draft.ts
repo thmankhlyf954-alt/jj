@@ -51,8 +51,8 @@ let count = 0;
 /**
  * «بيع» pressed. `save` gets a function to call with the operation's key just before the request leaves,
  * and answers what became of the invoice: true, recorded or kept in the queue; false, refused, so it is a
- * draft again; "unknown", its answer was lost. An unknown one keeps its key and is asked about later: the
- * lines stay on the screen (pressing again uses the same key), but they are never stored as unsold.
+ * draft again; "unknown", its answer was lost. An unknown one keeps its key and leaves
+ * the screen; it is asked about (resolveSent) and comes back only when it was not recorded.
  */
 export async function sendDraft<L>(s: DraftShop, kind: TradeKind, draft: () => Omit<TradeDraft<L>, "v" | "at">, save: (leaving: (key: string) => void) => Promise<boolean | "unknown">, kv = store()): Promise<void> {
   const slot = name("sent", s, kind), id = `${Date.now()}-${++count}`;

@@ -106,3 +106,21 @@ test("the sale screen left while it saves, and opened again: one sale, and nothi
   await expect(bill(page)).toHaveCount(0);
   expect(calls.filter((c) => c.fn === "record_shop_trade")).toHaveLength(1);
 });
+
+for (const recorded of [true, false]) test(`goods bought with the owner's own money, the answer lost (${recorded ? "recorded" : "not recorded"})`, async ({ page }) => {
+  test.setTimeout(90_000);
+  const calls = await mockBackend(page);
+  await page.route(RPC + "record_owner_funded_purchase", (r) => { calls.push({ fn: "own", args: r.request().postDataJSON() }); return r.abort(); });
+  await page.route(RPC + "get_operation_result", (r) => r.fulfill({ json: recorded ? { number: "P2026-000099" } : null }));
+  await open(page); await nav(page, "المخزون");
+  await page.getByRole("button", { name: "فاتورة مورد" }).click();
+  await page.getByText("صابون غار حلبي").first().click();
+  await page.getByText("من مالي").first().click();
+  await page.getByRole("button", { name: "شراء", exact: true }).click();
+  await expect(page.getByText(/لا تُعد كتابة الفاتورة/)).toBeVisible();
+  const line = page.getByPlaceholder("سعر الشراء");
+  await expect(line).toHaveCount(0);
+  if (recorded) { await expect(page.getByText(/سُجّلت برقم P2026-000099/)).toBeVisible({ timeout: 40_000 }); await expect(line).toHaveCount(0); }
+  else await expect(line).toHaveCount(1, { timeout: 40_000 });
+  expect(calls.filter((c) => c.fn === "own")).toHaveLength(1);
+});

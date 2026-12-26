@@ -251,6 +251,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   });
   const putBackRef = useRef(putBack);
   const ctxRef = useRef(ctx);
+  const settleRef = useRef(() => {});
   useEffect(() => { putBackRef.current = putBack; ctxRef.current = ctx; });
   const { orgId, userId, branchId } = ctx;
   // Once per shop, branch and person: a refreshed ctx or language must not read the draft a second time.
@@ -265,13 +266,14 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       asking = true;
       try {
         await whenSettled(shop, kind); // never while the app itself is still sending one
-        if (!live || inFlight.current) return;
+        if (!live || inFlight.current || linesRef.current.length) return;
         const r = await resolveSent<DraftLine>(shop, kind, ask);
         if (r.restore) { if (live && !inFlight.current && !linesRef.current.length) putBackRef.current(r.restore); else keepSent(shop, kind, r.restore); }
         if (live && (say || r.recorded.length)) sayRef.current(r);
         if (live && r.waiting) { clearTimeout(later); later = setTimeout(() => void settle(false), FRESH_MS); }
       } finally { asking = false; }
     };
+    settleRef.current = () => { clearTimeout(later); later = setTimeout(() => void settle(false), FRESH_MS + 500); };
     void (async () => {
       // A save started on this screen before it was left: its result decides what is shown.
       await whenSettled(shop, kind);
@@ -505,11 +507,12 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     try { await sendDraft(ctx, kind, () => draftRef.current, (leaving) => finishOnce(leaving)); } finally { inFlight.current = false; }
   }
   /** True once the invoice is recorded or kept in the queue; "unknown" when its answer was lost. */
-  async function finishOnce(leaving: (key: string) => void): Promise<boolean | "unknown"> {
+  async function finishOnce(noteKey: (key: string) => void): Promise<boolean | "unknown"> {
+    let left = false;
+    const leaving = (key: string) => { left = true; noteKey(key); };
     const own = !sales && ownMoney && !credit;
     const sig = opSig(kind, cart, pay, credit, own, personId, newPerson);
     setBusy(true);
-    let lost = false;
     try {
       const received = parseMinor(pay || "0", ctx.decimals);
       let paid = total;
@@ -580,7 +583,17 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       setBusy(false);
       return true;
     } catch (e) {
-      lost = e instanceof Error && e.message.includes(LOST_CONNECTION);
+      const lost = left && e instanceof Error && e.message.includes(LOST_CONNECTION);
+      if (lost) {
+        // It left and nobody knows whether it arrived, and there is no queue to take it over (goods bought with
+        // the owner's own money). It leaves the screen, so it cannot be recorded a second time from there; the
+        // server is asked, and it comes back by itself if it was not recorded.
+        setLines([]); setOwnMoney(false); setCredit(false); setPersonId(""); setNewPerson(""); setNewPhone(""); setPay(""); setDueDay("");
+        notify("err", tr("انقطع الاتصال قبل وصول الجواب. لا تُعد كتابة الفاتورة: نتأكد منها، وترجع وحدها إن لم تُسجَّل.", "The connection dropped before the answer. Do not type the invoice again: it is being checked, and comes back by itself if it was not recorded."));
+        settleRef.current();
+        setBusy(false);
+        return "unknown";
+      }
       soft.note(e, sig);
       const text = errText(e, tr);
       // Refused for want of stock: the goods may be on the shelf and only not registered. His cost lets them in.
@@ -589,7 +602,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       notify("err", ask ? `${localizeErrorText(text)} ${tr("أو اكتب سعر الجملة إن كانت القطعة عندك ولم تُسجَّل.", "Or type its cost if you have the piece and it was not registered.")}` : text);
     }
     setBusy(false);
-    return lost ? "unknown" : false;
+    return false;
   }
 
   return (
