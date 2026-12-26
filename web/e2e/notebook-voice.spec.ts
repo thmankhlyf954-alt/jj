@@ -282,14 +282,14 @@ test("a weak line is tried again quietly; ✕ closes at once; the same words can
   await openSales(page); await speak(page);
   await expect(page.getByRole("region", { name: "فاتورة البيع" })).toContainText("صابون غار حلبي"); // the lost one was never mentioned
   expect(n).toBe(2);
-  await page.getByRole("button", { name: "تفريغ" }).click();
+  await page.getByRole("button", { name: "تفريغ الفاتورة" }).click();
   n = 0; fail = 3; bodies.length = 0;
   await speak(page);
   await expect(bar(page).getByRole("alert")).toContainText("الشبكة ضعيفة", { timeout: 15_000 });
   await bar(page).getByRole("button", { name: "أعد" }).click();
   await expect(page.getByRole("region", { name: "فاتورة البيع" })).toContainText("صابون غار حلبي");
   expect(new Set(bodies).size).toBe(1); expect(bodies).toHaveLength(4);
-  await page.getByRole("button", { name: "تفريغ" }).click();
+  await page.getByRole("button", { name: "تفريغ الفاتورة" }).click();
   await page.unroute(BRAIN);
   await page.route(BRAIN, () => { /* never answers */ });
   await speak(page);

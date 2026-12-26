@@ -131,6 +131,20 @@ type DraftLine = {
   cost?: string; askCost?: boolean;
 };
 
+/** Empties the invoice. An X is easily taken for «close», so an invoice of several items asks once more. */
+function ClearInvoice({ count, onClear }: { count: number; onClear: () => void }) {
+  const tr = useTr();
+  const [sure, setSure] = useState(false);
+  useEffect(() => { if (!sure) return; const t = setTimeout(() => setSure(false), 4000); return () => clearTimeout(t); }, [sure]);
+  return (
+    <button type="button" onClick={() => (count > 1 && !sure ? setSure(true) : onClear())}
+      aria-label={sure ? tr("تأكيد حذف كل الأصناف", "Confirm removing every item") : tr("تفريغ الفاتورة", "Clear the invoice")}
+      className={`flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-xl px-2 text-[14px] font-bold ${sure ? "bg-[#C62839] text-white" : "bg-[var(--p-red-soft,#FDE8EA)] text-[var(--p-red,#D03546)]"}`}>
+      <X className="h-6 w-6" strokeWidth={3} aria-hidden />{sure && tr("حذف الكل؟", "Remove all?")}
+    </button>
+  );
+}
+
 export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, onAutoScanned, initialCode, onInitialCode }: Base & {
   kind: "sales" | "purchase"; onDone: () => void; openReceipt: (id: string, fresh?: boolean) => void;
   /** Open the camera scanner once, as soon as the screen mounts. */
@@ -160,6 +174,9 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const [busy, setBusy] = useState(false);
   // The invoice sheet opens with the first item; one press of «بيع» records it once (inFlight).
   const [sheetOpen, setSheetOpen] = useState(true);
+  const searchBox = useRef<HTMLInputElement | null>(null);
+  /** The invoice folds down to its count, total and «بيع», and the items stand ready: one after another can be picked. */
+  const addAnother = () => { setSheetOpen(false); requestAnimationFrame(() => { searchBox.current?.scrollIntoView({ block: "center" }); }); };
   const inFlight = useRef(false);
   const [manualCode, setManualCode] = useState<string | null>(null);
   const seq = useRef(1);
@@ -609,7 +626,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     <div className="pt-4">
       <div className="mb-2 flex justify-end empty:hidden"><FxBadge ctx={ctx} /></div>
       {voice ? <VoiceSale ctx={ctx} notify={notify} onInvoice={onInvoice} bill={{ started: lines.length > 0, credit, personId, newPerson, paid: pay }} products={products} people={people} onUse={fillSpoken} onClose={() => setVoice(false)} /> : (
-        <input className="field !min-h-12" value={query} onChange={(e) => setQuery(e.target.value)}
+        <input ref={searchBox} className="field !min-h-12" value={query} onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addOnEnter(); } }} enterKeyHint={sales ? "search" : "done"}
           placeholder={sales ? tr("ابحث عن صنف أو اكتب اسماً جديداً", "Search items or type a new name") : tr("اسم الصنف الذي اشتريته", "Name of the item you bought")} />
       )}
@@ -679,7 +696,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                 <span className="min-w-0 flex-1 truncate text-[16px] font-bold">{sales ? tr("فاتورة البيع", "Sale invoice") : tr("فاتورة الشراء", "Purchase invoice")}</span>
                 {sheetOpen ? <ChevronDown className="h-5 w-5 shrink-0 text-[var(--muted)]" /> : <ChevronUp className="h-5 w-5 shrink-0 text-[var(--muted)]" />}
               </button>
-              <button type="button" className="shrink-0 px-1 text-[13px] font-semibold text-[var(--muted)]" onClick={() => { setLines([]); setCredit(false); setPay(""); setDueDay(""); }}>{tr("تفريغ", "Clear")}</button>
+              <ClearInvoice key={count} count={count} onClear={() => { setLines([]); setCredit(false); setPay(""); setDueDay(""); }} />
             </div>
             {sheetOpen && (
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 pt-1">
@@ -724,6 +741,9 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                 )}
               </div>
             ))}
+            <button type="button" onClick={addAnother} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--p-royal,#1D4ED8)] text-[15px] font-bold text-[var(--p-royal,#1D4ED8)]">
+              <Plus className="h-5 w-5" />{sales ? tr("أضف غرضاً آخر للفاتورة", "Add another item to this invoice") : tr("أضف صنفاً آخر", "Add another item")}
+            </button>
           </div>
 
           <div className="my-4 flex items-baseline justify-between px-1">
