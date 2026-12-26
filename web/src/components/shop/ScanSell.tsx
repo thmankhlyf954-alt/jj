@@ -132,7 +132,7 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
   const price = item ? BigInt(item.product.price_minor) : 0n;
   const total = item && qtyMilli > 0n ? cartTotal([{ productId: item.product.id, name: item.product.name, qtyMilli, unitMinor: price }]) : 0n;
   const step = (d: bigint) => setQty(qtyText(stepQty(qtyMilli, d)));
-  const guard = useMistakeGuard(ctx.orgId, ctx.decimals);
+  const guard = useMistakeGuard(ctx.orgId, ctx.decimals, ctx.role === "cashier");
 
   // The same questions as on the invoice: a loss, or a quantity that looks like a slip.
   function askThenSell() {

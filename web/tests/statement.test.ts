@@ -229,7 +229,7 @@ test("loads invoices with their lines and exact sums; ledger gives balance and p
     assert.ok(invCall.filters.some((x) => JSON.stringify(x) === JSON.stringify(f)), `missing filter ${f.join(" ")}`);
   }
   assert.ok(invCall.filters.some((x) => x[0] === "order" && x[1] === "created_at" && (x[2] as { ascending: boolean }).ascending === false));
-  assert.deepEqual(rpcCalls, [{ name: "get_contact_statement", args: { p_org: "org-1", p_contact: "c-1", p_side: "receivable", p_currency: "USD" } }]);
+  assert.deepEqual(rpcCalls.filter((c) => c.name !== "contact_invoice_rooms"), [{ name: "get_contact_statement", args: { p_org: "org-1", p_contact: "c-1", p_side: "receivable", p_currency: "USD" } }]);
 });
 
 test("purchases for suppliers", async () => {
@@ -353,4 +353,25 @@ test("a dollar-linked customer's shared statement asks for today's value and sho
   const same = statementText({ ...base, dueToday: 750n });
   assert.ok(!same.includes("فرق سعر الصرف"));
   assert.ok(statementText(base).includes("الرصيد المتبقي عليكم: 7.50 USD"));
+});
+
+test("what is left on an invoice counts later payments, cancelled ones and supplier returns", async () => {
+  const { invoiceRemaining, paidLater, sumInvoices } = await import("../src/lib/statement.ts");
+  const row = { total: 9000n, paid: 0n, returns: [] };
+  assert.equal(invoiceRemaining(row), 9000n, "an older server: as at the invoice");
+  assert.equal(paidLater(row), 0n);
+  assert.equal(invoiceRemaining({ ...row, left: 0n }), 0n);
+  assert.equal(paidLater({ ...row, left: 0n }), 9000n);
+  const back = { ...row, returns: [{ number: "R", date: "2026-12-26", total: 4000n, refund: 0n, credit: 4000n }], left: 2000n };
+  assert.equal(paidLater(back), 3000n);
+  const full = { ...back, id: "a", number: "S", kind: "sales" as const, date: "2026-12-26", createdAt: "", lines: [] };
+  assert.deepEqual(sumInvoices([full]), { invoiced: 9000n, paid: 3000n, remaining: 2000n, returned: 4000n });
+  // A cancelled payment is neither a payment nor lost from the list.
+  const moves = mapMovements([
+    { id: "2", kind: "adjustment", amount_minor: "9000", balance_after_minor: "9000", note: "payment_cancel #x", created_at: "b" },
+    { id: "1", kind: "receipt", amount_minor: "9000", balance_after_minor: "0", note: "payment", created_at: "a" },
+    { id: "0", kind: "sales_invoice", amount_minor: "9000", balance_after_minor: "9000", note: "invoice", created_at: "0" },
+  ], new Map());
+  assert.deepEqual(moves.map((m) => [m.kind, m.direction]), [["payment_cancel", 1], ["receipt", -1], ["sales_invoice", 1]]);
+  assert.equal(movementLabel("payment_cancel"), "إلغاء دفعة");
 });

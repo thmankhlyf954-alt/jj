@@ -11,7 +11,7 @@ import { clock, dialCodeFor, normalizePhone, qtyText, whatsappLink } from "@/lib
 import { endDebtLink, getLinkedDebt, type ShopContext } from "@/lib/shop";
 import type { LinkedDebt } from "@/lib/linked-debt";
 import {
-  filterInvoices, invoiceRemaining, invoiceReturned, loadStatement, movementLabel, parseIssueDate, statementText, sumInvoices,
+  filterInvoices, invoiceRemaining, invoiceReturned, loadStatement, paidLater, movementLabel, parseIssueDate, statementText, sumInvoices,
   type Statement, type StatementPeriod,
 } from "@/lib/statement";
 import { useLang, useTr } from "@/components/premium/i18n";
@@ -341,6 +341,7 @@ export function StatementSheet({ ctx, notify, contact, onClose, onReturn, versio
                       <div className="mt-2 space-y-0.5 border-t pt-2 text-sm" style={{ borderColor: LINE }}>
                         <div className="flex justify-between font-bold"><span>{tr("المجموع", "Total")}</span><Money ctx={ctx} value={inv.total} /></div>
                         <div className="flex justify-between"><span style={{ color: MUTED }}>{tr("المدفوع عند الفاتورة", "Paid at invoice")}</span><Money ctx={ctx} value={inv.paid} style={{ color: GREEN }} /></div>
+                        {paidLater(inv) > 0n && <div className="flex justify-between"><span style={{ color: MUTED }}>{tr("دُفع لاحقاً", "Paid later")}</span><Money ctx={ctx} value={paidLater(inv)} style={{ color: GREEN }} /></div>}
                         {(inv.returns ?? []).map((r) => (
                           <div key={r.number} className="flex justify-between" style={{ color: RED }}>
                             <span>{tr("مرتجع", "Return")} <span className="num text-xs" dir="ltr">{r.number}</span> <span className="text-xs" style={{ color: MUTED }}>{dateText(parseIssueDate(r.date), lang)}</span></span>

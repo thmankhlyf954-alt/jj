@@ -17,7 +17,7 @@ import { finishesWithin, savedInTime, within } from "./save-wait.ts";
 import { readCopyKey, withCopy } from "./offline-read.ts";
 import {
   flushOutbox, loadCache, cacheKey, makeOfflineContact, makeOfflineExpense, makeOfflinePayment, makeOfflineTrade, outboxKey, pendingDebtChange,
-  readOutbox, saveCache, writeOutbox, outboxSummary, type QueuedTotals, idMapKey, readIdMap, writeIdMap, withRealIds, isLocalId, queuedContacts, queuedItems, newItemOf,
+  readOutbox, saveCache, writeOutbox, outboxSummary, type QueuedTotals, idMapKey, readIdMap, writeIdMap, withRealIds, isLocalId, cashEffect, queuedContacts, queuedItems, newItemOf,
   type OutboxContact, type OutboxItem, type OutboxTrade, type SendResult,
 } from "./outbox.ts";
 import { readSavedToday } from "./fast-start.ts";
@@ -1373,7 +1373,7 @@ async function todayFrom(r: {
 
 async function readToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFigures> {
   const day = todayISO();
-  const [sales, dash, balances, stock, products, summary] = await Promise.all([
+  const [sales, dash, balances, stock, products, summary, back] = await Promise.all([
     allRows((from, to) => sb.from("v_invoices_safe").select("id, total_minor").eq("org_id", ctx.orgId).eq("kind", "sales").eq("status", "posted")
       .eq("currency", ctx.currency).eq("issue_date", day).order("id").range(from, to)),
     sharedRead(`exec:${ctx.orgId}`, () => sb.rpc("get_executive_dashboard", { p_org: ctx.orgId, p_stagnant_days: 30 })),
@@ -1382,6 +1382,7 @@ async function readToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFig
     allRows((from, to) => sb.from("v_stock_on_hand").select("product_id, branch_id, qty_milli").eq("org_id", ctx.orgId).order("product_id").order("branch_id").range(from, to)),
     allRows((from, to) => sb.from("v_products_safe").select("id, name, track_stock").eq("org_id", ctx.orgId).eq("is_active", true).order("id").range(from, to)),
     sharedRead(`fin:${ctx.orgId}:${day}:${day}`, () => sb.rpc("get_financial_summary", { p_org: ctx.orgId, p_from: day, p_to: day })),
+    allRows((from, to) => sb.from("sales_returns").select("total_minor::text").eq("org_id", ctx.orgId).eq("currency", ctx.currency).eq("return_date", day).order("id").range(from, to)),
   ]);
   if (sales.error) fail("تعذر تحميل مبيعات اليوم", sales.error.message);
   if (dash.error) fail("تعذر تحميل الأرقام", dash.error.message);
@@ -1403,7 +1404,8 @@ async function readToday(sb: SupabaseClient, ctx: ShopContext): Promise<TodayFig
     return (soldLines ?? []).some((l) => untracked.has(l.product_id as string));
   };
   return todayFrom({
-    sales: (sales.data ?? []).reduce((t, r) => t + BigInt(String(r.total_minor ?? "0")), 0n), count: (sales.data ?? []).length,
+    sales: (sales.data ?? []).reduce((t, r) => t + BigInt(String(r.total_minor ?? "0")), 0n)
+      - (back.data ?? []).reduce((t, r) => t + BigInt(String(r.total_minor ?? "0")), 0n), count: (sales.data ?? []).length,
     financials: rows, balances, low: lowStock, estimated,
     accounts: !summary.error && summary.data ? (summary.data as { accounts?: SummaryAccount[] }).accounts ?? [] : null,
   }, ctx.currency);
@@ -1614,11 +1616,20 @@ export async function recordCashCount(
   sb: SupabaseClient, ctx: ShopContext, countedMinor: bigint, note: string,
   /** The difference is the owner's own money (put in or taken out), not a sales over/short. */
   owner = false,
+  /** What the screen said should be in the drawer when he counted. */
+  seen?: bigint,
 ): Promise<{ expected: bigint; counted: bigint; difference: bigint; replayed: boolean }> {
   if (!ctx.cashboxId) fail("لا يوجد صندوق بعملة المحل");
   if (countedMinor < 0n) fail("المبلغ المعدود لا يكون سالباً");
   const why = note.trim().slice(0, 300);
   const payload = { org: ctx.orgId, cashbox: ctx.cashboxId, counted: countedMinor, why, owner };
+  // Cash of operations still on this phone is in the drawer but not in the books: it would be booked now as an
+  // overage, and once more when they are sent. Refused ones too, until they are corrected or deleted.
+  if (readOutbox(outboxKey(ctx.orgId, ctx.userId)).some((o) => o.currency === ctx.currency && cashEffect(o) !== 0n))
+    fail("لم يُسجَّل إغلاق الصندوق", "على هذا الهاتف عمليات نقدية لم تُرسل بعد. انتظر إرسالها أو صحّح المرفوضة منها، ثم أغلق الصندوق");
+  // Money that moved since the drawer was counted (a sale on another phone) is not a shortage.
+  if (seen !== undefined && !isRetry(`${ctx.userId}:till:${ctx.orgId}:${ctx.cashboxId}`, payload) && (await loadCashShift(sb, ctx)).expected !== seen)
+    fail("لم يُسجَّل إغلاق الصندوق", "تغيّر رصيد الصندوق منذ فتحت هذه الشاشة. أغلقها وافتحها من جديد ثم أعد العد");
   const { data } = await keyed(sb, ctx, `till:${ctx.orgId}:${ctx.cashboxId}`, payload, "shop-till", (key) => sb.rpc("record_cash_count", {
     p_org: ctx.orgId, p_cashbox: ctx.cashboxId, p_counted_minor: countedMinor.toString(), p_key: key, p_note: why || null,
     ...(owner ? { p_owner: true } : {}),

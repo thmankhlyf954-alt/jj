@@ -169,7 +169,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const [failed, setFailed] = useState(false);
   const autoScanned = useRef(false);
   const soft = useSoftConfirm();
-  const guard = useMistakeGuard(ctx.orgId, ctx.decimals);
+  const guard = useMistakeGuard(ctx.orgId, ctx.decimals, ctx.role === "cashier");
   // A cost is the owner's (or accountant's) to say, as in the stock screen.
   const maySayCost = sales && ["owner", "admin", "accountant"].includes(ctx.role);
   const needsCost = (l: DraftLine) => maySayCost && (!!l.askCost || // A scanned code becomes a saved item of that name only when that item has no code of its own (0100).
