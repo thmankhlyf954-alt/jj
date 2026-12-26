@@ -85,6 +85,29 @@ test("the screen left while it saves: the next one waits for the answer", async 
   assert.equal(s.m.size, 0);
 });
 
+test("an answer lost with no queue to take over: never stored as unsold, and asked about by its key", async () => {
+  const s = kv();
+  await sendDraft(shop, "purchase", () => draft(), async (leaving) => { leaving("own"); return "unknown"; }, s);
+  assert.equal(readDraft(shop, "purchase", s), null);
+  assert.deepEqual((await resolveSent(shop, "purchase", async () => "P-1", s, later())).recorded, ["P-1"]);
+  // Pressed again with the same key and answered: nothing is left of either attempt.
+  await sendDraft(shop, "purchase", () => draft(), async (leaving) => { leaving("own2"); return "unknown"; }, s);
+  await sendDraft(shop, "purchase", () => draft(), async (leaving) => { leaving("own2"); return true; }, s);
+  assert.equal(s.m.size, 0);
+  // Lost before anything left the phone: a plain draft.
+  await sendDraft(shop, "purchase", () => draft(), async () => "unknown", s);
+  assert.equal(readDraft(shop, "purchase", s)?.lines.length, 2);
+});
+
+test("two checks at once give the invoice back once", async () => {
+  const s = kv();
+  await killed(s, "k");
+  const slow = () => new Promise<null>((ok) => setTimeout(() => ok(null), 15));
+  const both = await Promise.all([resolveSent<L>(shop, "sales", slow, s, later()), resolveSent<L>(shop, "sales", slow, s, later())]);
+  assert.equal(both.filter((r) => r.restore).length, 1);
+  assert.equal(s.m.size, 0);
+});
+
 test("minus never raises a quantity and never makes it nothing", () => {
   assert.equal(stepQty(1500n, -1000n), 500n);
   assert.equal(stepQty(500n, -1000n), 500n);

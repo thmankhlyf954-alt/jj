@@ -265,7 +265,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       asking = true;
       try {
         await whenSettled(shop, kind); // never while the app itself is still sending one
-        if (!live || inFlight.current || linesRef.current.length) return;
+        if (!live || inFlight.current) return;
         const r = await resolveSent<DraftLine>(shop, kind, ask);
         if (r.restore) { if (live && !inFlight.current && !linesRef.current.length) putBackRef.current(r.restore); else keepSent(shop, kind, r.restore); }
         if (live && (say || r.recorded.length)) sayRef.current(r);
@@ -504,11 +504,12 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     inFlight.current = true;
     try { await sendDraft(ctx, kind, () => draftRef.current, (leaving) => finishOnce(leaving)); } finally { inFlight.current = false; }
   }
-  /** True once the invoice is recorded or kept in the queue. */
-  async function finishOnce(leaving: (key: string) => void): Promise<boolean> {
+  /** True once the invoice is recorded or kept in the queue; "unknown" when its answer was lost. */
+  async function finishOnce(leaving: (key: string) => void): Promise<boolean | "unknown"> {
     const own = !sales && ownMoney && !credit;
     const sig = opSig(kind, cart, pay, credit, own, personId, newPerson);
     setBusy(true);
+    let lost = false;
     try {
       const received = parseMinor(pay || "0", ctx.decimals);
       let paid = total;
@@ -579,6 +580,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       setBusy(false);
       return true;
     } catch (e) {
+      lost = e instanceof Error && e.message.includes(LOST_CONNECTION);
       soft.note(e, sig);
       const text = errText(e, tr);
       // Refused for want of stock: the goods may be on the shelf and only not registered. His cost lets them in.
@@ -587,7 +589,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       notify("err", ask ? `${localizeErrorText(text)} ${tr("أو اكتب سعر الجملة إن كانت القطعة عندك ولم تُسجَّل.", "Or type its cost if you have the piece and it was not registered.")}` : text);
     }
     setBusy(false);
-    return false;
+    return lost ? "unknown" : false;
   }
 
   return (

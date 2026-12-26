@@ -50,19 +50,24 @@ export async function whenSettled(s: DraftShop, kind: TradeKind): Promise<void> 
 let count = 0;
 /**
  * «بيع» pressed. `save` gets a function to call with the operation's key just before the request leaves,
- * and answers whether the invoice is done (recorded, or kept in the queue). Not done: it is a draft again.
+ * and answers what became of the invoice: true, recorded or kept in the queue; false, refused, so it is a
+ * draft again; "unknown", its answer was lost. An unknown one keeps its key and is asked about later: the
+ * lines stay on the screen (pressing again uses the same key), but they are never stored as unsold.
  */
-export async function sendDraft<L>(s: DraftShop, kind: TradeKind, draft: () => Omit<TradeDraft<L>, "v" | "at">, save: (leaving: (key: string) => void) => Promise<boolean>, kv = store()): Promise<void> {
+export async function sendDraft<L>(s: DraftShop, kind: TradeKind, draft: () => Omit<TradeDraft<L>, "v" | "at">, save: (leaving: (key: string) => void) => Promise<boolean | "unknown">, kv = store()): Promise<void> {
   const slot = name("sent", s, kind), id = `${Date.now()}-${++count}`;
   const change = (f: (list: Sent<L>[]) => Sent<L>[]) => writeSent(s, kind, f(readSent<L>(s, kind, kv, Date.now())), kv);
   const run = (async () => {
     change((l) => [...l, { id, key: null, draft: { ...draft(), v: 1, at: Date.now() } }]);
     saveDraft(s, kind, null, kv);
-    let done = false;
-    try { done = await save((key) => change((l) => l.map((x) => (x.id === id ? { ...x, key } : x)))); }
+    let key: string | null = null;
+    let done: boolean | "unknown" = "unknown";
+    try { done = await save((k) => { key = k; change((l) => l.map((x) => (x.id === id ? { ...x, key: k } : x))); }); }
     finally {
-      if (!done) saveDraft(s, kind, draft(), kv);
-      change((l) => l.filter((x) => x.id !== id));
+      const lost = done === "unknown" && key !== null;
+      if (done !== true && !lost) saveDraft(s, kind, draft(), kv);
+      // An earlier attempt of the same operation has the same key: one entry is enough, or none.
+      change((l) => l.filter((x) => (x.id === id ? lost : key === null || x.key !== key)));
     }
   })();
   const set = running.get(slot) ?? new Set();
@@ -82,6 +87,8 @@ export async function resolveSent<L>(s: DraftShop, kind: TradeKind, ask: (key: s
   for (const x of readSent<L>(s, kind, kv, now)) {
     let number: string | null = null;
     if (x.key) { try { number = await ask(x.key); } catch { out.waiting++; continue; } }
+    // Another check may have settled it while this one was asking: then it is not ours to show.
+    if (!readSent<L>(s, kind, kv, now).some((y) => y.id === x.id)) continue;
     if (x.key && number === null && now - x.draft.at < FRESH_MS) { out.waiting++; continue; }
     if (number !== null) { drop(x.id); if (number) out.recorded.push(number); continue; }
     if (out.restore) continue;
