@@ -21,9 +21,10 @@ test("a zero too many or too few, and the old lira, are caught and named", () =>
   assert.deepEqual(rules(sell(5001n)), ["below-cost"]);
 });
 
-test("below the cost is asked about only when the price was typed over", () => {
+test("below the cost is asked about, typed or saved", () => {
   const [w] = sell(19999n); assert.equal(w.rule, "below-cost"); assert.equal(w.usual, 20000n);
-  assert.deepEqual(checkTrade("sales", L(10000n), [{ ...soap, price_minor: "10000" }]), []); // the item's own price
+  // The item's own price too: since 0102 a new exchange rate can bring it under the cost by itself.
+  assert.deepEqual(checkTrade("sales", L(10000n), [{ ...soap, price_minor: "10000" }]).map((x) => x.rule), ["below-cost"]);
 });
 
 test("purchases: the carton and the piece mixed up, and a cost above the selling price", () => {

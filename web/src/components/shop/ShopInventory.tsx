@@ -17,12 +17,13 @@ import { ReceiveSheet, canReceive } from "./ReceiveSheet";
 import { parsePackSize } from "@/lib/pack";
 import { alertsOf, countAlerts, daysSince, groupByCategory, INV_ALERTS, INV_SORTS, shelfValue, sortItems, unitProfit, type InvAlert, type InvSort, type SalesActivity } from "@/lib/inventory-view";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
-import { DualPrice, FxBadge, FxHint, useDual } from "@/components/premium/fx";
+import { DualPrice, FxBadge, FxHint, RATE_SAVED, useDual } from "@/components/premium/fx";
 import { useMistakeGuard } from "./MistakeGuard";
-import { checkItem, type GuardWarning } from "@/lib/mistake-guard";
+import { checkItem, checkNewItem, type GuardWarning } from "@/lib/mistake-guard";
 
 const errText = (e: unknown, tr?: Tr) => (e instanceof Error ? e.message : tr ? tr("حدث خطأ", "Something went wrong") : "حدث خطأ");
-export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }: {
+export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice, reloadKey }: {
+  reloadKey?: number;
   ctx: ShopContext; notify: Notify; onDone: () => void; openReceipt?: (invoiceId: string) => void;
   /** Opens the supplier invoice (several items, new names, credit) inside this section. */
   onInvoice?: () => void;
@@ -57,7 +58,13 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
     } catch (e) { setFailed(true); notify("err", errText(e, tr)); }
     setLoaded(true);
   }, [ctx, notify, tr]);
-  useEffect(() => { void load(); }, [load]);
+  // Read again after an operation done elsewhere (a sale by the camera, a queued sale that arrived) and after a new rate.
+  useEffect(() => { void load(); }, [load, reloadKey]);
+  useEffect(() => {
+    const again = () => void load();
+    window.addEventListener(RATE_SAVED, again);
+    return () => window.removeEventListener(RATE_SAVED, again);
+  }, [load]);
 
   // One inventory, one list: every item of the shop. Selling takes from it; receiving adds to it
   // (the truck on each row), and «صنف جديد» adds an item with the quantity already there.
@@ -244,20 +251,20 @@ export function InventoryScreen({ ctx, notify, onDone, openReceipt, onInvoice }:
       ) : <p className="py-6 text-center text-[var(--muted)]">{tr("جارِ التحميل…", "Loading…")}</p>}
 
       {editing && (
-        <ProductSheet ctx={ctx} notify={notify} item={editing === "new" ? null : editing} barcode={newBarcode} cats={cats} nameOf={(id) => items.find((i) => i.id === id)?.name}
-          onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); onDone(); }}
+        <ProductSheet ctx={ctx} notify={notify} item={editing === "new" ? null : editing} barcode={newBarcode} cats={cats} known={items} nameOf={(id) => items.find((i) => i.id === id)?.name}
+          onClose={() => setEditing(null)} onSaved={() => { setEditing(null); onDone(); }}
           onReceive={(it) => { setEditing(null); setReceiving(it); }} />
       )}
       {receiving && (
         <ReceiveSheet ctx={ctx} notify={notify} item={receiving} openReceipt={openReceipt} onClose={() => setReceiving(null)}
-          onDone={() => { setReceiving(null); void load(); onDone(); }} />
+          onDone={() => { setReceiving(null); onDone(); }} />
       )}
     </div>
   );
 }
 
-function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSaved, onReceive }: {
-  ctx: ShopContext; notify: Notify; item: StockItem | null; barcode: string; cats: string[]; nameOf: (id: string) => string | undefined; onClose: () => void; onSaved: () => void;
+function ProductSheet({ ctx, notify, item, barcode, cats, known, nameOf, onClose, onSaved, onReceive }: {
+  ctx: ShopContext; notify: Notify; item: StockItem | null; barcode: string; cats: string[]; known: StockItem[]; nameOf: (id: string) => string | undefined; onClose: () => void; onSaved: () => void;
   onReceive: (item: StockItem) => void;
 }) {
   const tr = useTr();
@@ -292,7 +299,7 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
   // A price that looks like a slip is asked about first; a number that cannot be read is refused by save().
   function submit() {
     let found: GuardWarning[] = [];
-    try { found = checkItem(item, name.trim(), parseMinor(price || "0", ctx.decimals), parseMinor(cost || "0", ctx.decimals)); } catch { found = []; }
+    try { found = [...(item ? [] : checkNewItem(name, known)), ...checkItem(item, name.trim(), parseMinor(price || "0", ctx.decimals), parseMinor(cost || "0", ctx.decimals))]; } catch { found = []; }
     guard.ask(found, () => void save());
   }
   async function save() {
@@ -309,6 +316,7 @@ function ProductSheet({ ctx, notify, item, barcode, cats, nameOf, onClose, onSav
       const id = await saveProduct(supabase, ctx, {
         id: item?.id ?? savedId.current, name, sku, category, unit, priceMinor, costMinor, trackStock: track,
         minQtyMilli: track && minQty.trim() ? parseQty(minQty) : null,
+        keepPrice: !!item && price === m(item.price_minor),
         followsRate: follows ?? undefined,
         packSize: pack === (item?.pack_size ?? null) ? undefined : pack,
       }, (saved) => { savedId.current = saved; });

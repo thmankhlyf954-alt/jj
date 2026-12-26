@@ -21,7 +21,9 @@ function when(at: string, lang: "ar" | "en") {
 }
 
 
-export function InvoiceHistory({ ctx, kind, onKind, openReceipt }: {
+export function InvoiceHistory({ ctx, kind, onKind, openReceipt, reloadKey }: {
+  /** Changes after a sale, a return or a cancellation: the newest page is read again. */
+  reloadKey?: number;
   ctx: ShopContext; kind: InvoiceKind; onKind: (k: InvoiceKind) => void; openReceipt: (id: string) => void;
 }) {
   const tr = useTr();
@@ -51,7 +53,8 @@ export function InvoiceHistory({ ctx, kind, onKind, openReceipt }: {
     setBusy(false);
   }, [ctx.orgId, kind]);
 
-  useEffect(() => { setRows([]); void load(null); }, [load]);
+  useEffect(() => { setRows([]); }, [load]);
+  useEffect(() => { void load(null); }, [load, reloadKey]);
 
   // Typing searches the server too (after a short pause), so old invoices are found without
   // loading every page. Offline, the loaded pages are still searched on the device.

@@ -7,7 +7,7 @@ import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, Minus, PackageX, Plus, Receipt, ScanLine, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { parseQty } from "@/lib/money";
+import { parseQty, stepQty } from "@/lib/money";
 import { findByCode } from "@/lib/barcode";
 import { qtyText } from "@/lib/share";
 import { cacheKey, loadCache } from "@/lib/outbox";
@@ -17,6 +17,8 @@ import {
   type ShopContext, type ShopProduct,
 } from "@/lib/shop";
 import { useBarcodeScan } from "./BarcodeCamera";
+import { useMistakeGuard } from "./MistakeGuard";
+import { checkTrade } from "@/lib/mistake-guard";
 import { opSig, packText, unitText, useSoftConfirm } from "./ShopBits";
 import { useLang, useTr } from "@/components/premium/i18n";
 import { DualPrice, Money } from "@/components/premium/fx";
@@ -74,11 +76,15 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
     void refresh();
   }, [key, refresh]);
 
+  // Each scan has its number: an answer that comes after the sheet was closed, or after another scan, is dropped.
+  const turn = useRef(0);
   const show = useCallback(async (code: string) => {
+    const mine = ++turn.current;
     setError(""); setQty("1");
     const cached = findByCode(products.current, code);
     // The saved copy shows at once; the current price is confirmed before selling.
     if (cached) setState({ kind: "item", product: cached, stock: cached.track_stock ? undefined : null, fresh: false });
+    else notify("ok", tr("جارٍ البحث عن هذا الباركود…", "Looking for this barcode…"));
     // The current list (price, still sold, same barcode); null when it cannot be read now (offline).
     const fetchNow = async (): Promise<ShopProduct | null | undefined> => {
       const list = await listProducts(supabase, ctx).catch(() => null);
@@ -90,16 +96,17 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
       fetchNow(),
       cached?.track_stock ? stockOf(ctx, cached.id).catch(() => null) : Promise.resolve(null),
     ]);
+    if (turn.current !== mine) return;
     if (now === undefined) { setState({ kind: "unknown", code }); return; } // removed, or never saved
     const product = now ?? cached;
     if (!product) { setState({ kind: "unknown", code }); return; }
     const s = product.id === cached?.id ? stock : product.track_stock ? await stockOf(ctx, product.id).catch(() => null) : null;
-    setState((cur) => (cur === null || (cur.kind === "item" && cur.product.id !== product.id) || cur.kind === "sold"
-      ? cur
-      : { kind: "item", product, stock: product.track_stock ? s : null, fresh: true }));
-  }, [ctx]);
+    if (turn.current !== mine) return;
+    setState((cur) => (cur?.kind === "sold" ? cur : { kind: "item", product, stock: product.track_stock ? s : null, fresh: true }));
+  }, [ctx, notify, tr]);
 
   const startScan = useCallback(async () => {
+    turn.current++;
     setState(null);
     const code = await scan();
     if (code) await show(code);
@@ -115,17 +122,23 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
   }, [request, startScan]);
 
   // Nothing closes the sheet while a sale is being sent, so its result is always seen.
-  const close = () => { if (busyRef.current) return; setState(null); setError(""); };
+  const close = () => { if (busyRef.current) return; turn.current++; setState(null); setError(""); };
   // Back closes the sheet, except while a sale is being sent (its result must be seen).
-  useBackLayer(state !== null, () => { if (!busyRef.current) { setState(null); setError(""); } });
+  useBackLayer(state !== null, () => { if (!busyRef.current) { turn.current++; setState(null); setError(""); } });
 
   let qtyMilli = 0n;
   try { qtyMilli = parseQty(qty || "0"); } catch { qtyMilli = 0n; }
   const item = state?.kind === "item" ? state : null;
   const price = item ? BigInt(item.product.price_minor) : 0n;
   const total = item && qtyMilli > 0n ? cartTotal([{ productId: item.product.id, name: item.product.name, qtyMilli, unitMinor: price }]) : 0n;
-  const step = (d: bigint) => setQty(qtyText(qtyMilli + d < 1000n ? 1000n : qtyMilli + d));
+  const step = (d: bigint) => setQty(qtyText(stepQty(qtyMilli, d)));
+  const guard = useMistakeGuard(ctx.orgId, ctx.decimals);
 
+  // The same questions as on the invoice: a loss, or a quantity that looks like a slip.
+  function askThenSell() {
+    if (!item || !item.fresh || total <= 0n || busyRef.current) return;
+    guard.ask(checkTrade("sales", [{ productId: item.product.id, name: item.product.name, qtyMilli, unitMinor: price }], [item.product]), () => void sell());
+  }
   async function sell() {
     if (!item || !item.fresh || total <= 0n || busyRef.current) return;
     busyRef.current = true;
@@ -157,6 +170,7 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
   return (
     <>
       {camera}
+      {guard.view}
       {state && (
         <div className="fixed inset-0 z-50 flex flex-col justify-end" role="dialog" aria-modal="true"
           aria-label={state.kind === "unknown" ? tr("قطعة غير مسجّلة", "Unknown item") : state.product.name}>
@@ -211,7 +225,7 @@ export function ScanSell({ ctx, request, notify, onDone, openReceipt, onUnknown 
                 {price <= 0n && <p className="text-sm text-[var(--muted)]">{tr("حدّد سعر البيع لهذه القطعة من المخزون أولاً.", "Set this item's selling price in Inventory first.")}</p>}
 
                 <div className="mt-auto space-y-2 pt-1">
-                  <button onClick={() => void sell()} disabled={busy || !state.fresh || total <= 0n}
+                  <button onClick={askThenSell} disabled={busy || !state.fresh || total <= 0n}
                     className="btn btn-primary flex w-full items-center justify-center gap-3 !min-h-16 !rounded-2xl text-xl font-extrabold">
                     {busy ? tr("جارِ البيع…", "Selling…") : !state.fresh ? tr("جارِ التأكد من السعر…", "Checking the price…") : <>
                       <span>{tr("بيع", "Sell")}</span>

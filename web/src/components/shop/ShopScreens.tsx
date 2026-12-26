@@ -8,7 +8,7 @@ import {
 import { supabase } from "@/lib/supabase";
 import { shareNodeAsImage } from "@/lib/share-image";
 import { ReminderCard, type ReminderCardData } from "./ReminderCard";
-import { formatMinor, parseMinor, parseQty } from "@/lib/money";
+import { formatMinor, parseMinor, parseQty, stepQty } from "@/lib/money";
 import { codeKey, findByCode } from "@/lib/barcode";
 import { localizeErrorText } from "@/lib/rpc-errors";
 import { isPack } from "@/lib/pack";
@@ -21,22 +21,23 @@ import { checkNewName, checkTrade } from "@/lib/mistake-guard";
 import { CategoryChips, LoadFailed, dateText, matchCategory, opSig, useSoftConfirm } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import type { LinkedDebt } from "@/lib/linked-debt";
-import { cacheKey, isLocalId, loadCache, mayQueue, saveCache } from "@/lib/outbox";
+import { cacheKey, idMapKey, isLocalId, loadCache, mayQueue, newItemOf, readIdMap, saveCache } from "@/lib/outbox";
 import { isOffline } from "@/lib/offline-read";
 import { saveWait } from "@/lib/save-wait";
 import { loadDues, savedDues, setDue, type Due } from "@/lib/debt-plan";
 import { mayRemind, refreshReminders } from "@/lib/debt-due";
 import { DuePicker, dueText } from "./DueDay";
 import { isNetworkError } from "@/lib/op-key";
+import { forgetSent, keepSent, markSent, readDraft, resolveSent, saveDraft, type TradeDraft } from "@/lib/trade-draft";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
-import { DualPrice, dualText, Money as FxMoney, otherOf, FxBadge, FxHint, PayField, useDual } from "@/components/premium/fx";
+import { DualPrice, dualText, Money as FxMoney, otherOf, FxBadge, FxHint, PayField, RATE_SAVED, useDual } from "@/components/premium/fx";
 import { cashOutcome } from "@/lib/fx";
 import {
   clock, debtReminderText, dialCodeFor, lineTotal, normalizePhone, qtyText, receiptText, whatsappLink,
   type Receipt,
 } from "@/lib/share";
 import { todayISO,
-  cartTotal, categoriesOf, listContacts, getLinkedDebt, receiveLinkedPayment, LOST_CONNECTION, listProducts, recordExpense, recordTrade, settleBalance, syncOutbox,
+  cartTotal, categoriesOf, listContacts, getLinkedDebt, receiveLinkedPayment, LOST_CONNECTION, listProducts, recordedNumber, recordExpense, recordTrade, settleBalance, syncOutbox,
   queueOfflineTrade, queueOfflineExpense, queueOfflinePayment, offlineBalances, saveBalancesCopy, loadBalancesCopy,
   offlineProducts, offlineContacts, queueOfflineContact, addContactAnyway, canKeepOffline, resolvedTrade, loadDebtsOnline,
   type Balance, type CartLine, type ShopContact, type ShopContext, type ShopProduct, 
@@ -120,6 +121,8 @@ export function Sheet({ title, onClose, children }: { title: string; /** May ans
 /* ================= بيع / شراء ================= */
 type DraftLine = {
   key: number; productId: string | null; name: string; qty: string; price: string; barcode?: string;
+  /** The saved price this line took. While the line still shows it, a new saved price moves it; a typed one stays. */
+  base?: string;
   /** Pieces per carton of the item (purchases), and whether this line is bought by the carton. */
   pack?: number | null; byPack?: boolean;
   /** Quantity and price last typed in the other mode, restored exactly when switching back. */
@@ -160,6 +163,8 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
   const inFlight = useRef(false);
   const [manualCode, setManualCode] = useState<string | null>(null);
   const seq = useRef(1);
+  const linesRef = useRef(lines);
+  useEffect(() => { linesRef.current = lines; });
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const autoScanned = useRef(false);
@@ -197,12 +202,17 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       const [p, c] = await Promise.all([listProducts(supabase, ctx), listContacts(supabase, ctx, who)]);
       setProducts(p); setPeople(c); setFailed(false);
       // Lines added from the saved copy follow the current price, unless the seller typed one.
-      if (saved.length) setLines((ls) => ls.map((l) => {
-        const was = l.productId ? saved.find((x) => x.id === l.productId) : undefined;
-        const now = l.productId ? p.find((x) => x.id === l.productId) : undefined;
-        if (!was || !now || l.byPack || l.price !== priceTextRef.current(was)) return l;
-        return { ...l, price: priceTextRef.current(now) };
-      }));
+      const now = new Map(p.map((x) => [x.id, priceTextRef.current(x)]));
+      let moved = false;
+      const follow = (ls: DraftLine[]) => ls.map((l) => {
+        const price = l.productId ? now.get(l.productId) : undefined;
+        if (!price || l.base === undefined || l.price !== l.base || price === l.base) return l;
+        moved = true;
+        return { ...l, price, base: price };
+      });
+      follow(linesRef.current); // only to know whether to say so
+      setLines(follow);
+      if (moved) notify("ok", tr("تغيّرت أسعار محفوظة، فتحدّثت في الفاتورة. راجع المجموع.", "Saved prices changed and were updated on the invoice. Check the total."));
       if (isOffline()) notify("ok", tr("لا يوجد اتصال: تعمل الآن من آخر نسخة محفوظة، والعمليات تُرسل عند عودة الإنترنت.", "Offline: working from the last saved copy; operations are sent when the internet is back."));
     } catch (e) {
       // Never opened online on this device: a new sale or purchase still works with new names.
@@ -212,6 +222,60 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     setLoaded(true);
   }, [ctx, notify, sales, tr]);
   useEffect(() => { void load(); }, [load]);
+  // The prices are read again after a new exchange rate, and when the app comes back after a while.
+  useEffect(() => {
+    let at = Date.now();
+    const again = () => { at = Date.now(); void load(); };
+    const back = () => { if (document.visibilityState === "visible" && Date.now() - at > 5 * 60_000) again(); };
+    window.addEventListener(RATE_SAVED, again);
+    document.addEventListener("visibilitychange", back);
+    return () => { window.removeEventListener(RATE_SAVED, again); document.removeEventListener("visibilitychange", back); };
+  }, [load]);
+
+  // The invoice being built stays on the device (trade-draft.ts).
+  const [restored, setRestored] = useState(false);
+  const putBack = useCallback((d: TradeDraft<DraftLine>) => {
+    seq.current = Math.max(seq.current, ...d.lines.map((l) => l.key + 1));
+    // Names saved on the device meanwhile have their real ids now; a new item is looked up by its name again.
+    setLines(d.lines.map((l) => { const n = newItemOf(l.productId); return n ? { ...l, productId: null, base: undefined, ...(n.barcode ? { barcode: n.barcode } : {}) } : l; }));
+    setCredit(d.credit); setPersonId(readIdMap(idMapKey(ctx.orgId, ctx.userId)).get(d.personId) ?? d.personId); setNewPerson(d.newPerson); setNewPhone(d.newPhone);
+    setPay(d.pay); setOwnMoney(d.ownMoney); setDueDay(d.dueDay >= todayISO() ? d.dueDay : ""); setSheetOpen(true);
+    notify("ok", sales ? tr("رجعت الفاتورة التي لم تُبع بعد.", "The invoice you had not sold yet is back.") : tr("رجعت فاتورة الشراء التي لم تُحفظ بعد.", "The purchase you had not saved yet is back."));
+  }, [ctx, notify, sales, tr]);
+  const saidRef = useRef((_n: string) => {});
+  useEffect(() => { saidRef.current = (n) => notify("ok", tr(`العملية السابقة سُجّلت برقم ${n}.`, `The previous operation was recorded as ${n}.`)); });
+  const putBackRef = useRef(putBack);
+  const ctxRef = useRef(ctx);
+  useEffect(() => { putBackRef.current = putBack; ctxRef.current = ctx; });
+  const { orgId, userId } = ctx;
+  // Once per shop and person: a refreshed ctx or language must not read the draft a second time.
+  useEffect(() => {
+    let live = true;
+    const shop = { orgId, userId };
+    const d = readDraft<DraftLine>(shop, kind);
+    if (d) putBackRef.current(d);
+    setRestored(true);
+    // One whose answer never came: shown again only when the server has no record of it.
+    const settle = async () => {
+      if (inFlight.current || linesRef.current.length) return;
+      const r = await resolveSent<DraftLine>(shop, kind, (key) => recordedNumber(supabase, ctxRef.current, key));
+      if (r.state === "recorded") { saidRef.current(r.number); return; }
+      if (r.state !== "restore") return;
+      if (live && !linesRef.current.length) putBackRef.current(r.draft); else if (!live) saveDraft(shop, kind, r.draft);
+      else keepSent(shop, kind, r.draft); // something else is on the screen now: it waits for the next time
+    };
+    void settle();
+    const online = () => void settle();
+    window.addEventListener("online", online);
+    return () => { live = false; window.removeEventListener("online", online); };
+  }, [orgId, userId, kind]);
+  const draftNow = { lines, credit, personId, newPerson, newPhone, pay, ownMoney, dueDay };
+  const draftRef = useRef(draftNow);
+  useEffect(() => { draftRef.current = draftNow; });
+  useEffect(() => {
+    // While «بيع» waits for its answer the invoice is «sent», not a draft.
+    if (restored && !inFlight.current) saveDraft(ctx, kind, { lines, credit, personId, newPerson, newPhone, pay, ownMoney, dueDay });
+  }, [restored, ctx, kind, lines, credit, personId, newPerson, newPhone, pay, ownMoney, dueDay]);
 
   const q = query.trim().toLowerCase();
   const [cat, setCat] = useState("");
@@ -241,7 +305,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     const existing = p ? inCart(p.id) : undefined;
     if (existing) setLines((ls) => ls.map((l) => (l.key === existing.key ? { ...l, qty: oneMore(l.qty) } : l)));
     else setLines((ls) => [...ls, {
-      key: seq.current++, productId: p?.id ?? null, name, qty: "1", price: p ? priceText(p) : "",
+      key: seq.current++, productId: p?.id ?? null, name, qty: "1", price: p ? priceText(p) : "", ...(p ? { base: priceText(p) } : {}),
       pack: p && buysByPack(p) ? p.pack_size : null, byPack: !!p && buysByPack(p),
     }]);
     setQuery("");
@@ -257,7 +321,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         try { return l.productId === s.product.id && !l.byPack && parseMinor(l.price || "0", ctx.decimals) === parseMinor(price || "0", ctx.decimals) && parseQty(l.qty) > 0n; } catch { return false; }
       };
       const had = cur.find(same);
-      if (!had) return [...cur, { key: seq.current++, productId: s.product.id, name: s.product.name, qty: s.qty, price, pack: null, byPack: false }];
+      if (!had) return [...cur, { key: seq.current++, productId: s.product.id, name: s.product.name, qty: s.qty, price, ...(s.price ? {} : { base: price }), pack: null, byPack: false }];
       return cur.map((l) => (l === had ? { ...l, qty: qtyText(parseQty(l.qty) + parseQty(s.qty)) } : l));
     }, ls));
     // Payment that was not spoken about stays as it is: an open debt is never turned into cash.
@@ -379,8 +443,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     if (l.key !== key) return l;
     let v = 0n;
     try { v = parseQty(l.qty || "0"); } catch { v = 0n; }
-    const n = v + d;
-    return { ...l, qty: qtyText(n < 1000n ? 1000n : n) };
+    return { ...l, qty: qtyText(stepQty(v, d)) };
   }));
 
   let total = 0n;
@@ -423,9 +486,17 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     // A second tap before the first one is answered does nothing: one press, one sale.
     if (inFlight.current) return;
     inFlight.current = true;
-    try { await finishOnce(); } finally { inFlight.current = false; }
+    markSent(ctx, kind);
+    let done = false;
+    try { done = await finishOnce(); } finally {
+      inFlight.current = false;
+      forgetSent(ctx, kind);
+      // Refused: the invoice is still on the screen, so it is a draft again.
+      saveDraft(ctx, kind, done ? null : draftRef.current);
+    }
   }
-  async function finishOnce() {
+  /** True once the invoice is recorded or kept in the queue. */
+  async function finishOnce(): Promise<boolean> {
     const own = !sales && ownMoney && !credit;
     const sig = opSig(kind, cart, pay, credit, own, personId, newPerson);
     setBusy(true);
@@ -467,9 +538,9 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         setLines([]); setOwnMoney(false); setPay("");
         void load(); onDone(); openReceipt(done.invoiceId, true);
         setBusy(false);
-        return;
+        return true;
       }
-      if (offlineOk && isOffline()) { queue(cart, contactId); setBusy(false); return; }
+      if (offlineOk && isOffline()) { queue(cart, contactId); setBusy(false); return true; }
       // A line that does not answer: after a few seconds the operation is kept on the device.
       const wait = offlineOk ? saveWait() : undefined;
       if (credit && !contactId && newPerson.trim()) {
@@ -477,14 +548,14 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         const got = await addContactAnyway(supabase, ctx, newPerson, sales ? "customer" : "supplier", newPhone, wait);
         contactId = got.id;
         keepNewPerson(got.id);
-        if (got.offline && offlineOk) { queue(cart, contactId); setBusy(false); return; }
+        if (got.offline && offlineOk) { queue(cart, contactId); setBusy(false); return true; }
       }
       let done: Awaited<ReturnType<typeof recordTrade>>;
       try { done = await recordTrade(supabase, ctx, kind, cart, paid, credit ? contactId : null, "box", wait); }
       catch (e) {
         // No connection: kept on the device. A lost reply hands over what it had already resolved,
         // so the queued copy takes over the same key and can never be recorded twice.
-        if (offlineOk && canKeepOffline(e)) { const r = resolvedTrade(e, cart, contactId); queue(r.lines, r.contactId); setBusy(false); return; }
+        if (offlineOk && canKeepOffline(e)) { const r = resolvedTrade(e, cart, contactId); queue(r.lines, r.contactId); setBusy(false); return true; }
         throw e;
       }
       notify("ok", done.replayed
@@ -496,6 +567,8 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       void load();
       onDone();
       openReceipt(done.invoiceId, true);
+      setBusy(false);
+      return true;
     } catch (e) {
       soft.note(e, sig);
       const text = errText(e, tr);
@@ -505,6 +578,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       notify("err", ask ? `${localizeErrorText(text)} ${tr("أو اكتب سعر الجملة إن كانت القطعة عندك ولم تُسجَّل.", "Or type its cost if you have the piece and it was not registered.")}` : text);
     }
     setBusy(false);
+    return false;
   }
 
   return (

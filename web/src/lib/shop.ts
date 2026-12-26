@@ -14,6 +14,7 @@ import { cartonLines } from "./pack.ts";
 import { readEpoch, sharedRead, staleReads, wrote } from "./read-memo.ts";
 import { readShopHome, readShopStart, type HomeRow } from "./shop-home.ts";
 import { finishesWithin, savedInTime, within } from "./save-wait.ts";
+import { forgetSent } from "./trade-draft.ts";
 import { readCopyKey, withCopy } from "./offline-read.ts";
 import {
   flushOutbox, loadCache, cacheKey, makeOfflineContact, makeOfflineExpense, makeOfflinePayment, makeOfflineTrade, outboxKey, pendingDebtChange,
@@ -145,9 +146,20 @@ export async function reconcilePendingTrades(sb: SupabaseClient, ctx: ShopContex
     const { data, error } = await sb.rpc("get_operation_result", { p_org: ctx.orgId, p_key: p.key });
     if (error) continue;
     const r = data as { number?: string } | null;
-    if (r?.number) { committed.push(r.number); settleOperation(p.scope); }
+    if (r?.number) {
+      committed.push(r.number); settleOperation(p.scope);
+      // The invoice kept on the device for it is recorded: it must not come back to be sold again.
+      forgetSent(ctx, p.scope.endsWith(":sales") ? "sales" : "purchase");
+    }
   }
   return committed;
+}
+
+/** The invoice number the server recorded for a key; null when it recorded nothing. Throws when it cannot be asked. */
+export async function recordedNumber(sb: SupabaseClient, ctx: ShopContext, key: string): Promise<string | null> {
+  const { data, error } = await sb.rpc("get_operation_result", { p_org: ctx.orgId, p_key: key });
+  if (error) throw new Error(error.message);
+  return (data as { number?: string } | null)?.number ?? null;
 }
 
 /** A shop context for screens that pick the branch themselves (advanced, voice, barcode). */
@@ -1841,6 +1853,8 @@ export function categoriesOf(items: Array<{ category: string | null }>): string[
 export type ProductInput = {
   id: string | null; name: string; sku: string; category: string; unit: string;
   priceMinor: bigint; costMinor: bigint; trackStock: boolean; minQtyMilli: bigint | null;
+  /** The price was not touched: the server keeps the one it has (0103). */
+  keepPrice?: boolean;
   /** Whether the price moves with the exchange rate; undefined leaves it to the server, where it does by itself (0102). */
   followsRate?: boolean;
   /** Pieces per carton: a number sets it, null clears it, undefined leaves it. */
@@ -1851,7 +1865,7 @@ export async function saveProduct(sb: SupabaseClient, ctx: ShopContext, p: Produ
   if (!p.name.trim()) fail("اكتب اسم الصنف");
   const args = {
     p_org: ctx.orgId, p_id: p.id, p_name: p.name.trim(), p_sku: p.sku.trim() || null, p_category: p.category.trim() || null,
-    p_unit: p.unit, p_currency: ctx.currency, p_price_minor: p.priceMinor.toString(), p_cost_minor: p.costMinor.toString(),
+    p_unit: p.unit, p_currency: ctx.currency, p_price_minor: p.id && p.keepPrice ? null : p.priceMinor.toString(), p_cost_minor: p.costMinor.toString(),
     p_track_stock: p.trackStock, p_min_qty_milli: p.minQtyMilli === null ? null : p.minQtyMilli.toString(),
   };
   // A new item carries a key: saved again after a lost reply it is the same item, not a second one.
@@ -1906,6 +1920,9 @@ export async function recordStockCount(sb: SupabaseClient, ctx: ShopContext, ite
   const delta = countedMilli - item.qtyMilli;
   if (delta === 0n) return;
   if (countedMilli < 0n) fail("الكمية لا تكون سالبة");
+  // Sales still waiting on this phone are not in the server's quantity: they would be taken off twice.
+  if (readOutbox(outboxKey(ctx.orgId, ctx.userId)).some((o) => o.op === "trade" && o.lines.some((l) => l.product_id === item.id)))
+    fail("لم يُسجَّل الجرد", "على هذا الهاتف عمليات لهذا الصنف لم تُرسل بعد. انتظر إرسالها ثم أعد العد");
   if (delta > 0n && unitCostMinor <= 0n) fail("اكتب سعر الشراء أولاً حتى تُحسب قيمة الزيادة");
   // The difference is right only against the quantity the server has now: something sold or received
   // since the list was read would be counted twice. A retry of a count whose reply was lost goes on.

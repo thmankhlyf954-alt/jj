@@ -51,7 +51,7 @@ select is((public.upsert_quick_product(current_setting('t.org')::uuid, ' sugar 1
 select is((select price_minor from public.products where id = 'f3700000-0000-0000-0000-000000000001'), 300::bigint, 'its selling price is kept');
 select is((select cost_minor from public.products where id = 'f3700000-0000-0000-0000-000000000001'), 250::bigint, 'its cost follows the purchase');
 select public.upsert_quick_product(current_setting('t.org')::uuid, 'Sugar 1kg', 'USD', '350', '0', false);
-select is((select price_minor from public.products where id = 'f3700000-0000-0000-0000-000000000001'), 350::bigint, 'a real new selling price still updates');
+select is((select price_minor from public.products where id = 'f3700000-0000-0000-0000-000000000001'), 300::bigint, 'the price of one sale does not replace the saved one (0103)');
 select is((select cost_minor from public.products where id = 'f3700000-0000-0000-0000-000000000001'), 250::bigint, 'and a 0 cost keeps the cost');
 reset role;
 select * from finish();
