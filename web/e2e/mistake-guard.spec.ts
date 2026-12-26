@@ -145,6 +145,7 @@ test("a double press low on «بيع», or a double Enter, never dismisses the q
 test("a price that changes while the question is open is never saved unseen", async ({ page }) => {
   const calls = await mockBackend(page);
   await openSales(page); // the list is now saved on the device
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("sama-draft:")) localStorage.removeItem(k); });
   let release = () => {};
   const held = new Promise<void>((r) => { release = r; });
   await page.route("https://mock.supabase.co/rest/v1/v_products_safe*", async (r) => { await held; return r.fulfill({ json: PRODUCTS.map((p) => (p.id === "p1" ? { ...p, price_minor: "90" } : p)) }); });

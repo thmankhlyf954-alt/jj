@@ -477,6 +477,7 @@ function DollarPricing({ ctx }: { ctx: ShopContext }) {
     try {
       const n = await setListPriceStep(supabase, ctx, v);
       setStep(v);
+      wrote(); window.dispatchEvent(new Event(RATE_SAVED));
       setMsg({ ok: true, text: tr(`حُفظ التقريب، وأُعيد تسعير ${n} صنف.`, `Rounding saved; ${n} items repriced.`) });
     } catch (e) { setMsg({ ok: false, text: localizeErrorText(e instanceof Error ? e.message : String(e)) }); }
     setBusy(false);

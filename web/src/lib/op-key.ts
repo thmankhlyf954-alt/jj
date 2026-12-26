@@ -108,14 +108,6 @@ export function staleKey(scope: string, payload: unknown, store: KeyStore = defa
   } catch { return null; }
 }
 
-/** The key last used in this scope and never answered, whatever its age (up to a week). */
-export function lastKey(scope: string, store: KeyStore = defaultStore(), now = Date.now()): string | null {
-  try {
-    const p = JSON.parse(store.getItem(PREFIX + scope) ?? "null") as Pending | null;
-    return p && typeof p.key === "string" && now - p.at < KEEP_MS ? p.key : null;
-  } catch { return null; }
-}
-
 /** Pending (unconfirmed) operations whose scope starts with the given prefix. */
 export function pendingOperations(scopePrefix: string, store: KeyStore = defaultStore(), now = Date.now()): Array<{ scope: string; key: string }> {
   const out: Array<{ scope: string; key: string }> = [];

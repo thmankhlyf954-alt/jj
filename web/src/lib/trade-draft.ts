@@ -1,65 +1,96 @@
 // An invoice being built stays on the device: leaving the screen, a call, or a phone that closes the app
-// no longer loses fifteen typed lines. Two places:
+// no longer loses fifteen typed lines. Two places, each per person, shop, branch and kind:
 //   draft  what is on the screen now, written at every change and removed when it is sold or emptied;
-//   sent   the invoice whose «بيع» was pressed and whose answer has not come. After a restart it is shown
-//          again only when the server says it was not recorded, so it can never be sold twice.
-import { lastKey, type KeyStore } from "./op-key.ts";
+//   sent   every invoice whose «بيع» was pressed and whose answer has not come, with the key it was sent
+//          under. After a restart one is shown again only when the server has no record of that key, so it
+//          can never be sold twice; while the server cannot be asked it waits, and nothing overwrites it.
 
 export type TradeKind = "sales" | "purchase";
 export type TradeDraft<L> = {
   v: 1; at: number; lines: L[]; credit: boolean; personId: string; newPerson: string; newPhone: string; pay: string; ownMoney: boolean; dueDay: string;
 };
-type Shop = { orgId: string; userId: string };
-type KV = Pick<KeyStore, "getItem" | "setItem" | "removeItem">;
+export type DraftShop = { orgId: string; userId: string; branchId: string };
+type KV = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
+/** `key` is null until the moment the request leaves: null means nothing was ever sent. */
+type Sent<L> = { id: string; key: string | null; draft: TradeDraft<L> };
 
-const MAX_AGE_MS = 24 * 3600_000;
+const DAY = 24 * 3600_000;
+/** A request this young may still be on its way to the server (or in another tab): «no record» is not an answer yet. */
+export const FRESH_MS = 20_000;
 const store = (): KV | null => { try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; } };
-const name = (what: "draft" | "sent", s: Shop, kind: TradeKind) => `sama-${what}:${s.orgId}:${s.userId}:${kind}`;
+const name = (what: "draft" | "sent", s: DraftShop, kind: TradeKind) => `sama-${what}:${s.orgId}:${s.userId}:${s.branchId}:${kind}`;
+const write = (key: string, value: unknown, kv: KV | null) => { try { if (value === null) kv?.removeItem(key); else kv?.setItem(key, JSON.stringify(value)); } catch { /* a full or blocked storage: as before */ } };
+const good = <L>(d: TradeDraft<L> | null | undefined, now: number, days: number): d is TradeDraft<L> =>
+  !!d && d.v === 1 && Array.isArray(d.lines) && d.lines.length > 0 && now - d.at < days * DAY && d.at <= now + 60_000;
 
-function read<L>(key: string, kv: KV | null, now: number): TradeDraft<L> | null {
+export function readDraft<L>(s: DraftShop, kind: TradeKind, kv = store(), now = Date.now()): TradeDraft<L> | null {
   try {
-    const d = JSON.parse(kv?.getItem(key) ?? "null") as TradeDraft<L> | null;
-    return d && d.v === 1 && Array.isArray(d.lines) && d.lines.length > 0 && now - d.at < MAX_AGE_MS && d.at <= now + 60_000 ? d : null;
+    const d = JSON.parse(kv?.getItem(name("draft", s, kind)) ?? "null") as TradeDraft<L> | null;
+    return good(d, now, 1) ? d : null;
   } catch { return null; }
 }
-const write = (key: string, value: unknown, kv: KV | null) => { try { if (value === null) kv?.removeItem(key); else kv?.setItem(key, JSON.stringify(value)); } catch { /* a full or blocked storage: as before */ } };
-
-export const readDraft = <L>(s: Shop, kind: TradeKind, kv = store(), now = Date.now()) => read<L>(name("draft", s, kind), kv, now);
-export const saveDraft = <L>(s: Shop, kind: TradeKind, d: Omit<TradeDraft<L>, "v" | "at"> | null, kv = store(), now = Date.now()) =>
+export const saveDraft = <L>(s: DraftShop, kind: TradeKind, d: Omit<TradeDraft<L>, "v" | "at"> | null, kv = store(), now = Date.now()) =>
   write(name("draft", s, kind), d && d.lines.length ? { ...d, v: 1, at: now } : null, kv);
 
-/** «بيع» pressed: from here until its answer the invoice is «sent». */
-export function markSent(s: Shop, kind: TradeKind, kv = store()) {
+function readSent<L>(s: DraftShop, kind: TradeKind, kv: KV | null, now: number): Sent<L>[] {
   try {
-    const d = kv?.getItem(name("draft", s, kind));
-    if (d) { kv?.setItem(name("sent", s, kind), d); kv?.removeItem(name("draft", s, kind)); }
-  } catch { /* storage full: nothing is kept, as before */ }
+    const list = JSON.parse(kv?.getItem(name("sent", s, kind)) ?? "[]") as Sent<L>[];
+    return Array.isArray(list) ? list.filter((x) => x && typeof x.id === "string" && good(x.draft, now, 7)) : [];
+  } catch { return []; }
 }
-/** An unrecorded invoice that cannot be shown now is kept for the next time the screen opens. */
-export const keepSent = <L>(s: Shop, kind: TradeKind, d: TradeDraft<L>, kv = store()) => write(name("sent", s, kind), d, kv);
-/** Recorded, kept in the queue, or refused (then the screen writes its draft again). */
-export const forgetSent = (s: Shop, kind: TradeKind, kv = store()) => write(name("sent", s, kind), null, kv);
+const writeSent = <L>(s: DraftShop, kind: TradeKind, list: Sent<L>[], kv: KV | null) => write(name("sent", s, kind), list.length ? list : null, kv);
+
+/** Saves on their way in this running app. A screen opened again meanwhile waits for them before it shows anything. */
+const running = new Map<string, Set<Promise<unknown>>>();
+export async function whenSettled(s: DraftShop, kind: TradeKind): Promise<void> {
+  const slot = name("sent", s, kind);
+  while (running.get(slot)?.size) await Promise.allSettled([...running.get(slot)!]);
+}
+
+let count = 0;
+/**
+ * «بيع» pressed. `save` gets a function to call with the operation's key just before the request leaves,
+ * and answers whether the invoice is done (recorded, or kept in the queue). Not done: it is a draft again.
+ */
+export async function sendDraft<L>(s: DraftShop, kind: TradeKind, draft: () => Omit<TradeDraft<L>, "v" | "at">, save: (leaving: (key: string) => void) => Promise<boolean>, kv = store()): Promise<void> {
+  const slot = name("sent", s, kind), id = `${Date.now()}-${++count}`;
+  const change = (f: (list: Sent<L>[]) => Sent<L>[]) => writeSent(s, kind, f(readSent<L>(s, kind, kv, Date.now())), kv);
+  const run = (async () => {
+    change((l) => [...l, { id, key: null, draft: { ...draft(), v: 1, at: Date.now() } }]);
+    saveDraft(s, kind, null, kv);
+    let done = false;
+    try { done = await save((key) => change((l) => l.map((x) => (x.id === id ? { ...x, key } : x)))); }
+    finally {
+      if (!done) saveDraft(s, kind, draft(), kv);
+      change((l) => l.filter((x) => x.id !== id));
+    }
+  })();
+  const set = running.get(slot) ?? new Set();
+  running.set(slot, set.add(run));
+  try { await run; } finally { set.delete(run); }
+}
 
 /**
- * The invoice that was sent before the app was closed. `ask` answers with the invoice number the server
- * recorded for that key, or null when it has none; it throws when the server cannot be asked, and then
- * the invoice waits (it is neither shown nor lost).
+ * The invoices sent before the app was closed. `ask` says what became of a key: the invoice number, ""
+ * when it is known to be kept elsewhere (the queue), or null when the server has none; it throws when the
+ * server cannot be asked. One invoice at most is given back; the others wait for the next time.
  */
-export async function resolveSent<L>(s: Shop, kind: TradeKind, ask: (key: string) => Promise<string | null>, kv = store(), keys?: KeyStore, now = Date.now()):
-  Promise<{ state: "none" } | { state: "waiting" } | { state: "recorded"; number: string } | { state: "restore"; draft: TradeDraft<L> }> {
-  const slot = name("sent", s, kind);
-  if (!read<L>(slot, kv, now)) return { state: "none" };
-  const scope = `${s.userId}:trade:${s.orgId}:`;
-  for (const k of [kind, ...(kind === "purchase" ? ["purchase-owner"] : [])]) {
-    const key = lastKey(scope + k, keys, now);
-    if (!key) continue; // it never left the phone
-    let number: string | null;
-    try { number = await ask(key); } catch { return { state: "waiting" }; }
-    if (number) { write(slot, null, kv); return { state: "recorded", number }; }
+export async function resolveSent<L>(s: DraftShop, kind: TradeKind, ask: (key: string) => Promise<string | null>, kv = store(), now = Date.now()):
+  Promise<{ recorded: string[]; waiting: number; restore: TradeDraft<L> | null }> {
+  const out = { recorded: [] as string[], waiting: 0, restore: null as TradeDraft<L> | null };
+  const drop = (id: string) => writeSent(s, kind, readSent<L>(s, kind, kv, now).filter((x) => x.id !== id), kv);
+  for (const x of readSent<L>(s, kind, kv, now)) {
+    let number: string | null = null;
+    if (x.key) { try { number = await ask(x.key); } catch { out.waiting++; continue; } }
+    if (x.key && number === null && now - x.draft.at < FRESH_MS) { out.waiting++; continue; }
+    if (number !== null) { drop(x.id); if (number) out.recorded.push(number); continue; }
+    if (out.restore) continue;
+    out.restore = x.draft;
+    drop(x.id);
   }
-  // Gone meanwhile: another check found it recorded.
-  const draft = read<L>(slot, kv, now);
-  if (!draft) return { state: "none" };
-  write(slot, null, kv);
-  return { state: "restore", draft };
+  return out;
 }
+
+/** One that turned out not to be recorded but cannot be shown now (something else is on the screen). */
+export const keepSent = <L>(s: DraftShop, kind: TradeKind, d: TradeDraft<L>, kv = store()) =>
+  writeSent(s, kind, [...readSent<L>(s, kind, kv, Date.now()), { id: `${Date.now()}-${++count}`, key: null, draft: d }], kv);

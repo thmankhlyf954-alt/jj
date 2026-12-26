@@ -777,10 +777,10 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                 <div className="space-y-2">
                   {/* Part of the inventory section, not a separate one: back goes to the items. */}
                   <button type="button" onClick={() => go("stock")} className="btn btn-soft mt-3 !min-h-10 text-sm">{tr("← المخزون", "← Inventory")}</button>
-                  <TradeScreen ctx={ctx} notify={notify} kind="purchase" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />
+                  <TradeScreen key={ctx.branchId} ctx={ctx} notify={notify} kind="purchase" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />
                 </div>
               )}
-              {tab === "sell" && <TradeScreen autoScan={scanPending} onAutoScanned={consumeScan} initialCode={pendingCode} onInitialCode={consumeCode} ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
+              {tab === "sell" && <TradeScreen key={ctx.branchId} autoScan={scanPending} onAutoScanned={consumeScan} initialCode={pendingCode} onInitialCode={consumeCode} ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
               {tab === "expense" && <ExpenseScreen ctx={ctx} notify={notify} onDone={changed} />}
               {tab === "debts" && <DebtsScreen ctx={ctx} notify={notify} onDone={changed} onStatement={(b) => setStatement({ id: b.contactId, name: b.name, phone: b.phone, side: b.side })} />}
               {tab === "contacts" && <ContactsScreen ctx={ctx} notify={notify} onDone={changed} />}

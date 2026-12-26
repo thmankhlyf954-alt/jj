@@ -38,6 +38,8 @@ for (const recorded of [true, false]) test(`the app closed while a sale was on i
   await page.close();
   page = await context.newPage();
   await mockBackend(page);
+  // Half a minute later (a younger one may still be on its way).
+  await page.addInitScript(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("sama-sent:")) localStorage.setItem(k, localStorage.getItem(k)!.replace(/"at":(\d+)/g, (_, n) => `"at":${Number(n) - 30_000}`)); });
   await page.route(RPC + "get_operation_result", (r) => r.fulfill({ json: recorded ? { number: "S2026-000099" } : null }));
   await open(page); await sell(page);
   await expect(page.getByText("مياه معدنية 500 مل").first()).toBeVisible();
@@ -85,4 +87,22 @@ test("a new item with a saved name is asked about", async ({ page }) => {
   await page.getByLabel("سعر البيع (SYP)").fill("2");
   await page.getByRole("dialog").getByRole("button", { name: /^(إضافة|حفظ|أضف)/ }).last().click();
   await expect(page.getByRole("alertdialog").getByText(/هذا الصنف مسجّل عندك/)).toBeVisible();
+});
+
+test("the sale screen left while it saves, and opened again: one sale, and nothing comes back", async ({ page }) => {
+  const calls = await mockBackend(page);
+  let answer = () => {};
+  const held = new Promise<void>((ok) => { answer = ok; });
+  await page.route(RPC + "record_shop_trade", async (r) => { calls.push({ fn: "record_shop_trade", args: r.request().postDataJSON() }); await held; return r.fulfill({ json: { invoice_id: "inv-x", number: "S2026-000010", replayed: false } }); });
+  await open(page); await sell(page);
+  await page.getByText("صابون غار حلبي").first().click();
+  await bill(page).getByRole("button", { name: "بيع", exact: true }).click();
+  await expect.poll(() => calls.filter((c) => c.fn === "record_shop_trade").length).toBe(1);
+  await nav(page, "المخزون"); await sell(page);
+  await expect(page.getByText("مياه معدنية 500 مل").first()).toBeVisible();
+  await expect(bill(page)).toHaveCount(0);
+  answer();
+  await page.waitForTimeout(1000);
+  await expect(bill(page)).toHaveCount(0);
+  expect(calls.filter((c) => c.fn === "record_shop_trade")).toHaveLength(1);
 });

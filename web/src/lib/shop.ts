@@ -14,7 +14,6 @@ import { cartonLines } from "./pack.ts";
 import { readEpoch, sharedRead, staleReads, wrote } from "./read-memo.ts";
 import { readShopHome, readShopStart, type HomeRow } from "./shop-home.ts";
 import { finishesWithin, savedInTime, within } from "./save-wait.ts";
-import { forgetSent } from "./trade-draft.ts";
 import { readCopyKey, withCopy } from "./offline-read.ts";
 import {
   flushOutbox, loadCache, cacheKey, makeOfflineContact, makeOfflineExpense, makeOfflinePayment, makeOfflineTrade, outboxKey, pendingDebtChange,
@@ -146,11 +145,7 @@ export async function reconcilePendingTrades(sb: SupabaseClient, ctx: ShopContex
     const { data, error } = await sb.rpc("get_operation_result", { p_org: ctx.orgId, p_key: p.key });
     if (error) continue;
     const r = data as { number?: string } | null;
-    if (r?.number) {
-      committed.push(r.number); settleOperation(p.scope);
-      // The invoice kept on the device for it is recorded: it must not come back to be sold again.
-      forgetSent(ctx, p.scope.endsWith(":sales") ? "sales" : "purchase");
-    }
+    if (r?.number) { committed.push(r.number); settleOperation(p.scope); }
   }
   return committed;
 }
@@ -626,6 +621,8 @@ export async function recordTrade(
   funding: "box" | "owner" = "box",
   /** Ends the wait for the server; only for a caller that then keeps the trade on the device. */
   wait?: AbortSignal,
+  /** Told the operation's key just before the request leaves the device. */
+  leaving?: (key: string) => void,
 ): Promise<{ invoiceId: string; number: string; replayed: boolean }> {
   const owner = funding === "owner";
   if (owner && kind !== "purchase") fail("الدفع من مال المالك للشراء فقط");
@@ -684,14 +681,14 @@ export async function recordTrade(
   try {
     ({ data } = owner
       // One server operation: the owner's money enters the box and pays the supplier (never twice).
-      ? await keyed(sb, ctx, `trade:${ctx.orgId}:purchase-owner`, { ...payload, funding: "owner" }, "shop-buy-own", (key, date) => sb.rpc("record_owner_funded_purchase", {
+      ? await keyed(sb, ctx, `trade:${ctx.orgId}:purchase-owner`, { ...payload, funding: "owner" }, "shop-buy-own", (key, date) => { leaving?.(key); return sb.rpc("record_owner_funded_purchase", {
         p_org: ctx.orgId, p_branch: ctx.branchId, p_contact: contactId, p_currency: ctx.currency,
         p_lines: wire, p_cashbox: ctx.cashboxId, p_key: key, p_issue_date: date,
-      }), "لم تُسجَّل العملية")
-      : await keyed(sb, ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => within(sb.rpc(...tradeCall(kind, wire, {
+      }); }, "لم تُسجَّل العملية")
+      : await keyed(sb, ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => { leaving?.(key); return within(sb.rpc(...tradeCall(kind, wire, {
         p_org: ctx.orgId, p_branch: ctx.branchId, p_kind: kind, p_contact: contactId, p_currency: ctx.currency,
         p_lines: wire, p_paid_minor: paidMinor.toString(), p_cashbox: cashbox, p_key: key, p_issue_date: date,
-      })), wait), "لم تُسجَّل العملية"));
+      })), wait); }, "لم تُسجَّل العملية"));
   } catch (e) {
     // The lines now carry the saved items' ids and the real contact, so a queued copy of this
     // trade has the same fingerprint and takes over the lost attempt's key (never a duplicate).

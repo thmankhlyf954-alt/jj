@@ -21,14 +21,14 @@ import { checkNewName, checkTrade } from "@/lib/mistake-guard";
 import { CategoryChips, LoadFailed, dateText, matchCategory, opSig, useSoftConfirm } from "./ShopBits";
 import { useLang, useTr, type Tr } from "@/components/premium/i18n";
 import type { LinkedDebt } from "@/lib/linked-debt";
-import { cacheKey, idMapKey, isLocalId, loadCache, mayQueue, newItemOf, readIdMap, saveCache } from "@/lib/outbox";
+import { cacheKey, idMapKey, isLocalId, loadCache, mayQueue, newItemOf, outboxKey, readIdMap, readOutbox, saveCache } from "@/lib/outbox";
 import { isOffline } from "@/lib/offline-read";
 import { saveWait } from "@/lib/save-wait";
 import { loadDues, savedDues, setDue, type Due } from "@/lib/debt-plan";
 import { mayRemind, refreshReminders } from "@/lib/debt-due";
 import { DuePicker, dueText } from "./DueDay";
 import { isNetworkError } from "@/lib/op-key";
-import { forgetSent, keepSent, markSent, readDraft, resolveSent, saveDraft, type TradeDraft } from "@/lib/trade-draft";
+import { FRESH_MS, keepSent, readDraft, resolveSent, saveDraft, sendDraft, whenSettled, type TradeDraft } from "@/lib/trade-draft";
 import { isNative, openExternal, shareText } from "@/lib/native-share";
 import { DualPrice, dualText, Money as FxMoney, otherOf, FxBadge, FxHint, PayField, RATE_SAVED, useDual } from "@/components/premium/fx";
 import { cashOutcome } from "@/lib/fx";
@@ -242,33 +242,49 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     setPay(d.pay); setOwnMoney(d.ownMoney); setDueDay(d.dueDay >= todayISO() ? d.dueDay : ""); setSheetOpen(true);
     notify("ok", sales ? tr("رجعت الفاتورة التي لم تُبع بعد.", "The invoice you had not sold yet is back.") : tr("رجعت فاتورة الشراء التي لم تُحفظ بعد.", "The purchase you had not saved yet is back."));
   }, [ctx, notify, sales, tr]);
-  const saidRef = useRef((_n: string) => {});
-  useEffect(() => { saidRef.current = (n) => notify("ok", tr(`العملية السابقة سُجّلت برقم ${n}.`, `The previous operation was recorded as ${n}.`)); });
+  const sayRef = useRef((_r: { recorded: string[]; waiting: number }) => {});
+  useEffect(() => {
+    sayRef.current = ({ recorded, waiting }) => {
+      if (recorded.length) notify("ok", tr(`العملية السابقة سُجّلت برقم ${recorded.join("، ")}.`, `The previous operation was recorded as ${recorded.join(", ")}.`));
+      else if (waiting) notify("ok", tr("لك فاتورة سابقة لم يصل جوابها. نتأكد منها عند عودة الإنترنت.", "An earlier invoice got no answer. It is checked when the internet is back."));
+    };
+  });
   const putBackRef = useRef(putBack);
   const ctxRef = useRef(ctx);
   useEffect(() => { putBackRef.current = putBack; ctxRef.current = ctx; });
-  const { orgId, userId } = ctx;
-  // Once per shop and person: a refreshed ctx or language must not read the draft a second time.
+  const { orgId, userId, branchId } = ctx;
+  // Once per shop, branch and person: a refreshed ctx or language must not read the draft a second time.
   useEffect(() => {
     let live = true;
-    const shop = { orgId, userId };
-    const d = readDraft<DraftLine>(shop, kind);
-    if (d) putBackRef.current(d);
-    setRestored(true);
-    // One whose answer never came: shown again only when the server has no record of it.
-    const settle = async () => {
-      if (inFlight.current || linesRef.current.length) return;
-      const r = await resolveSent<DraftLine>(shop, kind, (key) => recordedNumber(supabase, ctxRef.current, key));
-      if (r.state === "recorded") { saidRef.current(r.number); return; }
-      if (r.state !== "restore") return;
-      if (live && !linesRef.current.length) putBackRef.current(r.draft); else if (!live) saveDraft(shop, kind, r.draft);
-      else keepSent(shop, kind, r.draft); // something else is on the screen now: it waits for the next time
+    const shop = { orgId, userId, branchId };
+    // What became of a key: in the queue of this phone, recorded on the server, or neither.
+    const ask = async (key: string) => (readOutbox(outboxKey(orgId, userId)).some((o) => o.key === key) ? "" : recordedNumber(supabase, ctxRef.current, key));
+    let asking = false, later: ReturnType<typeof setTimeout> | undefined;
+    const settle = async (say = true) => {
+      if (asking) return;
+      asking = true;
+      try {
+        await whenSettled(shop, kind); // never while the app itself is still sending one
+        if (!live || inFlight.current || linesRef.current.length) return;
+        const r = await resolveSent<DraftLine>(shop, kind, ask);
+        if (r.restore) { if (live && !inFlight.current && !linesRef.current.length) putBackRef.current(r.restore); else keepSent(shop, kind, r.restore); }
+        if (live && (say || r.recorded.length)) sayRef.current(r);
+        if (live && r.waiting) { clearTimeout(later); later = setTimeout(() => void settle(false), FRESH_MS); }
+      } finally { asking = false; }
     };
-    void settle();
+    void (async () => {
+      // A save started on this screen before it was left: its result decides what is shown.
+      await whenSettled(shop, kind);
+      if (!live) return;
+      const d = readDraft<DraftLine>(shop, kind);
+      if (d && linesRef.current.length) keepSent(shop, kind, d); else if (d) { putBackRef.current(d); linesRef.current = d.lines; }
+      setRestored(true);
+      void settle();
+    })();
     const online = () => void settle();
     window.addEventListener("online", online);
-    return () => { live = false; window.removeEventListener("online", online); };
-  }, [orgId, userId, kind]);
+    return () => { live = false; clearTimeout(later); window.removeEventListener("online", online); };
+  }, [orgId, userId, branchId, kind]);
   const draftNow = { lines, credit, personId, newPerson, newPhone, pay, ownMoney, dueDay };
   const draftRef = useRef(draftNow);
   useEffect(() => { draftRef.current = draftNow; });
@@ -486,17 +502,10 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
     // A second tap before the first one is answered does nothing: one press, one sale.
     if (inFlight.current) return;
     inFlight.current = true;
-    markSent(ctx, kind);
-    let done = false;
-    try { done = await finishOnce(); } finally {
-      inFlight.current = false;
-      forgetSent(ctx, kind);
-      // Refused: the invoice is still on the screen, so it is a draft again.
-      saveDraft(ctx, kind, done ? null : draftRef.current);
-    }
+    try { await sendDraft(ctx, kind, () => draftRef.current, (leaving) => finishOnce(leaving)); } finally { inFlight.current = false; }
   }
   /** True once the invoice is recorded or kept in the queue. */
-  async function finishOnce(): Promise<boolean> {
+  async function finishOnce(leaving: (key: string) => void): Promise<boolean> {
     const own = !sales && ownMoney && !credit;
     const sig = opSig(kind, cart, pay, credit, own, personId, newPerson);
     setBusy(true);
@@ -531,7 +540,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
       if (own) {
         // One server operation (owner's money in, purchase paid); online only, never twice.
         if (isOffline()) throw new Error(tr("«من مالي» يحتاج الإنترنت. اتصل ثم اضغط مرة أخرى، أو اختر «من الصندوق».", "“My own money” needs the internet. Connect and tap again, or choose “From the box”."));
-        const done = await recordTrade(supabase, ctx, kind, cart, total, null, "owner");
+        const done = await recordTrade(supabase, ctx, kind, cart, total, null, "owner", undefined, leaving);
         notify("ok", done.replayed
           ? tr(`هذه العملية سُجّلت من المحاولة السابقة برقم ${done.number} ولم تتكرر.`, `Already recorded by the previous attempt as ${done.number}; not duplicated.`)
           : tr("تم الشراء من مالك الخاص، والصندوق كما هو", "Bought with your own money; the cash box is unchanged"));
@@ -551,7 +560,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
         if (got.offline && offlineOk) { queue(cart, contactId); setBusy(false); return true; }
       }
       let done: Awaited<ReturnType<typeof recordTrade>>;
-      try { done = await recordTrade(supabase, ctx, kind, cart, paid, credit ? contactId : null, "box", wait); }
+      try { done = await recordTrade(supabase, ctx, kind, cart, paid, credit ? contactId : null, "box", wait, leaving); }
       catch (e) {
         // No connection: kept on the device. A lost reply hands over what it had already resolved,
         // so the queued copy takes over the same key and can never be recorded twice.
