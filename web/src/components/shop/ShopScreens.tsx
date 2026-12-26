@@ -741,9 +741,12 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                 )}
               </div>
             ))}
-            <button type="button" onClick={addAnother} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--p-royal,#1D4ED8)] text-[15px] font-bold text-[var(--p-royal,#1D4ED8)]">
-              <Plus className="h-5 w-5" />{sales ? tr("أضف غرضاً آخر للفاتورة", "Add another item to this invoice") : tr("أضف صنفاً آخر", "Add another item")}
-            </button>
+            {/* Sales only: on a purchase the sheet stays short so «يدوي» above it is still in reach. */}
+            {sales && (
+              <button type="button" onClick={addAnother} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--p-royal,#1D4ED8)] text-[15px] font-bold text-[var(--p-royal,#1D4ED8)]">
+                <Plus className="h-5 w-5" />{tr("أضف غرضاً آخر للفاتورة", "Add another item to this invoice")}
+              </button>
+            )}
           </div>
 
           <div className="my-4 flex items-baseline justify-between px-1">
