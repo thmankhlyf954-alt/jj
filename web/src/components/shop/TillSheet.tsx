@@ -62,7 +62,7 @@ export function TillSheet({ ctx, notify, onClose, onDone }: { ctx: ShopContext; 
     if (!shift || counted === null || busy) return;
     setBusy(true);
     try {
-      const r = await recordCashCount(supabase, ctx, counted, note, owner);
+      const r = await recordCashCount(supabase, ctx, counted, note, owner, shift.expected);
       setDone({ counted: r.counted, difference: r.difference, replayed: r.replayed });
       setShift({ ...shift, expected: r.expected });
       notify("ok", r.replayed ? tr("هذا الإغلاق مسجّل من قبل، لم يتكرر.", "This count was already recorded; nothing was repeated.")

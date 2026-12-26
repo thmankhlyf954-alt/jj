@@ -19,7 +19,7 @@ const SETTLE_MS = 700;
  * ask(warnings, go): runs `go` at once when there is nothing (new) to say, otherwise shows the
  * question first. Show `view` next to the screen that asks.
  */
-export function useMistakeGuard(shop: string, decimals: number) {
+export function useMistakeGuard(shop: string, decimals: number, /** A cashier is warned of a loss without being told the cost. */ hideCost = false) {
   const [open, setOpen] = useState<{ list: GuardWarning[]; go: () => void } | null>(null);
   const ask = useCallback((warnings: GuardWarning[], go: () => void) => {
     const list = warnings.filter((w) => !answered.has(`${shop}|${w.key}`));
@@ -30,13 +30,13 @@ export function useMistakeGuard(shop: string, decimals: number) {
   useEffect(() => { if (!cover) return; const t = setTimeout(() => setCover(false), SETTLE_MS); return () => clearTimeout(t); }, [cover]);
   const close = () => { setOpen(null); setCover(true); };
   const view = typeof document === "undefined" ? null : open ? createPortal(
-    <GuardDialog list={open.list} decimals={decimals} onBack={close}
+    <GuardDialog hideCost={hideCost} list={open.list} decimals={decimals} onBack={close}
       onRight={() => { for (const w of open.list) answered.add(`${shop}|${w.key}`); close(); open.go(); }} />, document.body)
     : cover ? createPortal(<div className="fixed inset-0 z-[70]" aria-hidden />, document.body) : null;
   return { ask, view };
 }
 
-function GuardDialog({ list, decimals, onBack, onRight }: { list: GuardWarning[]; decimals: number; onBack: () => void; onRight: () => void }) {
+function GuardDialog({ hideCost, list, decimals, onBack, onRight }: { hideCost: boolean; list: GuardWarning[]; decimals: number; onBack: () => void; onRight: () => void }) {
   const tr = useTr();
   const [ready, setReady] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
@@ -68,7 +68,7 @@ function GuardDialog({ list, decimals, onBack, onRight }: { list: GuardWarning[]
         <div className="sheet relative mx-auto flex max-h-[85dvh] w-full max-w-xl flex-col px-4 pb-[max(env(safe-area-inset-bottom),16px)] pt-4">
           <h2 className="mb-3 flex items-center gap-2 text-lg font-bold"><ShieldAlert className="h-6 w-6 shrink-0 text-[var(--p-gold,#9a6b0b)]" aria-hidden />{title}</h2>
           <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto">
-            {list.map((w) => <Finding key={w.key} w={w} decimals={decimals} tr={tr} />)}
+            {list.map((w) => <Finding key={w.key} hideCost={hideCost} w={w} decimals={decimals} tr={tr} />)}
           </ul>
           <div className="mt-4 space-y-2">
             <button ref={back} type="button" aria-disabled={!ready} onClick={() => { if (ready) onBack(); }} className="btn btn-primary w-full !min-h-12 text-base">{tr("أرجع وأصحّح", "Go back and fix")}</button>
@@ -80,8 +80,8 @@ function GuardDialog({ list, decimals, onBack, onRight }: { list: GuardWarning[]
   );
 }
 
-function Finding({ w, decimals, tr }: { w: GuardWarning; decimals: number; tr: Tr }) {
-  const t = words(w, tr);
+function Finding({ hideCost, w, decimals, tr }: { hideCost: boolean; w: GuardWarning; decimals: number; tr: Tr }) {
+  const t = { ...words(w, tr), ...(hideCost && w.rule === "below-cost" ? { usual: "" } : {}) };
   const num = (v: bigint) => (w.rule === "quantity" ? qtyText(v) : formatMinor(v, decimals));
   return (
     <li className="tile p-3" data-guard={w.rule}>

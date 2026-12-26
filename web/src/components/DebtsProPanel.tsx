@@ -1,6 +1,8 @@
 "use client";
 
+import { outboxKey, readOutbox } from "@/lib/outbox";
 import { operationKey, settleOperation } from "@/lib/op-key";
+import { contextForBranch, receiveLinkedPayment, settleBalance } from "@/lib/shop";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Clock, FileText, MessageCircle, Plus, RefreshCw, Users, X } from "lucide-react";
 import { allRows } from "@/lib/all-rows";
@@ -206,26 +208,24 @@ export function DebtsProPanel({ orgId, role, branches, currencies, notify, askCo
       const action = contact.account_side === "receivable" ? "قبض من العميل" : "دفع للمورد";
       askConfirm(action, `${formatMinor(amount, decimals)} ${contact.currency} — ${contact.name}. سيتم ترحيل القيد وتخصيص المبلغ لأقدم المستحقات المفتوحة.`, async () => {
         setBusy(true);
-        const scope = `pro-pay:${orgId}:${contact.id}:${contact.account_side}`;
-        const op = operationKey(scope, { contact: contact.id, side: contact.account_side, branchId, cashbox: cashbox.id, currency: contact.currency, amount }, "pro-pay", todayISO());
-        // A dollar-linked debt is revalued at today's rate, then received, in one server call.
-        const link = contact.account_side === "receivable" ? linked.get(contact.id) : undefined;
-        const { error } = link && link.due !== null && link.currency === contact.currency ? await supabase.rpc("receive_linked_payment", {
-          p_org: orgId, p_contact: contact.id, p_branch: branchId, p_cashbox: cashbox.id,
-          p_amount_minor: amount.toString(), p_date: op.date, p_key: op.key,
-        }) : await supabase.rpc("post_contact_payment", {
-          p_contact: contact.id,
-          p_side: contact.account_side,
-          p_branch: branchId,
-          p_cashbox: cashbox.id,
-          p_currency: contact.currency,
-          p_amount_minor: amount.toString(),
-          p_date: op.date,
-          p_key: op.key,
-        });
+        try {
+          // The very payment of the Debts screen: one key for both, asked about after a lost answer, never twice.
+          const { data } = await supabase.auth.getSession();
+          const userId = data.session?.user.id;
+          if (!userId) throw new Error("سجّل الدخول من جديد");
+          if (readOutbox(outboxKey(orgId, userId)).some((o) => o.op === "payment" && o.contactId === contact.id))
+            throw new Error("على هذا الهاتف دفعة لهذا الاسم لم تُرسل بعد. انتظر إرسالها حتى لا تتكرر");
+          const shop = { ...await contextForBranch(supabase, { orgId, userId }, branchId, contact.currency), decimals, cashboxId: cashbox.id };
+          const side = contact.account_side as "receivable" | "payable";
+          // A dollar-linked debt is revalued at today's rate, then received, in one server call.
+          const link = side === "receivable" ? linked.get(contact.id) : undefined;
+          if (link && link.due !== null && link.currency === contact.currency) await receiveLinkedPayment(supabase, shop, contact.id, amount, link.due);
+          else await settleBalance(supabase, shop, { contactId: contact.id, name: contact.name, phone: null, side, amount: BigInt(contact.balance_minor) }, amount);
+        } catch (e) {
+          setBusy(false);
+          return notify("err", e instanceof Error ? e.message : "لم تُسجَّل الدفعة");
+        }
         setBusy(false);
-        if (error) return notify("err", `تعذر ترحيل الحركة: ${error.message}`);
-        settleOperation(scope);
         setPayAmounts((prev) => ({ ...prev, [contact.id + ":" + contact.account_side + ":" + contact.currency]: "" }));
         notify("ok", "تم ترحيل الحركة وتخصيصها وتحديث دفتر الأستاذ.");
         await loadDebts();

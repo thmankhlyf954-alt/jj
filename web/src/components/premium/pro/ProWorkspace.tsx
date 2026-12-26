@@ -77,7 +77,9 @@ const todayISO = () => {
 
 export type ProSection = NavId | "owner";
 
-export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
+export function ProWorkspace({ section: sectionProp, orgId, lang: langProp, onChanged }: {
+  /** Something was recorded here: the figures of the home screen are read again. */
+  onChanged?: () => void;
   section: ProSection; orgId: string; lang: Lang; onSection: (s: ProSection) => void;
 }) {
   const orgIdRef = useRef(orgId);
@@ -1281,7 +1283,7 @@ export function ProWorkspace({ section: sectionProp, orgId, lang: langProp }: {
           )}
 
           {section === "ai" && <SmartAiHub mode="ai" orgId={activeOrgId} role={role} branches={branches} accounts={accounts} currencies={currencies} notify={notify} askConfirm={askConfirm} onReload={() => void loadOrgData(activeOrgId)} />}
-          {section === "contacts" && <DebtsProPanel orgId={activeOrgId} role={role} branches={branches} currencies={currencies} notify={notify} askConfirm={askConfirm} onReload={() => void loadOrgData(activeOrgId)} />}
+          {section === "contacts" && <DebtsProPanel orgId={activeOrgId} role={role} branches={branches} currencies={currencies} notify={notify} askConfirm={askConfirm} onReload={() => { void loadOrgData(activeOrgId); onChanged?.(); }} />}
           {section === "inventory" && <InventoryView orgId={activeOrgId} role={role} branches={branches} currencies={currencies} defaultCurrency={activeOrg?.default_currency ?? activeOrg?.base_currency ?? "USD"} notify={notify} />}
           {(section === "sales" || section === "purchases") && <InvoicesView kind={section === "purchases" ? "purchase" : "sales"} orgId={activeOrgId} userId={user.id} role={role} branches={branches} accounts={accounts} cashboxes={cashboxes} currencies={currencies} defaultCurrency={activeOrg?.default_currency ?? activeOrg?.base_currency ?? "USD"} notify={notify} askConfirm={askConfirm} onPosted={() => void loadOrgData(activeOrgId)} />}
           {/* وحدات مخططة ولم تُبنَ بعد: لا تُعرض كمكتملة */}

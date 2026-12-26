@@ -794,7 +794,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {tab === "invoices" && <InvoiceHistory reloadKey={todayKey} ctx={ctx} kind={invoiceKind} onKind={setInvoiceKind} openReceipt={(id) => void openReceipt(id)} />}
               {tab === "reports" && <FinancialReports ctx={ctx} notify={notify} />}
               {isProTab(tab) && tab !== "reports" && PRO_SECTION[tab] && (
-                <ProWorkspace section={PRO_SECTION[tab]!} orgId={ctx.orgId} lang={lang}
+                <ProWorkspace onChanged={changed} section={PRO_SECTION[tab]!} orgId={ctx.orgId} lang={lang}
                   onSection={(s) => {
                     const back = (Object.entries(PRO_SECTION) as Array<[Tab, ProSection]>).find(([, v]) => v === s)?.[0];
                     if (s === "sales" || s === "purchases") { setInvoiceKind(s); go("invoices"); }
