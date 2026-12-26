@@ -104,6 +104,33 @@ select is(pg_temp.profit(), '-10000', 'earned 40000, lost 50000');
 select ok(pg_temp.sound(), 'and the shelf still agrees');
 select throws_ok($$select public.settle_item_cost(pg_temp.o(), null, null, null, null)$$, '42501', null, 'the inner rule is closed');
 select throws_ok($$select * from public.item_cost_position(pg_temp.o(), null, 'SYP')$$, '42501', null, 'and what it reads');
+
+-- Sold before the item was tracked, and brought back after: another sale's cost is not touched.
+create temp table q as select public.save_product(pg_temp.o(), null, 'U', 'U', null, 'unit', 'SYP', '9000', '0', false, null) p;
+create temp table qs as select (public.record_shop_trade(pg_temp.o(), (select b from k), 'sales', null, 'SYP', jsonb_build_array(jsonb_build_object('product_id', p, 'qty_milli', '5000', 'unit_minor', '9000')), '45000',
+  public.ensure_shop_cashbox(pg_temp.o(), (select b from k), 'SYP'), 'sale-069-3') ->> 'invoice_id')::uuid i from q;
+select public.save_product(pg_temp.o(), p, 'U', 'U', null, 'unit', 'SYP', '9000', '5000', true, null) from q;
+select public.record_shop_trade(pg_temp.o(), (select b from k), 'purchase', (select v from k), 'SYP', jsonb_build_array(jsonb_build_object('product_id', p, 'qty_milli', '10000', 'unit_minor', '5000')), '0', null, 'buy-069-9') from q;
+select public.record_shop_trade(pg_temp.o(), (select b from k), 'sales', null, 'SYP', jsonb_build_array(jsonb_build_object('product_id', p, 'qty_milli', '5000', 'unit_minor', '9000')), '45000',
+  public.ensure_shop_cashbox(pg_temp.o(), (select b from k), 'SYP'), 'sale-069-4') from q;
+select is(pg_temp.profit(), '55000', '45000 of a service, 20000 of goods, on the 10000 lost above');
+select public.record_sales_return(pg_temp.o(), i, jsonb_build_array(jsonb_build_object('invoice_line_id', (select id from public.invoice_lines where invoice_id = i), 'qty_milli', '5000')), '45000',
+  public.ensure_shop_cashbox(pg_temp.o(), (select b from k), 'SYP'), 'back-069-2', public.shop_today()) from qs;
+select is(pg_temp.profit(), '10000', 'the first came back: the second sale still cost what it cost');
+
+-- A shortage recorded under 0105, whose note has no quantity.
+create temp table w as select pg_temp.item('W') p;
+select public.record_opening_stock(pg_temp.o(), (select b from k), p, '20000', '5000', public.shop_today() - 1, 'open-069-9') from w;
+select pg_temp.cnt(p, '-10000', null, 'lost-069-5', 0) from w;
+reset role;
+do $$begin
+  execute 'alter table public.audit_logs disable trigger user';
+  update public.audit_logs set data = data - 'lost_milli' - 'entered_milli' where org_id = pg_temp.o() and action = 'stock_count_gain' and data ->> 'key' = 'lost-069-5';
+  execute 'alter table public.audit_logs enable trigger user';
+end$$;
+set local role authenticated;
+select pg_temp.cnt(p, '1000', '5000', 'found-069-4', 0) from w;
+select is(pg_temp.profit(), '-35000', 'one of the ten found: nine are still missing');
 select throws_ok($$select public.note_stock_entry(pg_temp.o(), null, 'x', 'SYP', null, 0, 0, null)$$, '42501', null, 'the inner note is closed');
 set constraints all immediate;
 select * from finish();

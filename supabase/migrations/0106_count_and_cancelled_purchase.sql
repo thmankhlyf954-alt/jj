@@ -29,26 +29,36 @@ as $$
     from public.stock_movements sm left join public.invoices i on i.id = sm.invoice_id
     where sm.org_id = p_org and sm.product_id = p_product
   ), g as (
-    select coalesce(sum((data ->> 'lost_milli')::numeric), 0) as q, -coalesce(sum((data ->> 'recovered_minor')::numeric), 0) as v
-    from public.audit_logs where org_id = p_org and entity_id = p_product and action = 'stock_count_gain' and data ->> 'currency' = p_currency
+    -- a count recorded under 0105 has no quantity of its own: it follows from the share of its value that was a loss
+    select coalesce(sum(coalesce((n.data ->> 'lost_milli')::numeric, case when n.data ->> 'recovered_minor' <> '0' then
+             (select abs((a.data ->> 'qty_delta_milli')::numeric) * -(n.data ->> 'recovered_minor')::numeric / nullif((a.data ->> 'value_minor')::numeric, 0)
+              from public.audit_logs a where a.org_id = n.org_id and a.entity_id = n.entity_id and a.action = 'inventory_adjustment' and a.data ->> 'key' = n.data ->> 'key' limit 1) end)), 0) as q,
+           -coalesce(sum((n.data ->> 'recovered_minor')::numeric), 0) as v
+    from public.audit_logs n where n.org_id = p_org and n.entity_id = p_product and n.action = 'stock_count_gain' and n.data ->> 'currency' = p_currency
   ), t as (
     select coalesce(sum((data ->> 'moved_minor')::numeric), 0) as moved, coalesce(sum((data ->> 'loss_minor')::numeric), 0) as loss
-    from public.audit_logs where org_id = p_org and entity_id = p_product and action = 'stock_cost_settled' and data ->> 'currency' = p_currency
+    from public.audit_logs where org_id = p_org and entity_id = p_product and action = 'stock_cost_settled' and action in ('inventory_adjustment', 'stock_count_gain', 'stock_cost_settled') and data ->> 'currency' = p_currency
+  ), bought as (
+    select invoice_id, sum(qty_milli) as q from m where kind = 'purchase' and qty_milli > 0 group by invoice_id
+  ), gone as (
+    select distinct invoice_id from m where kind = 'sales' and qty_milli < 0
   ), back as (
     -- bought goods returned to their supplier, of purchases that put stock on the shelf
     select pr.invoice_id, sum(l.qty_milli) as q, sum(l.taxable_minor) as v
     from public.purchase_return_lines l join public.purchase_returns pr on pr.id = l.return_id
-    where l.org_id = p_org and l.product_id = p_product and exists (select 1 from m where m.invoice_id = pr.invoice_id and m.qty_milli > 0)
+    where l.org_id = p_org and l.product_id = p_product and pr.invoice_id in (select invoice_id from bought)
     group by pr.invoice_id
   ), src as (
     -- what came in and was not cancelled or returned whole
     select m.unit_cost_minor as c from m
     where m.qty_milli > 0 and m.sales_return_id is null and m.transfer_id is null and m.purchase_return_id is null
       and (m.invoice_id is null or (m.kind = 'purchase' and m.status = 'posted'
-           and coalesce((select b.q from back b where b.invoice_id = m.invoice_id), 0) < (select sum(x.qty_milli) from m x where x.invoice_id = m.invoice_id and x.qty_milli > 0)))
+           and m.invoice_id not in (select back.invoice_id from back join bought using (invoice_id) where back.q >= bought.q)))
   )
   select
-    coalesce((select -sum(qty_milli) from m where kind = 'sales' or sales_return_id is not null), 0),
+    -- goods sold before the item was tracked never left the shelf in these books: their return is not a sale undone
+    coalesce((select -sum(m.qty_milli) from m left join public.sales_returns r on r.id = m.sales_return_id left join gone on gone.invoice_id = r.invoice_id
+              where m.kind = 'sales' or gone.invoice_id is not null), 0),
     g.q, g.v + t.loss,
     coalesce((select -sum(v) from m where kind = 'sales' or sales_return_id is not null), 0) -- sold, less what customers brought back
       + g.v                                                                                 -- written off, less found again
@@ -59,6 +69,9 @@ as $$
   from g, t;
 $$;
 revoke all on function public.item_cost_position(uuid, uuid, text) from public, anon, authenticated;
+
+drop index public.audit_logs_stock_by_product_idx;
+create index audit_logs_stock_by_product_idx on public.audit_logs(org_id, entity_id) where action in ('inventory_adjustment', 'stock_count_gain', 'stock_cost_settled');
 
 create function public.settle_item_cost(p_org uuid, p_branch uuid, p_product uuid, p_date date, p_key text)
 returns void language plpgsql security definer set search_path to 'public', 'extensions', 'pg_temp'
