@@ -115,6 +115,14 @@ jobs:
           pip install -q psycopg2-binary
           python3 scripts/owner_eye_probe.py 1 120 const
           python3 scripts/owner_eye_probe.py 5001 120 mixed
+      - name: Many shops at once (no error, no wrong figure, no slow screen)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          SHOPS: "60"
+          OPS: "60"
+          CLIENTS: "15"
+          SECS: "20"
+        run: PATH="$PATH:$(ls -d /usr/lib/postgresql/*/bin | tail -1)" bash scripts/many_shops_bench.sh
       - name: Read-speed benchmark (every shop screen read under 100 ms)
         env:
           DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
