@@ -147,6 +147,11 @@ begin
 end;
 $function$;
 
+-- The balance of an entry is checked when the operation is committed, in the name of whoever made it. It must
+-- see the lines whoever that is, or a cashier's own sale would be refused.
+alter function public.check_entry_balanced() security definer;
+revoke all on function public.check_entry_balanced() from public, anon, authenticated;
+
 alter policy member_read on public.journal_lines
   using (org_id in (select public.member_org_ids(array['owner','admin','accountant','viewer']::public.member_role[])));
 alter policy stock_cost_layers_read on public.stock_cost_layers

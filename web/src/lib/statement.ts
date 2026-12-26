@@ -26,6 +26,8 @@ export type StatementInvoice = {
   returns?: StatementReturn[];
   /** What is still owed on it now, after later payments, cancelled ones and returns (0104); absent when unknown. */
   left?: bigint;
+  /** The debt was also revalued by the exchange rate, so what is off it was not all paid. */
+  revalued?: boolean;
 };
 
 type StatementReturn = { number: string; date: string; total: bigint; refund: bigint; credit: bigint };
@@ -104,8 +106,8 @@ export function invoiceRemaining(inv: Pick<StatementInvoice, "total" | "paid" | 
 }
 
 /** Paid on the invoice after it was made (0 when unknown). */
-export function paidLater(inv: Pick<StatementInvoice, "total" | "paid" | "returns" | "left">): bigint {
-  const later = inv.left === undefined ? 0n : inv.total - inv.paid - invoiceReturned(inv).credited - inv.left;
+export function paidLater(inv: Pick<StatementInvoice, "total" | "paid" | "returns" | "left" | "revalued">): bigint {
+  const later = inv.left === undefined || inv.revalued ? 0n : inv.total - inv.paid - invoiceReturned(inv).credited - inv.left;
   return later > 0n ? later : 0n;
 }
 
@@ -316,6 +318,7 @@ export async function loadStatement(sb: SupabaseClient, ctx: ShopContext, contac
     } catch { movements = []; movementsFailed = true; }
   }
 
+  if (movements.some((m) => m.note?.startsWith("fx_revaluation"))) for (const i of invoices) i.revalued = true;
   const sums = sumInvoices(invoices);
   let paid = sums.paid, balance = sums.remaining, opening = 0n;
   if (movements.length) {

@@ -55,8 +55,16 @@ select is((select string_agg(key, ',' order by key) from jsonb_object_keys(publi
 select is((select count(*) from public.journal_lines), 0::bigint, 'no ledger lines');
 select is((select count(*) from public.stock_cost_layers), 0::bigint, 'no cost layers');
 select ok((select sum(qty_milli::bigint) from public.v_stock_on_hand where org_id = pg_temp.o()) = 48000, 'he still sees the quantities');
+-- With the checks that otherwise wait for the commit.
+set constraints all immediate;
 select lives_ok($$select pg_temp.sell(null, '1000', '9000', 'sale-067-9')$$, 'and sells');
-select lives_ok($$select public.record_cash_count(pg_temp.o(), (select x from k), '13000', 'count-067-1', null)$$, 'and closes the till');
+select lives_ok($$select pg_temp.sell((select c from t), '1000', '1000', 'sale-067-10')$$, 'and sells on credit');
+select lives_ok($$select public.post_contact_payment((select c from t), 'receivable', (select b from k), (select x from k), 'SYP', '500', public.shop_today(), 'pay-067-0002')$$, 'and takes a payment');
+select lives_ok($$select public.record_cash_count(pg_temp.o(), (select x from k), '100', 'count-067-1', null)$$, 'and closes the till, short');
+reset role;
+select throws_ok($$insert into public.journal_lines(entry_id, org_id, account_id, currency, debit, credit)
+  select entry_id, org_id, account_id, currency, 5, 0 from public.journal_lines where org_id = pg_temp.o() limit 1$$, null, null, 'an entry out of balance is still refused');
+select public.test_as('c6700000-0000-0000-0000-000000000002');
 select is(pg_temp.left_on(debt), '9000', 'and sees what is left on an invoice') from s;
 select public.test_as('c6700000-0000-0000-0000-000000000003');
 select throws_ok($$select public.contact_invoice_rooms(pg_temp.o(), (select c from t), 'receivable', 'SYP')$$, '42501', null, 'another shop sees nothing');

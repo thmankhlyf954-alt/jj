@@ -362,6 +362,7 @@ test("what is left on an invoice counts later payments, cancelled ones and suppl
   assert.equal(paidLater(row), 0n);
   assert.equal(invoiceRemaining({ ...row, left: 0n }), 0n);
   assert.equal(paidLater({ ...row, left: 0n }), 9000n);
+  assert.equal(paidLater({ ...row, left: 0n, revalued: true }), 0n, "a drop by the rate is not a payment");
   const back = { ...row, returns: [{ number: "R", date: "2026-12-26", total: 4000n, refund: 0n, credit: 4000n }], left: 2000n };
   assert.equal(paidLater(back), 3000n);
   const full = { ...back, id: "a", number: "S", kind: "sales" as const, date: "2026-12-26", createdAt: "", lines: [] };
