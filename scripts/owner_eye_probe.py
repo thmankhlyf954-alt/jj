@@ -25,7 +25,7 @@ for seed in range(seed0,seed0+n):
     C=[q("select public.create_contact(%s,%s,'customer',%s,null,null,'0',null,null,null,null,%s,%s)",o,f'C{i}',CU,b,k()) for i in range(2)]
     V=[q("select public.create_contact(%s,%s,'supplier',%s,null,null,'0',null,null,null,null,%s,%s)",o,'V',CU,b,k())]
     cash=ar=ap=0; qty=[0,0]; goods=0; rev=0; exp=0; opening_credit=0; sales=[];purch=[];pays=[];log=[]
-    lost=[0,0]; sold=[0,0]; ent=[0,0]; soldday=[0,0]; seen=[set(),set()]   # pieces missing, sold, entered today, sold today, prices paid
+    lost=[0,0]; sold=[0,0]; ent=[0,0]; ent1=[0,0]; soldday=[0,0]; seen=[set(),set()]   # pieces missing, sold, entered today, sold today, prices paid
     b2=str(uuid.uuid4()); cur.execute("insert into branches(id,org_id,name) values(%s,%s,'B2')",(b2,o)); away=[0,0]
     def cost(i): return P[i][1] if mode=='const' else R.choice([P[i][1],P[i][1]*2,P[i][1]//2,P[i][1]*3])
     for st in range(R.randint(8,30)):
@@ -42,8 +42,10 @@ for seed in range(seed0,seed0+n):
                 n_=R.randint(1,5)
                 if n_>qty[i]-away[i]: continue
                 q("select public.record_inventory_adjustment(%s,%s,%s,%s,null,'c',%s::date+%s,%s)::text",o,b,p,str(-n_*1000),today,0 if op=='slip' else 1,k()); qty[i]-=n_
-                s_=min(n_,max(0,ent[i]-max(soldday[i],0))) if op=='slip' else 0
-                ent[i]-=s_; goods-=s_*c0; lost[i]+=n_-s_
+                s_=min(n_,max(0,ent[i]-max(soldday[i],0))) if op=='slip' else min(n_,ent1[i]) # entered and lowered the same day
+                if op=='slip': ent[i]-=s_
+                else: ent1[i]-=s_
+                goods-=s_*c0; lost[i]+=n_-s_
             elif op=='move':
                 n_=R.randint(1,6); back=R.random()<.4
                 if n_>(away[i] if back else qty[i]-away[i]): continue
@@ -95,7 +97,7 @@ for seed in range(seed0,seed0+n):
             elif op=='found':
                 if not lost[i]: continue
                 n_=lost[i]+R.randint(0,3); c=cost(i); q("select public.record_inventory_adjustment(%s,%s,%s,%s,%s,'c',%s::date+1,%s)::text",o,b,p,str(n_*1000),str(c),today,k())
-                goods+=(n_-lost[i])*c; lost[i]=0; qty[i]+=n_; seen[i].add(c)
+                goods+=(n_-lost[i])*c; ent1[i]+=n_-lost[i]; lost[i]=0; qty[i]+=n_; seen[i].add(c)
             elif op=='exp':
                 a=R.randint(1,9000); q("select public.post_smart_expense(%s,%s,%s,%s,%s,'rent',%s)::text",o,b,today,CU,str(a),k()); cash-=a; exp+=a
             elif op=='cash':
