@@ -67,16 +67,16 @@ select pg_temp.adj(n, '-10000', null, 'slip-068-6', 1) from u;
 select pg_temp.adj(n, '10000', '5000', 'slip-068-7', 1) from u;
 select is(pg_temp.box(), '215000/5000/5000/225000', 'again, the same');
 
--- A loss that a cancelled purchase has settled is not given back a second time.
+-- What a cancelled purchase has settled of a loss is not given back a second time.
 create temp table w as select public.save_product(pg_temp.o(), null, 'Bought', 'BGT', null, 'unit', 'SYP', '30000', '20000', true, null) as g;
 create temp table inv as select (public.record_shop_trade(pg_temp.o(), (select b from k), 'purchase', null, 'SYP',
   jsonb_build_array(jsonb_build_object('product_id', g, 'qty_milli', '1000', 'unit_minor', '10000')), '10000', x, 'buy-068-1') ->> 'invoice_id')::uuid i from w, k;
 select public.record_opening_stock(pg_temp.o(), (select b from k), g, '1000', '5000', public.shop_today(), 'open-068-3') from w;
 select pg_temp.adj(g, '-1000', null, 'canc-068-1', 1) from w;
 select public.cancel_purchase(pg_temp.o(), i, 'cancel-068-1', public.shop_today() + 1) from inv;
-select set_config('t.profit', split_part(pg_temp.box(), '/', 2), true);
+select is(split_part(pg_temp.box(), '/', 2), '0', 'one missing, at what it is worth now: 5000 lost of the 5000 earned');
 select pg_temp.adj(g, '3000', '5000', 'canc-068-2', 1) from w;
-select is(split_part(pg_temp.box(), '/', 2), current_setting('t.profit'), 'goods counted after the cancellation bring no profit');
+select is(split_part(pg_temp.box(), '/', 2), '5000', 'found again after the cancellation: that loss is gone, and nothing beyond it');
 set constraints all immediate;
 
 select is((select count(*) from (select 1 from public.journal_lines where org_id = pg_temp.o() group by entry_id having sum(debit) <> sum(credit)) z), 0::bigint, 'every entry balanced');
@@ -87,12 +87,12 @@ create function pg_temp.old(what uuid, qty text, cost text, key text) returns js
   select public.inventory_adjustment_core(current_setting('t.org')::uuid, (select b from k), what, qty, cost, 'جرد: زيادة', public.shop_today(), key)$$;
 select pg_temp.old(q, '10000', '5000', 'old-068-1') from t;
 select public.test_as('c6800000-0000-0000-0000-000000000001');
-select is(pg_temp.box(), '280000/50000/50000/290000', 'as it was: a profit without a sale');
+select is(pg_temp.box(), '280000/55000/55000/290000', 'as it was: a profit without a sale');
 reset role;
 select is(public.move_counted_gains(), 1, 'moved');
 select is(public.move_counted_gains(), 0, 'once');
 select public.test_as('c6800000-0000-0000-0000-000000000001');
-select is(pg_temp.box(), '280000/0/0/290000', 'the profit is as before it; goods and worth did not move');
+select is(pg_temp.box(), '280000/5000/5000/290000', 'the profit is as before it; goods and worth did not move');
 
 select throws_ok($$select public.inventory_adjustment_core(pg_temp.o(), (select b from k), (select p from t), '1000', '1', 'x', public.shop_today(), 'inner-068')$$, '42501', null, 'the inner function is closed');
 select throws_ok($$select public.move_counted_gains()$$, '42501', null, 'and the correction');
