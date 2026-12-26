@@ -58,6 +58,52 @@ select is(pg_temp.profit(), '0', 'lost and found');
 select public.record_purchase_return(pg_temp.o(), i, jsonb_build_array(jsonb_build_object('invoice_line_id', (select id from public.invoice_lines where invoice_id = i), 'qty_milli', '10000')), '0', null, 'return-069-1', public.shop_today() + 1) from ei;
 select is(pg_temp.profit(), '0', 'returned: still none');
 select ok(pg_temp.sound(), 'the goods in the books are the goods on the shelf');
+
+-- Two purchases cancelled one after the other: the second must not take the first one's goods for sold.
+create temp table f as select pg_temp.item('F') p;
+create temp table fa as select (public.record_shop_trade(pg_temp.o(), (select b from k), 'purchase', (select v from k), 'SYP', jsonb_build_array(jsonb_build_object('product_id', p, 'qty_milli', '10000', 'unit_minor', '5000')), '0', null, 'buy-069-4') ->> 'invoice_id')::uuid i from f;
+create temp table fb as select pg_temp.buy(p, 'buy-069-5') i from f;
+select public.record_opening_stock(pg_temp.o(), (select b from k), p, '10000', '1000', public.shop_today() - 1, 'open-069-5') from f;
+select pg_temp.cnt(p, '-10000', null, 'lost-069-3', 0) from f;
+select public.cancel_purchase(pg_temp.o(), i, 'cancel-069-3', public.shop_today()) from fa;
+select public.cancel_purchase(pg_temp.o(), i, 'cancel-069-4', public.shop_today()) from fb;
+select is(pg_temp.profit(), '-10000', 'what is missing is worth what the only goods left had cost');
+select pg_temp.cnt(p, '100000', '30000', 'found-069-3', 0) from f;
+select is(pg_temp.profit(), '0', 'found: nothing beyond it');
+
+-- Goods moved to another branch, then their purchase cancelled.
+reset role;
+insert into public.branches(org_id, name) values (pg_temp.o(), 'B2');
+set local role authenticated;
+create temp table h as select pg_temp.item('H') p;
+create temp table hi as select pg_temp.buy(p, 'buy-069-6') i from h;
+select public.transfer_inventory_between_branches(pg_temp.o(), (select b from k), (select id from public.branches where org_id = pg_temp.o() and name = 'B2'), p, '10000', public.shop_today(), 'move', 'move-069-1') from h;
+select public.record_opening_stock(pg_temp.o(), (select b from k), p, '10000', '5000', public.shop_today(), 'open-069-6') from h;
+select public.cancel_purchase(pg_temp.o(), i, 'cancel-069-5', public.shop_today()) from hi;
+select is(pg_temp.profit(), '0', 'moved, then cancelled: no profit');
+
+-- Sold, the purchase cancelled, and the customer brings all of it back.
+create temp table j as select pg_temp.item('J') p;
+create temp table ji as select pg_temp.buy(p, 'buy-069-7') i from j;
+select public.record_opening_stock(pg_temp.o(), (select b from k), p, '10000', '5000', public.shop_today(), 'open-069-7') from j;
+create temp table js as select (public.record_shop_trade(pg_temp.o(), (select b from k), 'sales', public.create_contact(pg_temp.o(), 'Cust', 'customer', 'SYP', null, null, '0', null, null, null, null, (select b from k), 'contact-069-2'), 'SYP',
+  jsonb_build_array(jsonb_build_object('product_id', p, 'qty_milli', '10000', 'unit_minor', '30000')), '0', null, 'sale-069-1') ->> 'invoice_id')::uuid i from j;
+select public.cancel_purchase(pg_temp.o(), i, 'cancel-069-6', public.shop_today()) from ji;
+select is(pg_temp.profit(), '250000', 'sold for 300000, and the pieces that are gone cost 5000 each');
+select public.record_sales_return(pg_temp.o(), i, jsonb_build_array(jsonb_build_object('invoice_line_id', (select id from public.invoice_lines where invoice_id = i), 'qty_milli', '10000')), '0', null, 'back-069-1', public.shop_today()) from js;
+select is(pg_temp.profit(), '0', 'all of it back: no profit');
+
+-- Entered, sold, bought again, and then missing the same day: a loss, not a slip.
+create temp table l as select pg_temp.item('L') p;
+select public.record_opening_stock(pg_temp.o(), (select b from k), p, '10000', '5000', public.shop_today(), 'open-069-8') from l;
+select public.record_shop_trade(pg_temp.o(), (select b from k), 'sales', null, 'SYP', jsonb_build_array(jsonb_build_object('product_id', p, 'qty_milli', '10000', 'unit_minor', '9000')), '90000',
+  public.ensure_shop_cashbox(pg_temp.o(), (select b from k), 'SYP'), 'sale-069-2') from l;
+select public.record_shop_trade(pg_temp.o(), (select b from k), 'purchase', (select v from k), 'SYP', jsonb_build_array(jsonb_build_object('product_id', p, 'qty_milli', '10000', 'unit_minor', '5000')), '0', null, 'buy-069-8') from l;
+select pg_temp.cnt(p, '-10000', null, 'lost-069-4', 0) from l;
+select is(pg_temp.profit(), '-10000', 'earned 40000, lost 50000');
+select ok(pg_temp.sound(), 'and the shelf still agrees');
+select throws_ok($$select public.settle_item_cost(pg_temp.o(), null, null, null, null)$$, '42501', null, 'the inner rule is closed');
+select throws_ok($$select * from public.item_cost_position(pg_temp.o(), null, 'SYP')$$, '42501', null, 'and what it reads');
 select throws_ok($$select public.note_stock_entry(pg_temp.o(), null, 'x', 'SYP', null, 0, 0, null)$$, '42501', null, 'the inner note is closed');
 set constraints all immediate;
 select * from finish();

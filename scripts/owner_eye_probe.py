@@ -25,29 +25,33 @@ for seed in range(seed0,seed0+n):
     C=[q("select public.create_contact(%s,%s,'customer',%s,null,null,'0',null,null,null,null,%s,%s)",o,f'C{i}',CU,b,k()) for i in range(2)]
     V=[q("select public.create_contact(%s,%s,'supplier',%s,null,null,'0',null,null,null,null,%s,%s)",o,'V',CU,b,k())]
     cash=ar=ap=0; qty=[0,0]; goods=0; rev=0; exp=0; opening_credit=0; sales=[];purch=[];pays=[];log=[]
-    lost=[0,0]   # units lost and not found
+    lost=[0,0]; sold=[0,0]; ent=[0,0]; soldday=[0,0]; seen=[set(),set()]   # pieces missing, sold, entered today, sold today, prices paid
+    b2=str(uuid.uuid4()); cur.execute("insert into branches(id,org_id,name) values(%s,%s,'B2')",(b2,o)); away=[0,0]
     def cost(i): return P[i][1] if mode=='const' else R.choice([P[i][1],P[i][1]*2,P[i][1]//2,P[i][1]*3])
     for st in range(R.randint(8,30)):
-        op=R.choice(['open','count+','count-','sale','sale','sale','sret','buy','buy','pret','pcan','pay','paycan','spay','exp','cash','edit','rate'])
+        op=R.choice(['open','count+','count-','slip','move','sale','sale','sale','sret','buy','buy','pret','pcan','pay','paycan','spay','exp','cash','edit','rate','found'])
         i=R.randrange(2); p,c0=P[i]; cur.execute('savepoint z')
         try:
             if op=='open':
-                n_=R.randint(1,20); c=cost(i); q("select public.record_opening_stock(%s,%s,%s,%s,%s,%s,%s)::text",o,b,p,str(n_*1000),str(c),today,k()); f=lambda:(None); 
-                qty[i]+=n_; goods+=n_*c
+                n_=R.randint(1,20); c=cost(i); q("select public.record_opening_stock(%s,%s,%s,%s,%s,%s,%s)::text",o,b,p,str(n_*1000),str(c),today,k())
+                qty[i]+=n_; goods+=n_*c; ent[i]+=n_; seen[i].add(c)
             elif op=='count+':
                 n_=R.randint(1,9); c=cost(i); q("select public.record_inventory_adjustment(%s,%s,%s,%s,%s,'c',%s,%s)::text",o,b,p,str(n_*1000),str(c),today,k())
-                qty[i]+=n_
-                if mode=='const':
-                    f_=min(n_,lost[i]); lost[i]-=f_; goods+=(n_-f_)*c
-                else: goods+=n_*c
-            elif op=='count-':
-                n_=R.randint(1,5); 
-                if n_>qty[i]: continue
-                q("select public.record_inventory_adjustment(%s,%s,%s,%s,null,'c',%s::date+1,%s)::text",o,b,p,str(-n_*1000),today,k()); qty[i]-=n_; lost[i]+=n_
+                f_=min(n_,lost[i]); lost[i]-=f_; qty[i]+=n_; goods+=(n_-f_)*c; ent[i]+=n_-f_; seen[i].add(c)
+            elif op in('count-','slip'):
+                n_=R.randint(1,5)
+                if n_>qty[i]-away[i]: continue
+                q("select public.record_inventory_adjustment(%s,%s,%s,%s,null,'c',%s::date+%s,%s)::text",o,b,p,str(-n_*1000),today,0 if op=='slip' else 1,k()); qty[i]-=n_
+                s_=min(n_,max(0,ent[i]-max(soldday[i],0))) if op=='slip' else 0
+                ent[i]-=s_; goods-=s_*c0; lost[i]+=n_-s_
+            elif op=='move':
+                n_=R.randint(1,6); back=R.random()<.4
+                if n_>(away[i] if back else qty[i]-away[i]): continue
+                q("select public.transfer_inventory_between_branches(%s,%s,%s,%s,%s,%s,'mv',%s)::text",o,b2 if back else b,b if back else b2,p,str(n_*1000),today,k()); away[i]+=-n_ if back else n_
             elif op=='sale':
                 n_=R.randint(1,6); pr=R.choice([9000,12000,4000,7777]); t=n_*pr; who=R.choice([None]+C); paid=t if who is None else R.choice([0,0,t//2,t])
                 inv=q("select public.record_shop_trade(%s,%s,'sales',%s,%s,%s,%s,%s,%s)->>'invoice_id'",o,b,who,CU,json.dumps([{'product_id':p,'qty_milli':str(n_*1000),'unit_minor':str(pr)}]),str(paid),x if paid else None,k())
-                qty[i]-=n_; cash+=paid; ar+=t-paid; rev+=t; sales.append([inv,i,n_,pr,who,today])
+                qty[i]-=n_; sold[i]+=n_; soldday[i]+=n_; cash+=paid; ar+=t-paid; rev+=t; sales.append([inv,i,n_,pr,who,today])
             elif op=='sret' and sales:
                 s=R.choice(sales); 
                 if s[2]<1: continue
@@ -55,11 +59,11 @@ for seed in range(seed0,seed0+n):
                 room=q("select coalesce(sum(room),0)::bigint from public.invoice_debt_items(%s,%s)",o,s[0]) if s[4] else 0
                 ref=t-min(t,room)
                 q("select public.record_sales_return(%s,%s,%s,%s,%s,%s,%s)::text",o,s[0],json.dumps([{'invoice_line_id':ln,'qty_milli':str(n_*1000)}]),str(ref),x if ref else None,k(),today)
-                s[2]-=n_; qty[s[1]]+=n_; cash-=ref; ar-=t-ref; rev-=t
+                s[2]-=n_; qty[s[1]]+=n_; sold[s[1]]-=n_; soldday[s[1]]-=n_; cash-=ref; ar-=t-ref; rev-=t
             elif op=='buy':
                 n_=R.randint(1,12); c=cost(i); t=n_*c; paid=R.choice([0,0,t,t//2]); 
                 inv=q("select public.record_shop_trade(%s,%s,'purchase',%s,%s,%s,%s,%s,%s)->>'invoice_id'",o,b,V[0],CU,json.dumps([{'product_id':p,'qty_milli':str(n_*1000),'unit_minor':str(c)}]),str(paid),x if paid else None,k())
-                qty[i]+=n_; cash-=paid; ap+=t-paid; goods+=t; purch.append([inv,i,n_,c,n_,paid,True])
+                seen[i].add(c); qty[i]+=n_; cash-=paid; ap+=t-paid; goods+=t; purch.append([inv,i,n_,c,n_,paid,True])
             elif op in('pret','pcan') and purch:
                 s=R.choice(purch)
                 if not s[6]: continue
@@ -88,6 +92,10 @@ for seed in range(seed0,seed0+n):
                 bal=q("select coalesce(sum(amount_minor*direction),0)::bigint from contact_transactions where contact_id=%s",V[0])
                 if bal<=0: continue
                 a=R.randint(1,bal); q("select public.post_contact_payment(%s,'payable',%s,%s,%s,%s,%s,%s)::text",V[0],b,x,CU,str(a),today,k()); cash-=a; ap-=a
+            elif op=='found':
+                if not lost[i]: continue
+                n_=lost[i]+R.randint(0,3); c=cost(i); q("select public.record_inventory_adjustment(%s,%s,%s,%s,%s,'c',%s::date+1,%s)::text",o,b,p,str(n_*1000),str(c),today,k())
+                goods+=(n_-lost[i])*c; lost[i]=0; qty[i]+=n_; seen[i].add(c)
             elif op=='exp':
                 a=R.randint(1,9000); q("select public.post_smart_expense(%s,%s,%s,%s,%s,'rent',%s)::text",o,b,today,CU,str(a),k()); cash-=a; exp+=a
             elif op=='cash':
@@ -120,8 +128,14 @@ for seed in range(seed0,seed0+n):
             want=rev-(goods-sv)
             if g[4]!=want: err.append(('profit',g[4],want))
         else:
-            ceil=rev-(goods-layer)     # what is sold less what it cost; found goods may answer an earlier loss
-            if g[4]<ceil or g[4]>ceil+sum(1 for _ in [0])*10**12*(any(l>0 for l in lost)): err.append(('profit',g[4],ceil))
+            # the cost of the pieces sold and missing, at some price they were really bought at
+            N=[sold[z]+lost[z] for z in(0,1)]
+            if not (rev-sum(N[z]*max(seen[z],default=0) for z in(0,1))-40<=g[4]<=rev-sum(N[z]*min(seen[z],default=0) for z in(0,1))+40): err.append(('profit out of reach',g[4],rev,N,[sorted(a) for a in seen]))
+            if N==[0,0] and g[4]!=rev: err.append(('nothing sold or missing, yet a profit or a loss',g[4],rev))
+        led=q("select coalesce(sum(debit-credit),0)::bigint from journal_lines l join org_settings s on s.org_id=l.org_id and l.account_id=s.cogs_account_id where l.org_id=%s and l.currency=%s",o,CU)
+        its=q("select coalesce(round(sum(z.cogs)),0)::bigint from unnest(%s::uuid[]) x, public.item_cost_position(%s,x,%s) z",[a[0] for a in P],o,CU)
+        if abs(led-its)>3: err.append(('cost per item',led,its))
+        if int(j['pending_profit_minor'])+int(j['collected_profit_minor'])!=g[4]: err.append(('pending+collected',j))
         if not sales and g[4]>0: err.append(('PROFIT WITHOUT SALE',g[4]))
         if err: bad+=1; print('SEED',seed,CU,log[-8:],err); break
     con.rollback()
