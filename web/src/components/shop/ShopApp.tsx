@@ -772,15 +772,15 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
                 guide={fullAccess ? <StartGuide key={ctx.orgId} orgId={ctx.orgId} reloadKey={todayKey} go={(s) => go(s === "item" ? "stock" : "sell")} /> : undefined}
                 sections={entries.filter((e) => e.id !== "home")} onSection={pickEntry} onDebtLink={ctx.role === "viewer" ? undefined : () => setSheet("debtlink")}
                 boxes={fullAccess ? (card) => <ShopBoxesCard ctx={ctx} go={go} reloadKey={todayKey} lead={card} /> : undefined} />}
-              {tab === "stock" && <InventoryScreen ctx={ctx} notify={notify} onDone={changed} openReceipt={(id) => void openReceipt(id)} onInvoice={() => go("buy")} />}
+              {tab === "stock" && <InventoryScreen reloadKey={todayKey} ctx={ctx} notify={notify} onDone={changed} openReceipt={(id) => void openReceipt(id)} onInvoice={() => go("buy")} />}
               {tab === "buy" && (
                 <div className="space-y-2">
                   {/* Part of the inventory section, not a separate one: back goes to the items. */}
                   <button type="button" onClick={() => go("stock")} className="btn btn-soft mt-3 !min-h-10 text-sm">{tr("← المخزون", "← Inventory")}</button>
-                  <TradeScreen ctx={ctx} notify={notify} kind="purchase" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />
+                  <TradeScreen key={ctx.branchId} ctx={ctx} notify={notify} kind="purchase" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />
                 </div>
               )}
-              {tab === "sell" && <TradeScreen autoScan={scanPending} onAutoScanned={consumeScan} initialCode={pendingCode} onInitialCode={consumeCode} ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
+              {tab === "sell" && <TradeScreen key={ctx.branchId} autoScan={scanPending} onAutoScanned={consumeScan} initialCode={pendingCode} onInitialCode={consumeCode} ctx={ctx} notify={notify} kind="sales" onDone={changed} openReceipt={(id, f) => void openReceipt(id, f)} />}
               {tab === "expense" && <ExpenseScreen ctx={ctx} notify={notify} onDone={changed} />}
               {tab === "debts" && <DebtsScreen ctx={ctx} notify={notify} onDone={changed} onStatement={(b) => setStatement({ id: b.contactId, name: b.name, phone: b.phone, side: b.side })} />}
               {tab === "contacts" && <ContactsScreen ctx={ctx} notify={notify} onDone={changed} />}
@@ -791,7 +791,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               {tab === "owner" && ctx.isPlatformOwner && <PlatformScreen notify={notify} />}
               {tab === "cash" && <CashBook ctx={ctx} queued={queued} pending={outbox} onRate={fullAccess ? () => setFxOpen(true) : null} onTill={canCloseTill(ctx) ? () => setSheet("till") : null} reloadKey={todayKey} />}
               {tab === "history" && <ActivityFeed ctx={ctx} pending={outbox} canCancelOps={manager} notify={notify} onChanged={changed} />}
-              {tab === "invoices" && <InvoiceHistory ctx={ctx} kind={invoiceKind} onKind={setInvoiceKind} openReceipt={(id) => void openReceipt(id)} />}
+              {tab === "invoices" && <InvoiceHistory reloadKey={todayKey} ctx={ctx} kind={invoiceKind} onKind={setInvoiceKind} openReceipt={(id) => void openReceipt(id)} />}
               {tab === "reports" && <FinancialReports ctx={ctx} notify={notify} />}
               {isProTab(tab) && tab !== "reports" && PRO_SECTION[tab] && (
                 <ProWorkspace section={PRO_SECTION[tab]!} orgId={ctx.orgId} lang={lang}

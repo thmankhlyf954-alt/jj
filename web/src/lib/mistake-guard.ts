@@ -7,7 +7,7 @@ export type GuardProduct = {
   id: string; name: string; price_minor?: string | null; cost_minor?: string | null; pack_size?: number | null;
 };
 export type GuardLine = { productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; pack?: number | null; costMinor?: bigint | null };
-export type GuardRule = "price-high" | "price-low" | "below-cost" | "cost-high" | "cost-low" | "cost-above-price" | "margin" | "quantity" | "same-name";
+export type GuardRule = "price-high" | "price-low" | "below-cost" | "cost-high" | "cost-low" | "cost-above-price" | "margin" | "quantity" | "same-name" | "same-item";
 export type GuardWarning = {
   rule: GuardRule;
   /** The same finding always has the same key, so an answer given once is remembered. */
@@ -65,7 +65,8 @@ export function checkTrade(kind: "sales" | "purchase", lines: GuardLine[], produ
       const cost = big(p.cost_minor);
       if (kind === "sales") {
         if (l.qtyMilli >= MANY_MILLI) out.push(warn("quantity", p.id, p.name, l.qtyMilli, 0n));
-        if (l.unitMinor === price) continue; // the item's own price: nothing was typed over it
+        // The item's own price: nothing was typed over it, but a new exchange rate may have brought it under the cost.
+        if (l.unitMinor === price) { if (cost > 0n && price < cost) out.push(warn("below-cost", p.id, p.name, price, cost)); continue; }
         const f = far(l.unitMinor, price);
         if (f) out.push(warn(f === "high" ? "price-high" : "price-low", p.id, p.name, l.unitMinor, price));
         else if (cost > 0n && l.unitMinor < cost) out.push(warn("below-cost", p.id, p.name, l.unitMinor, cost));
@@ -105,6 +106,11 @@ export function checkItem(item: GuardProduct | null, name: string, priceMinor: b
     }
     return out;
   });
+}
+
+/** A new item whose name is already in the stock: its quantity would be split over two items. */
+export function checkNewItem(typed: string, items: Array<{ id: string; name: string }>): GuardWarning[] {
+  return checkNewName(typed, items).map((w) => ({ ...w, rule: "same-item", key: `same-item|${w.key}` }));
 }
 
 /** The same name however it is typed: hamza, taa marbuta, alef maqsura, marks and spaces. */

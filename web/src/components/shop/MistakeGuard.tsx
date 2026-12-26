@@ -111,6 +111,7 @@ function words(w: GuardWarning, tr: Tr): { typed: string; usual: string; why: st
     case "cost-above-price": return { typed: tr("سعر الشراء", "Cost price"), usual: tr("سعر بيعك", "Your selling price"), why: tr("تشتري بأعلى مما تبيع. إن كان صحيحاً فارفع سعر البيع.", "You are buying above your selling price. If it is right, raise the selling price.") };
     case "margin": return { typed: tr("سعر البيع", "Selling price"), usual: tr("سعر الشراء", "Cost price"), why: tr("البيع عشرة أضعاف الشراء أو أكثر. تأكد من الأصفار.", "Selling at ten times the cost or more. Check the zeros.") };
     case "quantity": return { typed: tr("العدد", "Quantity"), usual: "", why: tr("عدد كبير في بيع واحد. تأكد أنك لم تكتب السعر أو الباركود مكان العدد.", "A large quantity for one sale. Check that it is not the price or the barcode.") };
+    case "same-item": return { typed: "", usual: "", why: tr("هذا الصنف مسجّل عندك. إن كان هو نفسه، فارجع وافتحه من المخزون حتى لا تنقسم كميته.", "This item is already saved. If it is the same one, go back and open it from the stock so its quantity is not split.") };
     case "same-name": return { typed: "", usual: "", why: tr("هذا الاسم مسجّل عندك. إن كان هو نفسه، فارجع واختره من القائمة حتى لا ينقسم حسابه.", "This name is already saved. If it is the same person, go back and choose it from the list so the account is not split.") };
   }
 }

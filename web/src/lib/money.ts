@@ -48,3 +48,10 @@ export function formatMinor(minor: bigint | number | string, decimals: number): 
   const fracPart = padded.slice(-decimals);
   return `${neg ? "-" : ""}${intPart}.${fracPart}`;
 }
+
+/** + and − beside a quantity. Minus never raises it and never goes to nothing: 1.5 → 0.5, and 0.5 stays. */
+export function stepQty(now: bigint, by: bigint): bigint {
+  const next = now + by;
+  if (by > 0n) return next;
+  return next > 0n ? next : now > 0n ? now : 1000n;
+}

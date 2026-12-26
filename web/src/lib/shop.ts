@@ -150,6 +150,13 @@ export async function reconcilePendingTrades(sb: SupabaseClient, ctx: ShopContex
   return committed;
 }
 
+/** The invoice number the server recorded for a key; null when it recorded nothing. Throws when it cannot be asked. */
+export async function recordedNumber(sb: SupabaseClient, ctx: ShopContext, key: string): Promise<string | null> {
+  const { data, error } = await sb.rpc("get_operation_result", { p_org: ctx.orgId, p_key: key });
+  if (error) throw new Error(error.message);
+  return (data as { number?: string } | null)?.number ?? null;
+}
+
 /** A shop context for screens that pick the branch themselves (advanced, voice, barcode). */
 export async function contextForBranch(
   sb: SupabaseClient, base: { orgId: string; userId: string }, branchId: string, currency: string,
@@ -614,6 +621,8 @@ export async function recordTrade(
   funding: "box" | "owner" = "box",
   /** Ends the wait for the server; only for a caller that then keeps the trade on the device. */
   wait?: AbortSignal,
+  /** Told the operation's key just before the request leaves the device. */
+  leaving?: (key: string) => void,
 ): Promise<{ invoiceId: string; number: string; replayed: boolean }> {
   const owner = funding === "owner";
   if (owner && kind !== "purchase") fail("الدفع من مال المالك للشراء فقط");
@@ -672,14 +681,14 @@ export async function recordTrade(
   try {
     ({ data } = owner
       // One server operation: the owner's money enters the box and pays the supplier (never twice).
-      ? await keyed(sb, ctx, `trade:${ctx.orgId}:purchase-owner`, { ...payload, funding: "owner" }, "shop-buy-own", (key, date) => sb.rpc("record_owner_funded_purchase", {
+      ? await keyed(sb, ctx, `trade:${ctx.orgId}:purchase-owner`, { ...payload, funding: "owner" }, "shop-buy-own", (key, date) => { leaving?.(key); return sb.rpc("record_owner_funded_purchase", {
         p_org: ctx.orgId, p_branch: ctx.branchId, p_contact: contactId, p_currency: ctx.currency,
         p_lines: wire, p_cashbox: ctx.cashboxId, p_key: key, p_issue_date: date,
-      }), "لم تُسجَّل العملية")
-      : await keyed(sb, ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => within(sb.rpc(...tradeCall(kind, wire, {
+      }); }, "لم تُسجَّل العملية")
+      : await keyed(sb, ctx, `trade:${ctx.orgId}:${kind}`, payload, kind === "sales" ? "shop-sale" : "shop-buy", (key, date) => { leaving?.(key); return within(sb.rpc(...tradeCall(kind, wire, {
         p_org: ctx.orgId, p_branch: ctx.branchId, p_kind: kind, p_contact: contactId, p_currency: ctx.currency,
         p_lines: wire, p_paid_minor: paidMinor.toString(), p_cashbox: cashbox, p_key: key, p_issue_date: date,
-      })), wait), "لم تُسجَّل العملية"));
+      })), wait); }, "لم تُسجَّل العملية"));
   } catch (e) {
     // The lines now carry the saved items' ids and the real contact, so a queued copy of this
     // trade has the same fingerprint and takes over the lost attempt's key (never a duplicate).
@@ -1841,6 +1850,8 @@ export function categoriesOf(items: Array<{ category: string | null }>): string[
 export type ProductInput = {
   id: string | null; name: string; sku: string; category: string; unit: string;
   priceMinor: bigint; costMinor: bigint; trackStock: boolean; minQtyMilli: bigint | null;
+  /** The price was not touched: the server keeps the one it has (0103). */
+  keepPrice?: boolean;
   /** Whether the price moves with the exchange rate; undefined leaves it to the server, where it does by itself (0102). */
   followsRate?: boolean;
   /** Pieces per carton: a number sets it, null clears it, undefined leaves it. */
@@ -1851,7 +1862,7 @@ export async function saveProduct(sb: SupabaseClient, ctx: ShopContext, p: Produ
   if (!p.name.trim()) fail("اكتب اسم الصنف");
   const args = {
     p_org: ctx.orgId, p_id: p.id, p_name: p.name.trim(), p_sku: p.sku.trim() || null, p_category: p.category.trim() || null,
-    p_unit: p.unit, p_currency: ctx.currency, p_price_minor: p.priceMinor.toString(), p_cost_minor: p.costMinor.toString(),
+    p_unit: p.unit, p_currency: ctx.currency, p_price_minor: p.id && p.keepPrice ? null : p.priceMinor.toString(), p_cost_minor: p.costMinor.toString(),
     p_track_stock: p.trackStock, p_min_qty_milli: p.minQtyMilli === null ? null : p.minQtyMilli.toString(),
   };
   // A new item carries a key: saved again after a lost reply it is the same item, not a second one.
@@ -1906,6 +1917,9 @@ export async function recordStockCount(sb: SupabaseClient, ctx: ShopContext, ite
   const delta = countedMilli - item.qtyMilli;
   if (delta === 0n) return;
   if (countedMilli < 0n) fail("الكمية لا تكون سالبة");
+  // Sales still waiting on this phone are not in the server's quantity: they would be taken off twice.
+  if (readOutbox(outboxKey(ctx.orgId, ctx.userId)).some((o) => o.op === "trade" && o.lines.some((l) => l.product_id === item.id)))
+    fail("لم يُسجَّل الجرد", "على هذا الهاتف عمليات لهذا الصنف لم تُرسل بعد. انتظر إرسالها ثم أعد العد");
   if (delta > 0n && unitCostMinor <= 0n) fail("اكتب سعر الشراء أولاً حتى تُحسب قيمة الزيادة");
   // The difference is right only against the quantity the server has now: something sold or received
   // since the list was read would be counted twice. A retry of a count whose reply was lost goes on.
