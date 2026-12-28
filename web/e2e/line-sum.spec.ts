@@ -41,3 +41,18 @@ test("a scanned new item: a typed number replaces the ready one, and the line sh
   await expect.poll(() => calls.filter((c) => c.fn.startsWith("record_shop_")).length).toBe(1);
   expect(calls.find((c) => c.fn.startsWith("record_shop_"))!.args).toMatchObject({ p_lines: [{ qty_milli: "6000", unit_minor: "5000" }], p_paid_minor: "30000" });
 });
+
+test("digits typed at once after the box is reached are all kept", async ({ page }) => {
+  await mockBackend(page);
+  await page.goto("/"); await page.locator(".p-fab").waitFor();
+  await page.getByRole("button", { name: "المزيد" }).click(); await page.getByRole("dialog").getByText("المبيعات والفواتير").click();
+  const search = page.getByPlaceholder("ابحث عن صنف أو اكتب اسماً جديداً");
+  await search.fill("8683125957095"); await search.press("Enter");
+  const qty = page.getByRole("region", { name: "فاتورة البيع" }).getByLabel("العدد", { exact: true });
+  await expect(qty).toHaveValue("1");
+  // The first digit lands before the page had time to do anything else; it is the same «1» as the ready one.
+  await qty.evaluate((box: HTMLInputElement) => { box.blur(); box.focus(); document.execCommand("insertText", false, "1"); });
+  await page.waitForTimeout(100);
+  await page.keyboard.type("2500");
+  await expect(qty).toHaveValue("12500");
+});
