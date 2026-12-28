@@ -7,7 +7,7 @@ export type GuardProduct = {
   id: string; name: string; price_minor?: string | null; cost_minor?: string | null; pack_size?: number | null;
 };
 export type GuardLine = { productId: string | null; name: string; qtyMilli: bigint; unitMinor: bigint; pack?: number | null; costMinor?: bigint | null };
-export type GuardRule = "price-high" | "price-low" | "below-cost" | "cost-high" | "cost-low" | "cost-above-price" | "margin" | "quantity" | "same-name" | "same-item";
+export type GuardRule = "price-high" | "price-low" | "below-cost" | "cost-high" | "cost-low" | "cost-above-price" | "margin" | "quantity" | "new-quantity" | "same-name" | "same-item";
 export type GuardWarning = {
   rule: GuardRule;
   /** The same finding always has the same key, so an answer given once is remembered. */
@@ -25,6 +25,8 @@ export type GuardWarning = {
 export const FAR = 5n;
 /** Typed margins of ten times the cost and more on a brand new item. */
 export const MARGIN = 10n;
+/** Ten pieces of an item sold for the first time: a digit typed beside the ready «1» gives 10 to 19. */
+export const NEW_MANY_MILLI = 10_000n;
 export const MANY_MILLI = 1_000_000n; // a thousand pieces in one sale line
 
 const big = (v: string | null | undefined): bigint => {
@@ -45,7 +47,7 @@ function far(typed: bigint, usual: bigint): "high" | "low" | null {
 }
 
 const warn = (rule: GuardRule, id: string, name: string, typed: bigint, usual: bigint, carton: number | null = null): GuardWarning =>
-  ({ rule, key: rule === "quantity" ? `${rule}|${id}|${typed.toString().length}` : `${rule}|${id}|${typed}|${usual}`, name, typed, usual, zeros: rule === "quantity" ? 0 : zerosApart(typed, usual), carton });
+  ({ rule, key: rule === "quantity" ? `${rule}|${id}|${typed.toString().length}` : `${rule}|${id}|${typed}|${usual}`, name, typed, usual, zeros: rule === "quantity" || rule === "new-quantity" ? 0 : zerosApart(typed, usual), carton });
 
 /** Never throws: a guard that fails says nothing. */
 const quiet = (run: () => GuardWarning[]): GuardWarning[] => { try { return run(); } catch { return []; } };
@@ -57,6 +59,10 @@ export function checkTrade(kind: "sales" | "purchase", lines: GuardLine[], produ
     for (const l of lines) {
       const p = l.productId ? products.find((x) => x.id === l.productId) : undefined;
       if (l.qtyMilli <= 0n || l.unitMinor <= 0n) continue;
+      // The amount of the line is shown with it: the owner sees what the quantity makes of the price.
+      if (kind === "sales" && !p && l.qtyMilli >= NEW_MANY_MILLI) {
+        out.push(warn("new-quantity", `new:${l.name}`, l.name, l.qtyMilli, (l.qtyMilli * l.unitMinor) / 1000n));
+      }
       const paid = kind === "sales" ? l.costMinor ?? 0n : 0n; // typed for goods not in the stock yet
       if (paid > 0n && l.unitMinor < paid) { out.push(warn("below-cost", p?.id ?? `new:${l.name}`, l.name, l.unitMinor, paid)); continue; }
       if (!p && paid > 0n && l.unitMinor >= paid * MARGIN) { out.push(warn("margin", `new:${l.name}`, l.name, l.unitMinor, paid)); continue; }
