@@ -1,15 +1,10 @@
-name: Restore drill (production -> validation)
+name: Restore drill (production -> throwaway database)
 
-# يدوي فقط. ينسخ بيانات الإنتاج (public + auth.users + auth.identities) إلى مشروع التحقق
-# عبر scripts/backup_restore_check.sh، ثم يقارن الأعداد والبصمات ومجاميع المدين والدائن.
-# الإنتاج يُقرأ فقط. مشروع التحقق تُمسح بياناته أولاً، لذلك يلزم كتابة RESET-VALIDATION.
+# يدوي فقط. ينسخ بيانات الإنتاج (public + auth.users + auth.identities) إلى قاعدة Supabase مؤقتة
+# داخل جهاز GitHub نفسه عبر scripts/backup_restore_check.sh، ثم يقارن الأعداد والبصمات ومجاميع
+# المدين والدائن. الإنتاج يُقرأ فقط، ومشروع التحقق لا يُلمس، والقاعدة المؤقتة تُحذف مع نهاية التشغيل.
 on:
   workflow_dispatch:
-    inputs:
-      confirm:
-        description: "اكتب RESET-VALIDATION لمسح بيانات مشروع التحقق ثم الاستعادة إليه"
-        type: string
-        default: ""
 
 permissions:
   contents: read
@@ -24,17 +19,22 @@ jobs:
     timeout-minutes: 30
     env:
       SOURCE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-      RESTORE_DB_URL: ${{ secrets.VALIDATION_DB_URL }}
+      RESTORE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
     steps:
       - uses: actions/checkout@v4
       - name: Guard
         run: |
           set -euo pipefail
-          [ "${{ inputs.confirm }}" = "RESET-VALIDATION" ] || { echo "::error::اكتب RESET-VALIDATION في حقل confirm"; exit 1; }
           ref() { printf '%s' "$1" | sed -E 's#^[a-z]+://postgres\.([a-z0-9]+):.*#\1#'; }
           [ "$(ref "$SOURCE_DB_URL")" = "vdgftdcjraavemwocswk" ] || { echo "::error::SUPABASE_DB_URL ليس مشروع الإنتاج"; exit 1; }
-          [ "$(ref "$RESTORE_DB_URL")" = "webcgpwpesoqsngnnwwa" ] || { echo "::error::VALIDATION_DB_URL ليس مشروع التحقق"; exit 1; }
-          echo "Source: vdgftdcjraavemwocswk (read only)  Target: webcgpwpesoqsngnnwwa"
+          echo "Source: vdgftdcjraavemwocswk (read only)  Target: a throwaway database on this runner"
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.4.0
+      - name: Start an empty database with this commit's migrations
+        run: |
+          supabase start
+          supabase db reset --no-seed
       - name: Install PostgreSQL 17 client
         run: |
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
@@ -42,18 +42,15 @@ jobs:
       - name: Compare schema versions
         run: |
           set -euo pipefail
-          # كل ملف في supabase/migrations يجب أن يكون مطبقاً في المشروعين (بحسب الاسم).
+          # كل ملف في supabase/migrations يجب أن يكون مطبقاً في الإنتاج (بحسب الاسم).
           q="select name from supabase_migrations.schema_migrations where name is not null"
           psql "$SOURCE_DB_URL" -X -At -c "$q" | sort -u > src.txt
-          psql "$RESTORE_DB_URL" -X -At -c "$q" | sort -u > dst.txt
           ls supabase/migrations/*.sql | xargs -n1 basename | sed 's/\.sql$//' | sort > repo.txt
-          missing_src=$(comm -23 repo.txt src.txt); missing_dst=$(comm -23 repo.txt dst.txt)
+          missing=$(comm -23 repo.txt src.txt)
           echo "Extra names only in production: $(comm -13 repo.txt src.txt | tr '\n' ' ')"
-          echo "Extra names only in validation: $(comm -13 repo.txt dst.txt | tr '\n' ' ')"
-          [ -z "$missing_src" ] || { echo "::error::ترحيلات ناقصة في الإنتاج: $missing_src"; exit 1; }
-          [ -z "$missing_dst" ] || { echo "::error::ترحيلات ناقصة في التحقق: $missing_dst"; exit 1; }
-          echo "Both projects have all $(wc -l < repo.txt) repo migrations (last: $(tail -1 repo.txt))"
-      - name: Empty the validation project
+          [ -z "$missing" ] || { echo "::error::ترحيلات ناقصة في الإنتاج: $missing"; exit 1; }
+          echo "Production has all $(wc -l < repo.txt) repo migrations (last: $(tail -1 repo.txt))"
+      - name: Empty the rows the migrations add
         run: |
           set -euo pipefail
           psql "$RESTORE_DB_URL" -X -v ON_ERROR_STOP=1 -q <<'SQL'
@@ -67,7 +64,7 @@ jobs:
           delete from auth.identities;
           delete from auth.users;
           SQL
-          echo "validation emptied"
+          echo "throwaway database emptied"
       - name: Restore and verify
         env:
           # يعطّل المشغلات وفحوص المفاتيح الخارجية داخل جلسة الاستعادة فقط، كما في دليل Supabase للاستعادة
