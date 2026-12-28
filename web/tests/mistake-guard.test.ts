@@ -97,3 +97,16 @@ test("20,000 random sales: it speaks exactly when the rule says so, and never to
     if (w[0]) assert.equal(w[0].typed, u);
   }
 });
+
+test("a brand new item sold ten pieces or more is asked about, with what the line makes", () => {
+  const line = (qtyMilli: bigint) => checkTrade("sales", [{ productId: null, name: "فول حب", qtyMilli, unitMinor: 5000n, costMinor: 4000n }], []);
+  assert.deepEqual(line(9_000n), []);
+  const [w] = line(16_000n);
+  assert.equal(w.rule, "new-quantity");
+  assert.equal(w.typed, 16_000n);
+  assert.equal(w.usual, 80_000n);
+  // Agreeing to one number is not agreeing to another.
+  assert.notEqual(w.key, line(17_000n)[0].key);
+  // A saved item sold by tens is everyday work.
+  assert.deepEqual(checkTrade("sales", [{ productId: "p", name: "فول", qtyMilli: 16_000n, unitMinor: 5000n }], [{ id: "p", name: "فول", price_minor: "5000", cost_minor: "4000" }]), []);
+});

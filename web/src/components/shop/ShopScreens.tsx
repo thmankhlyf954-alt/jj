@@ -70,6 +70,19 @@ function Initial({ name, size = 40 }: { name: string; size?: number }) {
 }
 
 /** What the seller earns on a line whose cost he typed; without it, why it is worth typing. */
+/** «16 × 50.00 = 800.00»: where the line's amount comes from, whenever it is not one piece. */
+function LineSum({ ctx, qty, price }: { ctx: ShopContext; qty: string; price: string }) {
+  const tr = useTr();
+  let q = 0n, p = 0n;
+  try { q = parseQty(qty || "0"); p = parseMinor(price || "0", ctx.decimals); } catch { return null; }
+  if (q <= 0n || p <= 0n || q === 1000n) return null;
+  return (
+    <p className="mt-2 rounded-xl bg-[var(--p-royal,#1D4ED8)]/10 px-3 py-2 text-center text-[15px] font-bold" data-line-sum aria-label={tr("حساب السطر", "Line sum")}>
+      <span className="num" dir="ltr">{qtyText(q)} × {fmt(ctx, p)} = {fmt(ctx, cartTotal([{ productId: null, name: "", qtyMilli: q, unitMinor: p }]))}</span>
+    </p>
+  );
+}
+
 function LineProfit({ ctx, qty, price, cost }: { ctx: ShopContext; qty: string; price: string; cost: string }) {
   const tr = useTr();
   let earned: bigint | null = null;
@@ -729,6 +742,7 @@ export function TradeScreen({ ctx, notify, kind, onDone, openReceipt, autoScan, 
                     <LineProfit ctx={ctx} qty={l.qty} price={l.price} cost={l.cost ?? ""} />
                   </div>
                 )}
+                <LineSum ctx={ctx} qty={l.qty} price={l.price} />
                 {!needsCost(l) && <FxHint ctx={ctx} dual={dual} text={l.price} className="text-end" />}
                 {!sales && l.pack && (
                   <div className="mt-2 flex items-center gap-2">

@@ -82,14 +82,14 @@ function GuardDialog({ hideCost, list, decimals, onBack, onRight }: { hideCost: 
 
 function Finding({ hideCost, w, decimals, tr }: { hideCost: boolean; w: GuardWarning; decimals: number; tr: Tr }) {
   const t = { ...words(w, tr), ...(hideCost && w.rule === "below-cost" ? { usual: "" } : {}) };
-  const num = (v: bigint) => (w.rule === "quantity" ? qtyText(v) : formatMinor(v, decimals));
+  const num = (v: bigint, amount = false) => (!amount && (w.rule === "quantity" || w.rule === "new-quantity") ? qtyText(v) : formatMinor(v, decimals));
   return (
     <li className="tile p-3" data-guard={w.rule}>
       <p className="break-words font-bold">{w.name}</p>
       {t.typed && (
         <dl className="mt-1.5 grid grid-cols-2 gap-2">
           <div className="min-w-0"><dt className="text-[12.5px] text-[var(--p-muted)]">{t.typed}</dt><dd className="break-all text-[20px] font-extrabold text-[var(--p-red)]"><span className="num" dir="ltr">{num(w.typed)}</span></dd></div>
-          {t.usual && <div className="min-w-0"><dt className="text-[12.5px] text-[var(--p-muted)]">{t.usual}</dt><dd className="break-all text-[20px] font-extrabold"><span className="num" dir="ltr">{num(w.usual)}</span></dd></div>}
+          {t.usual && <div className="min-w-0"><dt className="text-[12.5px] text-[var(--p-muted)]">{t.usual}</dt><dd className="break-all text-[20px] font-extrabold"><span className="num" dir="ltr">{num(w.usual, true)}</span></dd></div>}
         </dl>
       )}
       <p className="mt-1.5 text-[14px] leading-6">{t.why}</p>
@@ -111,6 +111,7 @@ function words(w: GuardWarning, tr: Tr): { typed: string; usual: string; why: st
     case "cost-above-price": return { typed: tr("سعر الشراء", "Cost price"), usual: tr("سعر بيعك", "Your selling price"), why: tr("تشتري بأعلى مما تبيع. إن كان صحيحاً فارفع سعر البيع.", "You are buying above your selling price. If it is right, raise the selling price.") };
     case "margin": return { typed: tr("سعر البيع", "Selling price"), usual: tr("سعر الشراء", "Cost price"), why: tr("البيع عشرة أضعاف الشراء أو أكثر. تأكد من الأصفار.", "Selling at ten times the cost or more. Check the zeros.") };
     case "quantity": return { typed: tr("العدد", "Quantity"), usual: "", why: tr("عدد كبير في بيع واحد. تأكد أنك لم تكتب السعر أو الباركود مكان العدد.", "A large quantity for one sale. Check that it is not the price or the barcode.") };
+    case "new-quantity": return { typed: tr("العدد", "Quantity"), usual: tr("مجموع السطر", "Line total"), why: tr("صنف جديد وعدده عشرة أو أكثر. هل بعت هذا العدد فعلاً؟", "A new item, ten pieces or more. Did you really sell that many?") };
     case "same-item": return { typed: "", usual: "", why: tr("هذا الصنف مسجّل عندك. إن كان هو نفسه، فارجع وافتحه من المخزون حتى لا تنقسم كميته.", "This item is already saved. If it is the same one, go back and open it from the stock so its quantity is not split.") };
     case "same-name": return { typed: "", usual: "", why: tr("هذا الاسم مسجّل عندك. إن كان هو نفسه، فارجع واختره من القائمة حتى لا ينقسم حسابه.", "This name is already saved. If it is the same person, go back and choose it from the list so the account is not split.") };
   }

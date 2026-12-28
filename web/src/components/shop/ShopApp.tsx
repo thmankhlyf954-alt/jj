@@ -2,6 +2,7 @@
 // Sama Business — Premium Edition. One responsive app for web and the Android (Capacitor) build:
 // navy sidebar on wide screens, bottom navigation with a prominent "add" button on phones.
 // All money operations still go through the same tested functions in lib/shop.ts.
+import { pickNumbers } from "@/lib/pick-number";
 import { useBackLayer } from "@/lib/use-back-layer";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, KeyRound, LogOut, Settings as SettingsIcon, Sparkles, X } from "lucide-react";
@@ -426,6 +427,7 @@ function App({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   }, [ctx, notify]);
   useEffect(() => { if (phase === "login") { setDueNow({ today: 0, late: 0 }); void forgetReminders(); } }, [phase]);
   useEffect(() => { if (phase === "ready") void loadTodayFigures(); }, [phase, loadTodayFigures, todayKey]);
+  useEffect(() => pickNumbers(document), []);
   useEffect(() => { if (phase === "ready") { warmUp(); void announceNewShop(supabase); } }, [phase]);
   const changed = useCallback(() => setTodayKey((k) => k + 1), []);
   // Sales/purchases sent before a restart or a dropped connection: tell the user which committed.
